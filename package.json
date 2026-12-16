@@ -57,7 +57,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.62.1",
-    "@quasar/app-vite": "^1.11.0",
+    "@quasar/app-vite": "^3.10.4",
     "@types/node": "^20.12.11",
     "@types/underscore": "^1.11.15",
     "@types/uuid": "^10.0.0",
@@ -65,7 +65,7 @@
     "@typescript-eslint/parser": "^5.62.0",
     "@vue/test-utils": "^2.4.6",
     "autoprefixer": "^10.4.19",
-    "esbuild": "^0.25.2",
+    "esbuild": "^0.28.2",
     "eslint": "^8.57.0",
     "eslint-config-prettier": "^8.10.0",
     "eslint-plugin-vue": "^9.26.0",
