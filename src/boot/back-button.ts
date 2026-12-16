@@ -1,7 +1,7 @@
-import { boot } from "quasar/wrappers";
+import { defineBoot } from "#q-app";
 import { setupBackButtonHandler } from "../js/back-button-handler";
 
-export default boot(() => {
+export default defineBoot(() => {
   // Only set up the handler if we're in a PWA or mobile browser
   if (
     window.matchMedia("(display-mode: standalone)").matches ||

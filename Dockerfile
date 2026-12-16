@@ -4,9 +4,10 @@ FROM node:24-alpine AS builder
 WORKDIR /app
 
 COPY package*.json ./
+COPY src-pwa/package*.json ./src-pwa/
 
 # Deterministic dependency installation from package-lock.json
-RUN npm ci
+RUN npm ci && npm ci --prefix src-pwa
 
 # Copy application source
 COPY . .

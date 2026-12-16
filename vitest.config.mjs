@@ -1,16 +1,30 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import vue from "@vitejs/plugin-vue";
 import { quasar, transformAssetUrls } from "@quasar/vite-plugin";
-import jsconfigPaths from "vite-jsconfig-paths";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // https://vitejs.dev/config/
 export default defineConfig({
   build: {
     target: "esnext",
   },
-  optimizeDeps: {
-    esbuildOptions: {
-      target: "esnext",
+  resolve: {
+    alias: {
+      src: path.resolve(__dirname, "src"),
+      app: path.resolve(__dirname, "."),
+      components: path.resolve(__dirname, "src/components"),
+      layouts: path.resolve(__dirname, "src/layouts"),
+      pages: path.resolve(__dirname, "src/pages"),
+      assets: path.resolve(__dirname, "src/assets"),
+      boot: path.resolve(__dirname, "src/boot"),
+      stores: path.resolve(__dirname, "src/stores"),
+      "#q-app": path.resolve(
+        __dirname,
+        "node_modules/@quasar/app-vite/exports/wrappers.js"
+      ),
     },
   },
   test: {
@@ -28,8 +42,7 @@ export default defineConfig({
       template: { transformAssetUrls },
     }),
     quasar({
-      sassVariables: "src/quasar-variables.scss",
+      sassVariables: "src/css/quasar.variables.scss",
     }),
-    jsconfigPaths(),
   ],
 });

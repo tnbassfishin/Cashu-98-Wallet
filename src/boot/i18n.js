@@ -1,4 +1,4 @@
-import { boot } from "quasar/wrappers";
+import { defineBoot } from "#q-app";
 import { createI18n } from "vue-i18n";
 import messages from "src/i18n";
 
@@ -13,6 +13,6 @@ export const i18n = createI18n({
   messages,
 });
 
-export default boot(async ({ app }) => {
+export default defineBoot(async ({ app }) => {
   app.use(i18n);
 });

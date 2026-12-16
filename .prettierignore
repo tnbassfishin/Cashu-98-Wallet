@@ -1,4 +1,7 @@
 dist
+.quasar
+src-pwa/node_modules
+src-pwa/package-lock.json
 src-capacitor
 src-cordova
 android

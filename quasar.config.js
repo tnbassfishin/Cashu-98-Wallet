@@ -1,5 +1,3 @@
-/* eslint-env node */
-
 /*
  * This file runs in a Node context (it's NOT transpiled by Babel), so use only
  * the ES6 features that are supported by your Node version. https://node.green/
@@ -8,9 +6,13 @@
 // Configuration for your app
 // https://v2.quasar.dev/quasar-cli-vite/quasar-config-js
 
-const { configure } = require("quasar/wrappers");
-const { execSync } = require("child_process");
-const qrWorkerPlugin = require("./scripts/qr-worker-plugin.cjs");
+import { defineConfig } from "#q-app";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { execSync } from "child_process";
+import qrWorkerPlugin from "./scripts/qr-worker-plugin.cjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 function resolveGitCommit() {
   try {
@@ -26,17 +28,8 @@ function resolveGitCommit() {
   }
 }
 
-module.exports = configure(function (/* ctx */) {
+export default defineConfig(function (/* ctx */) {
   return {
-    eslint: {
-      // fix: true,
-      // include: [],
-      // exclude: [],
-      // rawOptions: {},
-      warnings: true,
-      errors: true,
-    },
-
     // https://v2.quasar.dev/quasar-cli/prefetch-feature
     // preFetch: true,
 
@@ -64,9 +57,20 @@ module.exports = configure(function (/* ctx */) {
 
     // Full list of options: https://v2.quasar.dev/quasar-cli-vite/quasar-config-js#build
     build: {
+      alias: {
+        src: path.resolve(__dirname, "src"),
+        app: path.resolve(__dirname, "."),
+        components: path.resolve(__dirname, "src/components"),
+        layouts: path.resolve(__dirname, "src/layouts"),
+        pages: path.resolve(__dirname, "src/pages"),
+        assets: path.resolve(__dirname, "src/assets"),
+        boot: path.resolve(__dirname, "src/boot"),
+        stores: path.resolve(__dirname, "src/stores"),
+      },
+
       target: {
         browser: ["esnext"],
-        node: "node16",
+        node: "node22",
       },
 
       vueRouterMode: "history", // available values: 'hash', 'history'
@@ -86,6 +90,7 @@ module.exports = configure(function (/* ctx */) {
       // distDir
 
       extendViteConf(viteConf) {
+        viteConf.plugins = viteConf.plugins || [];
         viteConf.plugins.push(qrWorkerPlugin());
         viteConf.define = viteConf.define || {};
         viteConf.define.GIT_COMMIT = JSON.stringify(resolveGitCommit());
@@ -168,17 +173,16 @@ module.exports = configure(function (/* ctx */) {
 
     // https://v2.quasar.dev/quasar-cli/developing-pwa/configuring-pwa
     pwa: {
-      workboxMode: "generateSW", // or 'injectManifest'
+      workboxMode: "GenerateSW", // 'GenerateSW' or 'InjectManifest'
       injectPwaMetaTags: true,
       swFilename: "sw.js",
       manifestFilename: "manifest.json",
       useCredentialsForManifestTag: false,
-      workboxOptions: {
-        skipWaiting: true,
-        clientsClaim: true,
+      extendPWAGenerateSWOptions(cfg) {
+        cfg.skipWaiting = true;
+        cfg.clientsClaim = true;
       },
       // useFilenameHashes: true,
-      // extendGenerateSWOptions (cfg) {}
       // extendInjectManifestOptions (cfg) {},
       // extendManifestJson (json) {}
       // extendPWACustomSWConf (esbuildConf) {}

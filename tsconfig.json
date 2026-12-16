@@ -1,8 +1,17 @@
 {
-  "extends": "@quasar/app-vite/tsconfig-preset",
   "compilerOptions": {
-    "baseUrl": ".",
+    "esModuleInterop": true,
+    "skipLibCheck": true,
     "target": "ES2020",
+    "allowJs": true,
+    "resolveJsonModule": true,
+    "moduleDetection": "force",
+    "moduleResolution": "bundler",
+    "isolatedModules": true,
+    "module": "preserve",
+    "noEmit": true,
+    "lib": ["esnext", "dom", "dom.iterable"],
+    "baseUrl": ".",
     "typeRoots": ["./types", "./node_modules/@types"],
     "paths": {
       "src/*": ["src/*"],
@@ -13,7 +22,9 @@
       "assets/*": ["src/assets/*"],
       "boot/*": ["src/boot/*"],
       "stores/*": ["src/stores/*"],
+      "#q-app": ["node_modules/@quasar/app-vite/types/index.d.ts"],
       "vue$": ["node_modules/vue/dist/vue.runtime.esm-bundler.js"]
     }
-  }
+  },
+  "exclude": ["dist", ".quasar", "node_modules", "android", "ios"]
 }
