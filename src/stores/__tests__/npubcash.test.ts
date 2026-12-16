@@ -703,7 +703,7 @@ describe("npub.cash store", () => {
     const requestedUrls: string[] = [];
     vi.spyOn(store, "sendAuthedRequest").mockImplementation(async (url) => {
       requestedUrls.push(url);
-      if (url.startsWith("https://old.example")) return oldRequest;
+      if (new URL(url).hostname === "old.example") return oldRequest;
       return new Response(
         JSON.stringify({
           error: false,

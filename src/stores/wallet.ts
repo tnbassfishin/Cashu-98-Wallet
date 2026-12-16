@@ -1708,7 +1708,7 @@ export const useWalletStore = defineStore("wallet", {
         await this.lnurlPayFirst(this.payInvoiceData.input.request);
       } else if (
         req.toLowerCase().startsWith("lnurl1") ||
-        req.match(/[\w.+-~_]+@[\w.+-~_]/)
+        req.match(/[\w.+~-]+@[\w.+~-]/)
       ) {
         this.payInvoiceData.input.request = req;
         await this.lnurlPayFirst(this.payInvoiceData.input.request);

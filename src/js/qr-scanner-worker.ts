@@ -23,7 +23,11 @@ type ScannerMessage =
   | { type: "decode"; imageData: ImageData };
 
 // Match @agicash/qr-scanner's worker protocol and decoder defaults.
-self.onmessage = async ({ data }: MessageEvent<ScannerMessage>) => {
+self.onmessage = async (event: MessageEvent<ScannerMessage>) => {
+  if (event.origin && event.origin !== self.location.origin) {
+    return;
+  }
+  const { data } = event;
   if (data.type === "configure") {
     const { wasmUrl, ...readerOptions } = data.options;
     if (wasmUrl) {

@@ -31,7 +31,11 @@ test("persists privacy controls and suppresses automatic quote and price request
   await expect(page.getByRole("combobox")).toHaveCount(0);
   const priceRequests: string[] = [];
   page.on("request", (r) => {
-    if (r.url().includes("api.coinbase.com")) priceRequests.push(r.url());
+    try {
+      if (new URL(r.url()).hostname === "api.coinbase.com") {
+        priceRequests.push(r.url());
+      }
+    } catch {}
   });
   await wallet.home();
   await expect.poll(() => wallet.balanceSats()).toBe(0);
