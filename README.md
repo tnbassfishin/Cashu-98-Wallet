@@ -2,6 +2,18 @@
 
 A retro **Windows 98** edition of the open-source [Cashu.me](https://github.com/cashubtc/cashu.me) Chaumian ecash wallet—combining authentic 1998 desktop chrome with **100% of Cashu.me's protocol features**.
 
+## Open Wallet & Add to Home Screen (PWA)
+
+**[Open Cashu 98 Wallet](https://tnbassfishin.github.io/Cashu-98-Wallet/)**
+
+Install Cashu 98 directly to your phone or desktop home screen as a Progressive Web App (no app store required):
+
+- **iPhone / iPad (Safari):** Open [Cashu 98 Wallet](https://tnbassfishin.github.io/Cashu-98-Wallet/) in **Safari**, tap the **Share** button, and tap **Add to Home Screen**.
+- **Android (Chrome / Brave):** Open [Cashu 98 Wallet](https://tnbassfishin.github.io/Cashu-98-Wallet/), tap the browser menu (`⋮`), and tap **Add to Home screen** or **Install app**.
+- **Desktop (Chrome / Edge / Brave):** Open [Cashu 98 Wallet](https://tnbassfishin.github.io/Cashu-98-Wallet/) and click the **Install** icon in the address bar.
+
+> **Important:** Ecash is a bearer asset stored locally in your browser's IndexedDB. Always write down your 12-word seed phrase backup and only hold small spending amounts.
+
 ## Features
 
 ### Windows 98 Experience

@@ -17,7 +17,7 @@
         </transition>
         <div v-else class="pwa-image-wrapper">
           <img
-            src="/pwa-example.jpg"
+            src="pwa-example.jpg"
             :alt="$t('WelcomeSlide2.alt.pwa_example')"
             class="pwa-image"
           />

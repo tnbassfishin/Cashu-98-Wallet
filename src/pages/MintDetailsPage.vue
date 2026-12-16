@@ -128,13 +128,13 @@
               />
               <img
                 v-else-if="contactInfo.method === 'twitter'"
-                src="/x-logo.svg"
+                src="x-logo.svg"
                 class="contact-icon"
                 alt=""
               />
               <img
                 v-else-if="contactInfo.method === 'telegram'"
-                src="/telegram-icon.svg"
+                src="telegram-icon.svg"
                 class="contact-icon"
                 alt=""
               />

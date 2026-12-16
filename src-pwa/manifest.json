@@ -1,19 +1,21 @@
 {
-  "name": "Cashu.me",
-  "short_name": "Cashu.me",
-  "description": "A Cashu Ecash wallet for the web.",
+  "name": "Cashu 98 Wallet",
+  "short_name": "Cashu 98",
+  "description": "A Windows 98 Chaumian Ecash wallet for the web.",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#008080",
+  "theme_color": "#000080",
   "protocol_handlers": [
     {
       "protocol": "web+cashu",
-      "url": "/?token=%s"
+      "url": "./?token=%s"
     },
     {
       "protocol": "web+lightning",
-      "url": "/?lightning=%s"
+      "url": "./?lightning=%s"
     }
   ],
   "icons": [
@@ -56,28 +58,28 @@
   ],
   "screenshots": [
     {
-      "src": "/screenshots/narrow-1.png",
+      "src": "screenshots/narrow-1.png",
       "form_factor": "narrow",
       "sizes": "542x942",
       "type": "image/png",
       "label": "fullscreen view"
     },
     {
-      "src": "/screenshots/narrow-2.png",
+      "src": "screenshots/narrow-2.png",
       "form_factor": "narrow",
       "sizes": "542x942",
       "type": "image/png",
       "label": "fullscreen view"
     },
     {
-      "src": "/screenshots/wide-1.png",
+      "src": "screenshots/wide-1.png",
       "form_factor": "wide",
       "sizes": "1910x932",
       "type": "image/png",
       "label": "fullscreen view"
     },
     {
-      "src": "/screenshots/wide-2.png",
+      "src": "screenshots/wide-2.png",
       "form_factor": "wide",
       "sizes": "1910x932",
       "type": "image/png",
