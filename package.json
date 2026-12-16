@@ -33,7 +33,7 @@
     "@gandlaf21/bc-ur": "^1.1.12",
     "@noble/hashes": "^2.4.0",
     "@nostr-dev-kit/ndk": "^2.8.1",
-    "@quasar/extras": "^1.17.0",
+    "@quasar/extras": "^2.1.0",
     "@scure/bip39": "^2.4.0",
     "@vueuse/core": "^10.9.0",
     "axios": "^1.6.8",
