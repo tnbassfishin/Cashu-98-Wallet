@@ -188,22 +188,41 @@ body[data-theme="win98"] {
 // Windows 98 Desktop Shell, Window Chrome, Menu Bar, Status Bar & Taskbar
 // ============================================================================
 body[data-theme="win98"] {
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden;
+
   .win98-desktop {
-    position: relative;
-    width: 100vw;
-    height: 100dvh;
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
     background: $w98-desktop;
+    display: flex;
+    flex-direction: column;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    box-sizing: border-box;
+    overflow: hidden;
+  }
+
+  .win98-desktop-stage {
+    position: relative;
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 12px 12px 42px 12px;
+    padding: 12px;
     box-sizing: border-box;
     overflow: hidden;
   }
 
   // Desktop Shortcut Icons (Desktop viewports)
   .win98-desktop-icons {
-    position: fixed;
+    position: absolute;
     top: 14px;
     left: 14px;
     z-index: 5;
@@ -264,25 +283,24 @@ body[data-theme="win98"] {
   .win98-window {
     position: relative;
     z-index: 10;
-    width: min(740px, calc(100vw - 200px));
-    height: min(820px, calc(100dvh - 54px));
+    width: min(740px, calc(100% - 190px));
+    height: min(820px, 100%);
+    max-height: 100%;
     background: $w98-face;
     padding: 3px;
     display: flex;
     flex-direction: column;
+    box-sizing: border-box;
     @include w98-outset-window;
     box-shadow: inset -1px -1px 0 $w98-dark, inset 1px 1px 0 $w98-highlight,
       inset -2px -2px 0 $w98-shadow, inset 2px 2px 0 $w98-light,
       4px 4px 0 rgba(0, 0, 0, 0.3) !important;
 
     &--maximized {
-      position: fixed;
-      top: 0;
-      left: 0;
-      right: 0;
-      bottom: 30px;
-      width: 100vw !important;
-      height: calc(100dvh - 30px) !important;
+      position: absolute;
+      inset: 0;
+      width: 100% !important;
+      height: 100% !important;
       max-width: none !important;
       max-height: none !important;
       z-index: 30;
@@ -291,7 +309,14 @@ body[data-theme="win98"] {
 
   @media (max-width: 959px) {
     .win98-desktop {
-      padding: 0 0 30px 0;
+      background: $w98-navy;
+    }
+
+    .win98-desktop-stage {
+      padding: 0;
+      align-items: stretch;
+      justify-content: stretch;
+      background: $w98-desktop;
     }
 
     .win98-desktop-icons {
@@ -299,10 +324,15 @@ body[data-theme="win98"] {
     }
 
     .win98-window {
-      width: 100vw;
-      height: calc(100dvh - 30px);
+      width: 100%;
+      height: 100%;
+      flex: 1 1 0;
+      min-height: 0;
       max-width: none;
       max-height: none;
+      padding: 2px;
+      box-shadow: inset -1px -1px 0 $w98-dark, inset 1px 1px 0 $w98-highlight,
+        inset -2px -2px 0 $w98-shadow, inset 2px 2px 0 $w98-light !important;
     }
   }
 
@@ -664,10 +694,15 @@ body[data-theme="win98"] {
   // Classic Win98 Start Menu
   .win98-start-menu {
     position: fixed;
-    left: 2px;
-    bottom: 30px;
+    left: max(2px, env(safe-area-inset-left, 0px));
+    bottom: calc(32px + env(safe-area-inset-bottom, 0px));
     z-index: 5000;
-    width: 248px;
+    width: min(248px, calc(100vw - 8px));
+    max-height: calc(
+      100dvh - 64px - env(safe-area-inset-top, 0px) -
+        env(safe-area-inset-bottom, 0px)
+    );
+    overflow-y: auto;
     background: $w98-face;
     padding: 3px;
     display: flex;
@@ -739,13 +774,12 @@ body[data-theme="win98"] {
     font-size: 13px;
   }
 
-  // Classic Win98 Taskbar
+  // Classic Win98 Taskbar (Flex child so window always fits cleanly above it)
   .win98-taskbar {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 30px;
+    position: relative;
+    flex-shrink: 0;
+    width: 100%;
+    min-height: 32px;
     z-index: 4000;
     background: $w98-face;
     border-top: 1px solid $w98-light;
@@ -753,7 +787,8 @@ body[data-theme="win98"] {
     display: flex;
     align-items: center;
     gap: 4px;
-    padding: 2px 4px;
+    padding: 3px 4px calc(3px + env(safe-area-inset-bottom, 0px)) 4px;
+    box-sizing: border-box;
     user-select: none;
   }
 
@@ -794,7 +829,8 @@ body[data-theme="win98"] {
     appearance: none;
     height: 24px;
     max-width: 240px;
-    min-width: 120px;
+    min-width: 0;
+    flex: 0 1 220px;
     padding: 0 8px;
     background: $w98-face;
     color: $w98-dark;
@@ -804,6 +840,7 @@ body[data-theme="win98"] {
     align-items: center;
     gap: 6px;
     cursor: pointer;
+    overflow: hidden;
     @include w98-outset;
 
     &--active {
@@ -837,6 +874,7 @@ body[data-theme="win98"] {
 
   .win98-taskbar-spacer {
     flex: 1;
+    min-width: 0;
   }
 
   .win98-tray {
@@ -1815,5 +1853,225 @@ body[data-theme="win98"] {
   .divider-line {
     background-color: $w98-shadow !important;
     box-shadow: 0 1px 0 $w98-light;
+  }
+}
+
+// ============================================================================
+// Mobile & Home Screen PWA Full-Fit Polish (Safe Areas, Dialogs, Touch UX)
+// ============================================================================
+body[data-theme="win98"] {
+  // Prevent app.scss's global safe-area margin-top from pushing fixed dialogs
+  // or the Win98 shell past the bottom of the screen on iOS Home Screen PWAs.
+  .q-drawer,
+  .q-header,
+  .q-dialog__inner > div {
+    margin-top: 0 !important;
+  }
+
+  .win98-window-body {
+    -webkit-overflow-scrolling: touch;
+  }
+
+  // Safe-area aware maximized dialogs (WelcomePage, Send/Receive/Pay flows)
+  .q-dialog__inner--maximized {
+    padding: 0 !important;
+
+    > div,
+    > .q-card {
+      width: 100% !important;
+      height: 100% !important;
+      max-height: 100% !important;
+      padding-top: env(safe-area-inset-top, 0px) !important;
+      padding-bottom: env(safe-area-inset-bottom, 0px) !important;
+      box-sizing: border-box;
+    }
+  }
+
+  // Bottom drawer / sheet safe-area clearance above iPhone home indicator
+  .drawer-card {
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 12px);
+    overflow-y: auto;
+    padding-bottom: max(16px, env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  .bottom-sheet {
+    max-height: calc(85dvh - env(safe-area-inset-top, 0px)) !important;
+    padding-bottom: max(8px, env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  // Prevent sticky hover highlight on touchscreens (iOS / Android)
+  @media (hover: none) {
+    .drawer-card .action-row:hover {
+      background: $w98-face !important;
+      color: $w98-dark !important;
+
+      .text-body1 {
+        color: $w98-dark !important;
+      }
+    }
+
+    .choice-slide .option:hover {
+      background: $w98-face !important;
+      color: $w98-dark !important;
+
+      .title,
+      .subtitle,
+      .q-icon {
+        color: $w98-dark !important;
+      }
+    }
+  }
+
+  // Compact mobile / Home Screen PWA proportions
+  @media (max-width: 639px) {
+    .win98-titlebar {
+      height: 26px;
+      padding: 2px 4px 2px 6px;
+    }
+
+    .win98-menubar {
+      height: 24px;
+      padding: 1px 2px;
+      overflow: visible;
+    }
+
+    .win98-menu-trigger {
+      padding: 2px 5px;
+      font-size: 11px;
+      white-space: nowrap;
+    }
+
+    .win98-menu-wrap:nth-child(n + 4) .win98-dropdown {
+      left: auto;
+      right: 0;
+    }
+
+    .win98-dropdown {
+      min-width: 196px;
+      max-width: calc(100vw - 12px);
+    }
+
+    .win98-window-body .q-toolbar {
+      min-height: 32px !important;
+      padding: 2px 6px !important;
+    }
+
+    // Tighten WalletPage top spacing so Balance / Join-a-mint, Receive/Scan/Send,
+    // and History/Mints tabs all sit cleanly above the bottom status bar & taskbar.
+    .win98-window-body .q-pt-xl {
+      padding-top: 10px !important;
+    }
+
+    .win98-window-body .q-ma-lg {
+      margin: 8px 10px !important;
+    }
+
+    .balance-carousel-shell {
+      margin: 4px 10px 8px 10px !important;
+      padding: 10px 10px 8px 10px !important;
+    }
+
+    .wallet-action-btn {
+      min-width: 104px !important;
+      height: 36px !important;
+      font-size: 13px !important;
+      padding-left: 10px !important;
+      padding-right: 10px !important;
+    }
+
+    .scan-button-container .q-btn {
+      width: 42px !important;
+      height: 36px !important;
+    }
+
+    .win98-statusbar {
+      height: 22px;
+      font-size: 10px;
+      gap: 2px;
+      padding: 2px 2px 1px 2px;
+    }
+
+    .win98-status-pane {
+      font-size: 10px;
+      padding: 1px 5px;
+    }
+
+    .win98-status-grip {
+      display: none;
+    }
+
+    .win98-taskbar {
+      gap: 3px;
+      padding: 3px 4px calc(3px + env(safe-area-inset-bottom, 0px)) 4px;
+    }
+
+    .win98-start-btn {
+      height: 26px;
+      padding: 0 7px 0 5px;
+      font-size: 12px;
+    }
+
+    .win98-task-item {
+      height: 26px;
+      flex: 1 1 0;
+      min-width: 0;
+      max-width: none;
+      padding: 0 6px;
+      font-size: 11px;
+    }
+
+    .win98-taskbar-spacer {
+      display: none;
+    }
+
+    .win98-tray {
+      height: 24px;
+      padding: 0 6px;
+      gap: 4px;
+      font-size: 11px;
+    }
+
+    // Compact Welcome Setup Wizard slides for mobile Home Screen fit
+    .welcome-slide,
+    .pwa-slide,
+    .choice-slide,
+    .seed-phrase-slide,
+    .mint-setup-slide,
+    .recover-seed-slide,
+    .restore-ecash-slide {
+      padding: 16px 16px max(16px, env(safe-area-inset-bottom, 0px)) 16px !important;
+      height: auto !important;
+      min-height: 100%;
+
+      .logo {
+        width: 84px !important;
+        height: 84px !important;
+        margin-bottom: 14px !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+      }
+
+      .logo-image {
+        width: 56px !important;
+        height: 56px !important;
+        object-fit: contain;
+        display: block;
+      }
+
+      .title {
+        font-size: 1.45rem !important;
+        margin-bottom: 10px !important;
+      }
+
+      .description {
+        font-size: 0.95rem !important;
+        margin-bottom: 20px !important;
+      }
+
+      .options {
+        gap: 14px !important;
+      }
+    }
   }
 }

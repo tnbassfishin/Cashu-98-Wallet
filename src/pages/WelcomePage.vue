@@ -3,12 +3,13 @@
   <q-dialog
     v-model="welcomeStore.showWelcome"
     persistent
+    :maximized="$q.screen.lt.sm"
     transition-show="slide-up"
     transition-hide="fadeOut"
     @drop.prevent="dragFile"
     @dragover.prevent
   >
-    <q-card class="q-pa-none" style="width: 100%; height: 100%">
+    <q-card class="welcome-wizard-card q-pa-none">
       <div v-if="isWin98Theme" class="win98-titlebar">
         <div class="win98-titlebar-left">
           <span class="win98-titlebar-text">Cashu 98 Setup Wizard</span>
@@ -18,8 +19,7 @@
         v-model="welcomeStore.currentSlide"
         animated
         control-color="primary"
-        class="flex-1"
-        style="height: 100%"
+        class="welcome-wizard-carousel"
       >
         <q-carousel-slide :name="0">
           <WelcomeSlide1 />
@@ -58,7 +58,7 @@
       </q-carousel>
 
       <div
-        class="q-pa-md flex justify-between"
+        class="welcome-wizard-nav q-pa-md flex justify-between"
         v-if="welcomeStore.currentSlide > 0"
       >
         <q-btn
@@ -204,14 +204,30 @@ export default {
   margin: 0; /* Align dialog to cover the entire viewport */
 }
 
-.q-card {
+.welcome-wizard-card {
   display: flex;
   flex-direction: column;
+  width: 100%;
   height: 100%;
+  max-height: 100dvh;
+  overflow: hidden;
 }
 
-.q-carousel {
-  flex: 1;
+.welcome-wizard-carousel {
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto !important;
+}
+
+.welcome-wizard-carousel :deep(.q-carousel__slide) {
+  padding: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.welcome-wizard-nav {
+  flex-shrink: 0;
+  padding-bottom: max(12px, env(safe-area-inset-bottom, 0px)) !important;
 }
 
 .custom-navigation {

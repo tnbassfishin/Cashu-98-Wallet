@@ -1,235 +1,243 @@
 <template>
   <template v-if="isWin98">
     <div class="win98-desktop" @click="closeMenus">
-      <!-- Desktop Shortcut Icons (Desktop viewports) -->
-      <div class="win98-desktop-icons" aria-label="Desktop Shortcuts">
-        <button
-          v-for="icon in desktopIcons"
-          :key="icon.id"
-          type="button"
-          class="win98-desktop-icon"
-          :class="{ 'win98-desktop-icon--selected': selectedIcon === icon.id }"
-          @click.stop="handleDesktopIcon(icon)"
+      <div class="win98-desktop-stage">
+        <!-- Desktop Shortcut Icons (Desktop viewports) -->
+        <div class="win98-desktop-icons" aria-label="Desktop Shortcuts">
+          <button
+            v-for="icon in desktopIcons"
+            :key="icon.id"
+            type="button"
+            class="win98-desktop-icon"
+            :class="{
+              'win98-desktop-icon--selected': selectedIcon === icon.id,
+            }"
+            @click.stop="handleDesktopIcon(icon)"
+          >
+            <span class="win98-desktop-icon-art" v-html="icon.svg"></span>
+            <span class="win98-desktop-icon-label">{{ icon.label }}</span>
+          </button>
+        </div>
+
+        <!-- Main Application Window -->
+        <div
+          v-show="!isMinimized"
+          class="win98-window"
+          :class="{
+            'win98-window--maximized': isMaximized,
+            'win98-window--subpage': isSubpage,
+          }"
+          @click.stop="closeMenus"
         >
-          <span class="win98-desktop-icon-art" v-html="icon.svg"></span>
-          <span class="win98-desktop-icon-label">{{ icon.label }}</span>
-        </button>
-      </div>
-
-      <!-- Main Application Window -->
-      <div
-        v-show="!isMinimized"
-        class="win98-window"
-        :class="{
-          'win98-window--maximized': isMaximized,
-          'win98-window--subpage': isSubpage,
-        }"
-        @click.stop="closeMenus"
-      >
-        <!-- Title Bar -->
-        <div class="win98-titlebar" @dblclick="toggleMaximize">
-          <div class="win98-titlebar-left">
-            <span class="win98-titlebar-icon" aria-hidden="true">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 16 16"
-                shape-rendering="crispEdges"
-              >
-                <rect x="2" y="2" width="12" height="12" fill="#000000" />
-                <rect x="3" y="3" width="10" height="10" fill="#ffff00" />
-                <rect x="4" y="4" width="8" height="8" fill="#c0a000" />
-                <rect x="5" y="5" width="6" height="6" fill="#ffff00" />
-                <rect x="7" y="4" width="2" height="8" fill="#804000" />
-                <rect x="6" y="5" width="4" height="1" fill="#804000" />
-                <rect x="6" y="7" width="4" height="2" fill="#804000" />
-                <rect x="6" y="10" width="4" height="1" fill="#804000" />
-              </svg>
-            </span>
-            <span class="win98-titlebar-text">{{ windowTitle }}</span>
-          </div>
-          <div class="win98-titlebar-controls">
-            <button
-              type="button"
-              class="win98-winbtn"
-              aria-label="Minimize"
-              title="Minimize"
-              @click.stop="isMinimized = true"
-            >
-              <svg
-                width="9"
-                height="9"
-                viewBox="0 0 9 9"
-                shape-rendering="crispEdges"
-              >
-                <rect x="1" y="7" width="6" height="2" fill="#000000" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              class="win98-winbtn"
-              :aria-label="isMaximized ? 'Restore' : 'Maximize'"
-              :title="isMaximized ? 'Restore' : 'Maximize'"
-              @click.stop="toggleMaximize"
-            >
-              <svg
-                v-if="!isMaximized"
-                width="9"
-                height="9"
-                viewBox="0 0 9 9"
-                shape-rendering="crispEdges"
-              >
-                <rect x="0" y="0" width="9" height="2" fill="#000000" />
-                <rect x="0" y="0" width="1" height="9" fill="#000000" />
-                <rect x="8" y="0" width="1" height="9" fill="#000000" />
-                <rect x="0" y="8" width="9" height="1" fill="#000000" />
-              </svg>
-              <svg
-                v-else
-                width="9"
-                height="9"
-                viewBox="0 0 9 9"
-                shape-rendering="crispEdges"
-              >
-                <rect x="2" y="0" width="7" height="2" fill="#000000" />
-                <rect x="8" y="0" width="1" height="6" fill="#000000" />
-                <rect x="2" y="0" width="1" height="2" fill="#000000" />
-                <rect x="0" y="3" width="7" height="2" fill="#000000" />
-                <rect x="0" y="3" width="1" height="6" fill="#000000" />
-                <rect x="6" y="3" width="1" height="6" fill="#000000" />
-                <rect x="0" y="8" width="7" height="1" fill="#000000" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              class="win98-winbtn win98-winbtn--close"
-              :aria-label="isSubpage ? 'Back to Wallet' : 'Minimize Window'"
-              :title="isSubpage ? 'Close Window' : 'Minimize'"
-              @click.stop="handleCloseButton"
-            >
-              <svg
-                width="9"
-                height="9"
-                viewBox="0 0 9 9"
-                shape-rendering="crispEdges"
-              >
-                <path
-                  d="M1 1h2v1h1v1h1V2h1V1h2v1H7v1H6v1H5v1h1v1h1v1h1v1H6V7H5V6H4v1H3v1H1V7h1V6h1V5h1V4H3V3H2V2H1V1z"
-                  fill="#000000"
-                />
-              </svg>
-            </button>
-          </div>
-        </div>
-
-        <!-- Classic Windows 98 Menu Bar -->
-        <div class="win98-menubar" role="menubar">
-          <div v-for="menu in menus" :key="menu.id" class="win98-menu-wrap">
-            <button
-              type="button"
-              class="win98-menu-trigger"
-              :class="{ 'win98-menu-trigger--open': openMenu === menu.id }"
-              @click.stop="toggleMenu(menu.id)"
-              @mouseenter="openMenu && (openMenu = menu.id)"
-            >
-              <span class="win98-accel">{{ menu.label.charAt(0) }}</span
-              >{{ menu.label.slice(1) }}
-            </button>
-            <div
-              v-if="openMenu === menu.id"
-              class="win98-dropdown"
-              role="menu"
-              @click.stop
-            >
-              <template v-for="(item, idx) in menu.items" :key="idx">
-                <div v-if="item.separator" class="win98-dropdown-sep"></div>
-                <button
-                  v-else
-                  type="button"
-                  class="win98-dropdown-item"
-                  role="menuitem"
-                  @click="runMenuItem(item)"
-                >
-                  <span class="win98-dropdown-check">{{
-                    item.checked ? "✓" : ""
-                  }}</span>
-                  <span class="win98-dropdown-label">{{ item.label }}</span>
-                  <span v-if="item.shortcut" class="win98-dropdown-shortcut">{{
-                    item.shortcut
-                  }}</span>
-                </button>
-              </template>
-            </div>
-          </div>
-
-          <div class="win98-menubar-spacer"></div>
-
-          <!-- Quick Win98 Toolbar Navigation on Subpages -->
-          <button
-            v-if="isSubpage"
-            type="button"
-            class="win98-menubar-back"
-            @click.stop="goBack"
-          >
-            ◀ Back
-          </button>
-        </div>
-
-        <!-- Window Body (Actual Cashu.me Layout Slot) -->
-        <div class="win98-window-body">
-          <slot />
-        </div>
-
-        <!-- Classic Windows 98 Status Bar -->
-        <div class="win98-statusbar">
-          <button
-            type="button"
-            class="win98-status-pane win98-status-pane--grow"
-            title="Active Mint — Click to manage mints"
-            @click="openMintsTab"
-          >
-            <span class="win98-status-dot" :class="mintDotClass"></span>
-            <span class="win98-status-text">
-              {{ activeMintDisplay }}
-            </span>
-          </button>
-          <div class="win98-status-pane win98-status-pane--unit">
-            {{ (activeUnit || "sat").toUpperCase() }}
-          </div>
-          <div class="win98-status-pane win98-status-pane--net">
-            <span
-              class="win98-status-dot"
-              :class="
-                isOffline ? 'win98-status-dot--red' : 'win98-status-dot--green'
-              "
-            ></span>
-            <span>{{ isOffline ? "Offline" : "Online" }}</span>
-          </div>
-          <div class="win98-status-grip" aria-hidden="true"></div>
-        </div>
-      </div>
-
-      <!-- Minimized Desktop Hint -->
-      <div
-        v-if="isMinimized"
-        class="win98-minimized-hint"
-        @click.stop="isMinimized = false"
-      >
-        <div class="win98-dialog-mini">
-          <div class="win98-titlebar">
+          <!-- Title Bar -->
+          <div class="win98-titlebar" @dblclick="toggleMaximize">
             <div class="win98-titlebar-left">
-              <span class="win98-titlebar-text">Cashu 98</span>
+              <span class="win98-titlebar-icon" aria-hidden="true">
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  shape-rendering="crispEdges"
+                >
+                  <rect x="2" y="2" width="12" height="12" fill="#000000" />
+                  <rect x="3" y="3" width="10" height="10" fill="#ffff00" />
+                  <rect x="4" y="4" width="8" height="8" fill="#c0a000" />
+                  <rect x="5" y="5" width="6" height="6" fill="#ffff00" />
+                  <rect x="7" y="4" width="2" height="8" fill="#804000" />
+                  <rect x="6" y="5" width="4" height="1" fill="#804000" />
+                  <rect x="6" y="7" width="4" height="2" fill="#804000" />
+                  <rect x="6" y="10" width="4" height="1" fill="#804000" />
+                </svg>
+              </span>
+              <span class="win98-titlebar-text">{{ windowTitle }}</span>
+            </div>
+            <div class="win98-titlebar-controls">
+              <button
+                type="button"
+                class="win98-winbtn"
+                aria-label="Minimize"
+                title="Minimize"
+                @click.stop="isMinimized = true"
+              >
+                <svg
+                  width="9"
+                  height="9"
+                  viewBox="0 0 9 9"
+                  shape-rendering="crispEdges"
+                >
+                  <rect x="1" y="7" width="6" height="2" fill="#000000" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                class="win98-winbtn"
+                :aria-label="isMaximized ? 'Restore' : 'Maximize'"
+                :title="isMaximized ? 'Restore' : 'Maximize'"
+                @click.stop="toggleMaximize"
+              >
+                <svg
+                  v-if="!isMaximized"
+                  width="9"
+                  height="9"
+                  viewBox="0 0 9 9"
+                  shape-rendering="crispEdges"
+                >
+                  <rect x="0" y="0" width="9" height="2" fill="#000000" />
+                  <rect x="0" y="0" width="1" height="9" fill="#000000" />
+                  <rect x="8" y="0" width="1" height="9" fill="#000000" />
+                  <rect x="0" y="8" width="9" height="1" fill="#000000" />
+                </svg>
+                <svg
+                  v-else
+                  width="9"
+                  height="9"
+                  viewBox="0 0 9 9"
+                  shape-rendering="crispEdges"
+                >
+                  <rect x="2" y="0" width="7" height="2" fill="#000000" />
+                  <rect x="8" y="0" width="1" height="6" fill="#000000" />
+                  <rect x="2" y="0" width="1" height="2" fill="#000000" />
+                  <rect x="0" y="3" width="7" height="2" fill="#000000" />
+                  <rect x="0" y="3" width="1" height="6" fill="#000000" />
+                  <rect x="6" y="3" width="1" height="6" fill="#000000" />
+                  <rect x="0" y="8" width="7" height="1" fill="#000000" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                class="win98-winbtn win98-winbtn--close"
+                :aria-label="isSubpage ? 'Back to Wallet' : 'Minimize Window'"
+                :title="isSubpage ? 'Close Window' : 'Minimize'"
+                @click.stop="handleCloseButton"
+              >
+                <svg
+                  width="9"
+                  height="9"
+                  viewBox="0 0 9 9"
+                  shape-rendering="crispEdges"
+                >
+                  <path
+                    d="M1 1h2v1h1v1h1V2h1V1h2v1H7v1H6v1H5v1h1v1h1v1h1v1H6V7H5V6H4v1H3v1H1V7h1V6h1V5h1V4H3V3H2V2H1V1z"
+                    fill="#000000"
+                  />
+                </svg>
+              </button>
             </div>
           </div>
-          <div class="win98-dialog-mini-body">
-            <p>Cashu 98 Wallet is minimized to the taskbar.</p>
+
+          <!-- Classic Windows 98 Menu Bar -->
+          <div class="win98-menubar" role="menubar">
+            <div v-for="menu in menus" :key="menu.id" class="win98-menu-wrap">
+              <button
+                type="button"
+                class="win98-menu-trigger"
+                :class="{ 'win98-menu-trigger--open': openMenu === menu.id }"
+                @click.stop="toggleMenu(menu.id)"
+                @mouseenter="openMenu && (openMenu = menu.id)"
+              >
+                <span class="win98-accel">{{ menu.label.charAt(0) }}</span
+                >{{ menu.label.slice(1) }}
+              </button>
+              <div
+                v-if="openMenu === menu.id"
+                class="win98-dropdown"
+                role="menu"
+                @click.stop
+              >
+                <template v-for="(item, idx) in menu.items" :key="idx">
+                  <div v-if="item.separator" class="win98-dropdown-sep"></div>
+                  <button
+                    v-else
+                    type="button"
+                    class="win98-dropdown-item"
+                    role="menuitem"
+                    @click="runMenuItem(item)"
+                  >
+                    <span class="win98-dropdown-check">{{
+                      item.checked ? "✓" : ""
+                    }}</span>
+                    <span class="win98-dropdown-label">{{ item.label }}</span>
+                    <span
+                      v-if="item.shortcut"
+                      class="win98-dropdown-shortcut"
+                      >{{ item.shortcut }}</span
+                    >
+                  </button>
+                </template>
+              </div>
+            </div>
+
+            <div class="win98-menubar-spacer"></div>
+
+            <!-- Quick Win98 Toolbar Navigation on Subpages -->
+            <button
+              v-if="isSubpage"
+              type="button"
+              class="win98-menubar-back"
+              @click.stop="goBack"
+            >
+              ◀ Back
+            </button>
+          </div>
+
+          <!-- Window Body (Actual Cashu.me Layout Slot) -->
+          <div class="win98-window-body">
+            <slot />
+          </div>
+
+          <!-- Classic Windows 98 Status Bar -->
+          <div class="win98-statusbar">
             <button
               type="button"
-              class="win98-push-btn"
-              @click.stop="isMinimized = false"
+              class="win98-status-pane win98-status-pane--grow"
+              title="Active Mint — Click to manage mints"
+              @click="openMintsTab"
             >
-              Restore Wallet
+              <span class="win98-status-dot" :class="mintDotClass"></span>
+              <span class="win98-status-text">
+                {{ activeMintDisplay }}
+              </span>
             </button>
+            <div class="win98-status-pane win98-status-pane--unit">
+              {{ (activeUnit || "sat").toUpperCase() }}
+            </div>
+            <div class="win98-status-pane win98-status-pane--net">
+              <span
+                class="win98-status-dot"
+                :class="
+                  isOffline
+                    ? 'win98-status-dot--red'
+                    : 'win98-status-dot--green'
+                "
+              ></span>
+              <span>{{ isOffline ? "Offline" : "Online" }}</span>
+            </div>
+            <div class="win98-status-grip" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <!-- Minimized Desktop Hint -->
+        <div
+          v-if="isMinimized"
+          class="win98-minimized-hint"
+          @click.stop="isMinimized = false"
+        >
+          <div class="win98-dialog-mini">
+            <div class="win98-titlebar">
+              <div class="win98-titlebar-left">
+                <span class="win98-titlebar-text">Cashu 98</span>
+              </div>
+            </div>
+            <div class="win98-dialog-mini-body">
+              <p>Cashu 98 Wallet is minimized to the taskbar.</p>
+              <button
+                type="button"
+                class="win98-push-btn"
+                @click.stop="isMinimized = false"
+              >
+                Restore Wallet
+              </button>
+            </div>
           </div>
         </div>
       </div>
