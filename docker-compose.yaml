@@ -1,0 +1,17 @@
+services:
+  cashu98:
+    image: cashu-98-wallet
+    build: .
+    container_name: cashu-98-wallet
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+      - /var/run
+    ports:
+      - "127.0.0.1:3000:8080"

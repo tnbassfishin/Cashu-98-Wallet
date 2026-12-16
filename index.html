@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <title><%= productName %></title>
+
+    <meta charset="utf-8" />
+    <meta name="description" content="<%= productDescription %>" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta name="msapplication-tap-highlight" content="no" />
+    <meta
+      name="viewport"
+      content="user-scalable=no, initial-scale=1, maximum-scale=1, minimum-scale=1, width=device-width<% if (ctx.mode.cordova || ctx.mode.capacitor) { %>, viewport-fit=cover<% } %>"
+    />
+
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="128x128"
+      href="icons/128x128.png"
+    />
+    <link rel="icon" type="image/png" sizes="96x96" href="icons/96x96.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="icons/32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="icons/16x16.png" />
+    <link rel="icon" type="image/ico" href="favicon.ico" />
+
+    <style>
+      html {
+        background-color: #008080;
+      }
+      #app-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background-color: var(--cashu-splash-bg, #008080);
+        opacity: 1;
+        transition: opacity 0.3s ease;
+        font-family: "MS Sans Serif", Tahoma, Arial, sans-serif;
+      }
+      #app-splash.app-splash-fade {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .win98-splash-box {
+        background: #c0c0c0;
+        color: #000000;
+        padding: 3px;
+        width: 280px;
+        box-shadow: inset -1px -1px 0 #000000, inset 1px 1px 0 #dfdfdf,
+          inset -2px -2px 0 #808080, inset 2px 2px 0 #ffffff,
+          4px 4px 0 rgba(0, 0, 0, 0.35);
+      }
+      .win98-splash-title {
+        background: linear-gradient(90deg, #000080 0%, #1084d0 100%);
+        color: #ffffff;
+        font-size: 12px;
+        font-weight: 700;
+        padding: 4px 6px;
+      }
+      .win98-splash-content {
+        padding: 18px 16px 14px 16px;
+        text-align: center;
+      }
+      .win98-splash-content img {
+        width: 56px;
+        height: 56px;
+        margin-bottom: 10px;
+      }
+      .win98-splash-label {
+        font-size: 12px;
+        margin-bottom: 10px;
+      }
+      .win98-splash-progress {
+        height: 16px;
+        background: #ffffff;
+        padding: 2px;
+        box-shadow: inset -1px -1px 0 #ffffff, inset 1px 1px 0 #808080,
+          inset -2px -2px 0 #dfdfdf, inset 2px 2px 0 #000000;
+        overflow: hidden;
+      }
+      .win98-splash-blocks {
+        height: 100%;
+        width: 45%;
+        background: repeating-linear-gradient(
+          90deg,
+          #000080 0px,
+          #000080 8px,
+          transparent 8px,
+          transparent 10px
+        );
+        animation: win98-boot-slide 1.1s linear infinite;
+      }
+      @keyframes win98-boot-slide {
+        from {
+          transform: translateX(-100%);
+        }
+        to {
+          transform: translateX(260%);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #app-splash {
+          transition: none;
+        }
+        .win98-splash-blocks {
+          animation: none;
+          width: 100%;
+        }
+      }
+    </style>
+    <script>
+      (function () {
+        try {
+          var rawTheme = window.localStorage.getItem("cashu.theme");
+          var theme = rawTheme
+            ? String(rawTheme).replace(/^__q_[a-z]+\|/i, "")
+            : "win98";
+          var bg = "#008080";
+          if (theme !== "win98") {
+            var raw = window.localStorage.getItem("cashu.darkMode");
+            var isDark = true;
+            if (raw != null) {
+              var v = String(raw).replace(/^__q_[a-z]+\|/i, "");
+              isDark = v === "1" || v === "true";
+            }
+            bg = isDark ? "#000000" : "#ffffff";
+          }
+          document.documentElement.style.backgroundColor = bg;
+          document.documentElement.style.setProperty("--cashu-splash-bg", bg);
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="app-splash">
+      <div class="win98-splash-box">
+        <div class="win98-splash-title">Cashu 98</div>
+        <div class="win98-splash-content">
+          <img src="icons/icon-192x192.png" alt="Cashu 98" />
+          <div class="win98-splash-label">
+            Starting Cashu 98 Ecash Wallet...
+          </div>
+          <div class="win98-splash-progress">
+            <div class="win98-splash-blocks"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <!-- quasar:entry-point -->
+  </body>
+</html>

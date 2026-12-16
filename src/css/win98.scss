@@ -1,0 +1,1819 @@
+// ============================================================================
+// Cashu 98 — Authentic Windows 98 Theme for Cashu.me
+// Scoped under [data-theme="win98"] so all original Cashu.me themes keep
+// working seamlessly when switched in Settings -> Appearance.
+// ============================================================================
+
+$w98-desktop: #008080;
+$w98-face: #c0c0c0;
+$w98-face-alt: #d4d0c8;
+$w98-light: #ffffff;
+$w98-highlight: #dfdfdf;
+$w98-shadow: #808080;
+$w98-dark: #000000;
+$w98-navy: #000080;
+$w98-navy-end: #1084d0;
+$w98-field: #ffffff;
+$w98-tooltip: #ffffe1;
+$w98-green: #008000;
+$w98-red: #b00000;
+
+$w98-font: "MS Sans Serif", "Tahoma", "Geneva", "Segoe UI", Arial, sans-serif;
+$w98-mono: "Fixedsys", "Lucida Console", "Courier New", monospace;
+
+@mixin w98-outset {
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: inset -1px -1px 0 $w98-dark, inset 1px 1px 0 $w98-light,
+    inset -2px -2px 0 $w98-shadow, inset 2px 2px 0 $w98-highlight !important;
+}
+
+@mixin w98-outset-window {
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: inset -1px -1px 0 $w98-dark, inset 1px 1px 0 $w98-highlight,
+    inset -2px -2px 0 $w98-shadow, inset 2px 2px 0 $w98-light !important;
+}
+
+@mixin w98-inset {
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: inset -1px -1px 0 $w98-light, inset 1px 1px 0 $w98-shadow,
+    inset -2px -2px 0 $w98-highlight, inset 2px 2px 0 $w98-dark !important;
+}
+
+@mixin w98-inset-thin {
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: inset -1px -1px 0 $w98-light, inset 1px 1px 0 $w98-shadow !important;
+}
+
+@mixin w98-pressed {
+  box-shadow: inset 1px 1px 0 $w98-dark, inset -1px -1px 0 $w98-light,
+    inset 2px 2px 0 $w98-shadow, inset -2px -2px 0 $w98-highlight !important;
+}
+
+@mixin w98-groupbox {
+  background: $w98-face !important;
+  border: 1px solid $w98-shadow !important;
+  border-radius: 0 !important;
+  box-shadow: 1px 1px 0 $w98-light, inset 1px 1px 0 $w98-light !important;
+}
+
+// ============================================================================
+// Root Body & Global Typography / Color Tokens
+// ============================================================================
+body[data-theme="win98"] {
+  --q-primary: #{$w98-navy};
+  --q-primary-rgb: 0, 0, 128;
+  --q-secondary: #{$w98-navy-end};
+  --q-accent: #{$w98-navy};
+  --q-dark: #{$w98-face};
+  --q-dark-page: #{$w98-desktop};
+  --q-positive: #{$w98-green};
+  --q-negative: #{$w98-red};
+  --q-info: #{$w98-navy-end};
+  --q-warning: #806000;
+  --primary-color: #{$w98-navy};
+
+  background: $w98-desktop !important;
+  color: $w98-dark !important;
+  font-family: $w98-font !important;
+  font-size: 13px;
+  -webkit-font-smoothing: none;
+  -moz-osx-font-smoothing: auto;
+
+  // Classic Win98 Scrollbars
+  ::-webkit-scrollbar {
+    display: block !important;
+    width: 16px;
+    height: 16px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background-color: $w98-highlight;
+    background-image: linear-gradient(
+        45deg,
+        $w98-light 25%,
+        transparent 25%,
+        transparent 75%,
+        $w98-light 75%
+      ),
+      linear-gradient(
+        45deg,
+        $w98-light 25%,
+        transparent 25%,
+        transparent 75%,
+        $w98-light 75%
+      );
+    background-size: 2px 2px;
+    background-position: 0 0, 1px 1px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: $w98-face;
+    box-shadow: inset -1px -1px 0 $w98-dark, inset 1px 1px 0 $w98-light,
+      inset -2px -2px 0 $w98-shadow, inset 2px 2px 0 $w98-highlight;
+  }
+
+  ::-webkit-scrollbar-corner {
+    background: $w98-face;
+  }
+
+  // Override hardcoded dark/white utilities across Cashu.me components
+  .bg-dark,
+  .q-card--dark,
+  .q-stepper--dark,
+  .q-drawer--dark,
+  .q-menu--dark {
+    background: $w98-face !important;
+    color: $w98-dark !important;
+  }
+
+  .bg-white {
+    background: $w98-face !important;
+    color: $w98-dark !important;
+  }
+
+  .text-white {
+    color: $w98-dark !important;
+  }
+
+  .text-primary {
+    color: $w98-navy !important;
+  }
+
+  .text-secondary {
+    color: #202020 !important;
+  }
+
+  .text-grey,
+  .text-grey-5,
+  .text-grey-6,
+  .text-grey-7 {
+    color: #404040 !important;
+  }
+
+  .bg-primary {
+    background: $w98-navy !important;
+    color: $w98-light !important;
+  }
+
+  .text-amount-positive,
+  .text-positive {
+    color: $w98-green !important;
+  }
+
+  .text-negative,
+  .text-red {
+    color: $w98-red !important;
+  }
+
+  a {
+    color: #0000ee;
+    text-decoration: underline;
+  }
+
+  a:visited {
+    color: #551a8b;
+  }
+
+  code,
+  pre {
+    font-family: $w98-mono !important;
+  }
+}
+
+// ============================================================================
+// Windows 98 Desktop Shell, Window Chrome, Menu Bar, Status Bar & Taskbar
+// ============================================================================
+body[data-theme="win98"] {
+  .win98-desktop {
+    position: relative;
+    width: 100vw;
+    height: 100dvh;
+    background: $w98-desktop;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px 12px 42px 12px;
+    box-sizing: border-box;
+    overflow: hidden;
+  }
+
+  // Desktop Shortcut Icons (Desktop viewports)
+  .win98-desktop-icons {
+    position: fixed;
+    top: 14px;
+    left: 14px;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .win98-desktop-icon {
+    appearance: none;
+    background: transparent;
+    border: 1px solid transparent;
+    padding: 4px 6px;
+    width: 78px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    color: $w98-light;
+    font-family: $w98-font;
+    font-size: 11px;
+    line-height: 1.25;
+    text-align: center;
+
+    &:hover .win98-desktop-icon-label {
+      text-decoration: underline;
+    }
+
+    &--selected {
+      .win98-desktop-icon-label {
+        background: $w98-navy;
+        color: $w98-light;
+        outline: 1px dotted #ffff00;
+        padding: 1px 3px;
+      }
+      .win98-desktop-icon-art {
+        filter: drop-shadow(0 0 0 $w98-navy);
+      }
+    }
+  }
+
+  .win98-desktop-icon-art {
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    filter: drop-shadow(1px 1px 0 rgba(0, 0, 0, 0.55));
+  }
+
+  .win98-desktop-icon-label {
+    text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.85);
+    word-break: break-word;
+  }
+
+  // Application Window
+  .win98-window {
+    position: relative;
+    z-index: 10;
+    width: min(740px, calc(100vw - 200px));
+    height: min(820px, calc(100dvh - 54px));
+    background: $w98-face;
+    padding: 3px;
+    display: flex;
+    flex-direction: column;
+    @include w98-outset-window;
+    box-shadow: inset -1px -1px 0 $w98-dark, inset 1px 1px 0 $w98-highlight,
+      inset -2px -2px 0 $w98-shadow, inset 2px 2px 0 $w98-light,
+      4px 4px 0 rgba(0, 0, 0, 0.3) !important;
+
+    &--maximized {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 30px;
+      width: 100vw !important;
+      height: calc(100dvh - 30px) !important;
+      max-width: none !important;
+      max-height: none !important;
+      z-index: 30;
+    }
+  }
+
+  @media (max-width: 959px) {
+    .win98-desktop {
+      padding: 0 0 30px 0;
+    }
+
+    .win98-desktop-icons {
+      display: none;
+    }
+
+    .win98-window {
+      width: 100vw;
+      height: calc(100dvh - 30px);
+      max-width: none;
+      max-height: none;
+    }
+  }
+
+  // Classic Win98 Title Bar
+  .win98-titlebar {
+    height: 24px;
+    flex-shrink: 0;
+    background: linear-gradient(90deg, $w98-navy 0%, $w98-navy-end 100%);
+    color: $w98-light !important;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 3px 2px 5px;
+    user-select: none;
+  }
+
+  .win98-titlebar-left {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .win98-titlebar-icon {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+
+  .win98-titlebar-text {
+    color: $w98-light !important;
+    font-family: $w98-font;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .win98-titlebar-controls {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  .win98-winbtn {
+    appearance: none;
+    width: 18px;
+    height: 16px;
+    padding: 0;
+    background: $w98-face;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    @include w98-outset;
+
+    &:active {
+      @include w98-pressed;
+      padding-top: 1px;
+      padding-left: 1px;
+    }
+
+    &--close {
+      margin-left: 2px;
+    }
+  }
+
+  // Classic Win98 Menu Bar
+  .win98-menubar {
+    position: relative;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    height: 24px;
+    padding: 1px 4px;
+    background: $w98-face;
+    border-bottom: 1px solid $w98-shadow;
+    box-shadow: 0 1px 0 $w98-light;
+    margin-bottom: 1px;
+  }
+
+  .win98-menu-wrap {
+    position: relative;
+  }
+
+  .win98-menu-trigger {
+    appearance: none;
+    background: transparent;
+    border: none;
+    color: $w98-dark;
+    font-family: $w98-font;
+    font-size: 12px;
+    padding: 2px 7px;
+    cursor: pointer;
+    line-height: 1.3;
+
+    &:hover,
+    &--open {
+      background: $w98-navy;
+      color: $w98-light;
+    }
+  }
+
+  .win98-accel {
+    text-decoration: underline;
+  }
+
+  .win98-menubar-spacer {
+    flex: 1;
+  }
+
+  .win98-menubar-back {
+    appearance: none;
+    background: $w98-face;
+    color: $w98-dark;
+    font-family: $w98-font;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 1px 8px;
+    height: 19px;
+    cursor: pointer;
+    @include w98-outset;
+
+    &:active {
+      @include w98-pressed;
+    }
+  }
+
+  // Dropdown Menus
+  .win98-dropdown {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    min-width: 220px;
+    background: $w98-face;
+    padding: 3px;
+    z-index: 200;
+    @include w98-outset-window;
+    box-shadow: inset -1px -1px 0 $w98-dark, inset 1px 1px 0 $w98-highlight,
+      inset -2px -2px 0 $w98-shadow, inset 2px 2px 0 $w98-light,
+      2px 2px 0 rgba(0, 0, 0, 0.35) !important;
+  }
+
+  .win98-dropdown-item {
+    appearance: none;
+    width: 100%;
+    background: transparent;
+    border: none;
+    color: $w98-dark;
+    font-family: $w98-font;
+    font-size: 12px;
+    padding: 4px 10px 4px 6px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+      background: $w98-navy;
+      color: $w98-light;
+
+      .win98-dropdown-shortcut {
+        color: $w98-light;
+      }
+    }
+  }
+
+  .win98-dropdown-check {
+    width: 14px;
+    display: inline-block;
+    text-align: center;
+    font-weight: 700;
+  }
+
+  .win98-dropdown-label {
+    flex: 1;
+    white-space: nowrap;
+  }
+
+  .win98-dropdown-shortcut {
+    color: #404040;
+    font-size: 11px;
+    margin-left: 12px;
+  }
+
+  .win98-dropdown-sep {
+    height: 0;
+    margin: 3px 2px;
+    border-top: 1px solid $w98-shadow;
+    border-bottom: 1px solid $w98-light;
+  }
+
+  // Scrollable Window Body
+  .win98-window-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    background: $w98-face;
+    position: relative;
+
+    .q-layout {
+      min-height: 100% !important;
+    }
+
+    .q-header {
+      position: relative !important;
+      top: auto !important;
+      left: auto !important;
+      right: auto !important;
+      z-index: 2 !important;
+      margin-top: 0 !important;
+      background: $w98-face !important;
+      border-bottom: 1px solid $w98-shadow;
+      box-shadow: 0 1px 0 $w98-light;
+    }
+
+    .q-page-container {
+      padding-top: 0 !important;
+      background: $w98-face !important;
+    }
+
+    .q-toolbar {
+      min-height: 36px !important;
+      padding: 2px 8px !important;
+    }
+  }
+
+  // Classic Win98 Status Bar
+  .win98-statusbar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: stretch;
+    gap: 3px;
+    padding: 3px 2px 1px 2px;
+    background: $w98-face;
+    border-top: 1px solid $w98-light;
+    font-size: 11px;
+    height: 24px;
+  }
+
+  .win98-status-pane {
+    appearance: none;
+    background: $w98-face;
+    color: $w98-dark;
+    font-family: $w98-font;
+    font-size: 11px;
+    padding: 1px 6px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    @include w98-inset-thin;
+
+    &--grow {
+      flex: 1;
+      cursor: pointer;
+      text-align: left;
+
+      &:hover {
+        background: $w98-highlight;
+      }
+    }
+
+    &--unit {
+      font-weight: 700;
+      font-family: $w98-mono;
+      padding: 1px 8px;
+    }
+
+    &--net {
+      padding: 1px 8px;
+    }
+  }
+
+  .win98-status-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .win98-status-dot {
+    width: 7px;
+    height: 7px;
+    flex-shrink: 0;
+    border: 1px solid $w98-dark;
+
+    &--green {
+      background: #00d000;
+    }
+    &--red {
+      background: #ff0000;
+    }
+    &--grey {
+      background: #808080;
+    }
+  }
+
+  .win98-status-grip {
+    width: 14px;
+    flex-shrink: 0;
+    background: repeating-linear-gradient(
+      -45deg,
+      transparent 0px,
+      transparent 2px,
+      $w98-shadow 2px,
+      $w98-shadow 3px,
+      $w98-light 3px,
+      $w98-light 4px
+    );
+  }
+
+  // Minimized Window Hint
+  .win98-minimized-hint {
+    z-index: 15;
+    cursor: pointer;
+  }
+
+  .win98-dialog-mini {
+    width: 300px;
+    background: $w98-face;
+    padding: 3px;
+    @include w98-outset-window;
+  }
+
+  .win98-dialog-mini-body {
+    padding: 16px;
+    text-align: center;
+    color: $w98-dark;
+
+    p {
+      margin: 0 0 12px 0;
+      font-size: 12px;
+    }
+  }
+
+  .win98-push-btn {
+    appearance: none;
+    background: $w98-face;
+    color: $w98-dark;
+    font-family: $w98-font;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 5px 16px;
+    cursor: pointer;
+    @include w98-outset;
+
+    &:active {
+      @include w98-pressed;
+    }
+  }
+
+  // Classic Win98 Start Menu
+  .win98-start-menu {
+    position: fixed;
+    left: 2px;
+    bottom: 30px;
+    z-index: 5000;
+    width: 248px;
+    background: $w98-face;
+    padding: 3px;
+    display: flex;
+    @include w98-outset-window;
+    box-shadow: inset -1px -1px 0 $w98-dark, inset 1px 1px 0 $w98-highlight,
+      inset -2px -2px 0 $w98-shadow, inset 2px 2px 0 $w98-light,
+      3px 3px 0 rgba(0, 0, 0, 0.35) !important;
+  }
+
+  .win98-start-banner {
+    width: 26px;
+    flex-shrink: 0;
+    background: linear-gradient(180deg, $w98-navy 0%, $w98-navy-end 100%);
+    color: $w98-light;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding-bottom: 8px;
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    font-family: $w98-font;
+    font-size: 16px;
+    letter-spacing: 0.04em;
+    user-select: none;
+  }
+
+  .win98-start-banner-bold {
+    font-weight: 700;
+    color: #c0c0c0;
+  }
+
+  .win98-start-banner-light {
+    font-weight: 400;
+    color: $w98-light;
+    margin-top: 2px;
+  }
+
+  .win98-start-items {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 2px 0 2px 2px;
+  }
+
+  .win98-start-item {
+    appearance: none;
+    width: 100%;
+    background: transparent;
+    border: none;
+    color: $w98-dark;
+    font-family: $w98-font;
+    font-size: 12px;
+    padding: 6px 8px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+      background: $w98-navy;
+      color: $w98-light;
+    }
+  }
+
+  .win98-start-item-icon {
+    width: 18px;
+    text-align: center;
+    font-size: 13px;
+  }
+
+  // Classic Win98 Taskbar
+  .win98-taskbar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 30px;
+    z-index: 4000;
+    background: $w98-face;
+    border-top: 1px solid $w98-light;
+    box-shadow: inset 0 1px 0 $w98-highlight;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 4px;
+    user-select: none;
+  }
+
+  .win98-start-btn {
+    appearance: none;
+    height: 24px;
+    padding: 0 8px 0 5px;
+    background: $w98-face;
+    color: $w98-dark;
+    font-family: $w98-font;
+    font-size: 12px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    flex-shrink: 0;
+    @include w98-outset;
+
+    &:active,
+    &--pressed {
+      @include w98-pressed;
+      outline: 1px dotted $w98-dark;
+      outline-offset: -4px;
+    }
+  }
+
+  .win98-taskbar-divider {
+    width: 2px;
+    height: 20px;
+    border-left: 1px solid $w98-shadow;
+    border-right: 1px solid $w98-light;
+    margin: 0 2px;
+    flex-shrink: 0;
+  }
+
+  .win98-task-item {
+    appearance: none;
+    height: 24px;
+    max-width: 240px;
+    min-width: 120px;
+    padding: 0 8px;
+    background: $w98-face;
+    color: $w98-dark;
+    font-family: $w98-font;
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    @include w98-outset;
+
+    &--active {
+      font-weight: 700;
+      background-color: $w98-highlight;
+      background-image: linear-gradient(
+          45deg,
+          $w98-light 25%,
+          transparent 25%,
+          transparent 75%,
+          $w98-light 75%
+        ),
+        linear-gradient(
+          45deg,
+          $w98-light 25%,
+          transparent 25%,
+          transparent 75%,
+          $w98-light 75%
+        );
+      background-size: 2px 2px;
+      background-position: 0 0, 1px 1px;
+      @include w98-pressed;
+    }
+  }
+
+  .win98-task-item-label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .win98-taskbar-spacer {
+    flex: 1;
+  }
+
+  .win98-tray {
+    height: 22px;
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: $w98-face;
+    color: $w98-dark;
+    font-family: $w98-font;
+    font-size: 11px;
+    flex-shrink: 0;
+    @include w98-inset-thin;
+  }
+
+  .win98-tray-net {
+    display: flex;
+    align-items: center;
+  }
+
+  .win98-tray-clock {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+}
+
+// ============================================================================
+// Quasar Controls & Primitives — Authentic Windows 98 Styling
+// ============================================================================
+body[data-theme="win98"] {
+  // Buttons
+  .q-btn {
+    border-radius: 0 !important;
+    font-family: $w98-font !important;
+    text-transform: none !important;
+    letter-spacing: 0 !important;
+    box-shadow: none !important;
+
+    .q-focus-helper,
+    .q-ripple {
+      display: none !important;
+    }
+
+    &:not(.q-btn--flat):not(.q-btn--outline) {
+      background: $w98-face !important;
+      color: $w98-dark !important;
+      font-weight: 700;
+      @include w98-outset;
+
+      &:active:not(.disabled) {
+        @include w98-pressed;
+        transform: translate(1px, 1px);
+      }
+
+      &:focus-visible {
+        outline: 1px dotted $w98-dark;
+        outline-offset: -4px;
+      }
+    }
+
+    // Primary buttons get the classic Win98 default-button outer black ring
+    &.bg-primary:not(.q-btn--flat):not(.q-btn--outline) {
+      background: $w98-face !important;
+      color: $w98-dark !important;
+      box-shadow: inset -1px -1px 0 $w98-dark, inset 1px 1px 0 $w98-dark,
+        inset -2px -2px 0 $w98-dark, inset 2px 2px 0 $w98-light,
+        inset -3px -3px 0 $w98-shadow, inset 3px 3px 0 $w98-highlight !important;
+
+      &:active:not(.disabled) {
+        box-shadow: inset 1px 1px 0 $w98-dark, inset -1px -1px 0 $w98-dark,
+          inset 2px 2px 0 $w98-shadow !important;
+      }
+    }
+
+    &.q-btn--outline {
+      background: $w98-face !important;
+      color: $w98-dark !important;
+      @include w98-outset;
+
+      &::before {
+        border: none !important;
+      }
+
+      &:active:not(.disabled) {
+        @include w98-pressed;
+      }
+    }
+
+    &.q-btn--flat {
+      color: $w98-dark !important;
+      background: transparent !important;
+
+      &:hover:not(.disabled) {
+        @include w98-outset;
+        background: $w98-face !important;
+      }
+
+      &:active:not(.disabled) {
+        @include w98-pressed;
+        background: $w98-face !important;
+      }
+    }
+
+    &.disabled,
+    &[disabled] {
+      opacity: 1 !important;
+      color: $w98-shadow !important;
+      text-shadow: 1px 1px 0 $w98-light;
+    }
+  }
+
+  // Inputs, Textareas & Selects
+  .q-field {
+    font-family: $w98-font;
+
+    .q-field__control {
+      background: $w98-field !important;
+      color: $w98-dark !important;
+      border-radius: 0 !important;
+      @include w98-inset;
+
+      &::before,
+      &::after {
+        display: none !important;
+      }
+    }
+
+    .q-field__native,
+    .q-field__input,
+    .q-field__prefix,
+    .q-field__suffix,
+    textarea {
+      color: $w98-dark !important;
+      font-family: $w98-font;
+    }
+
+    .q-field__label {
+      color: #404040 !important;
+    }
+
+    .q-field__marginal {
+      color: $w98-dark !important;
+    }
+
+    .q-field__bottom {
+      color: #303030 !important;
+    }
+
+    &.q-field--error .q-field__messages {
+      color: $w98-red !important;
+      font-weight: 700;
+    }
+  }
+
+  // Checkboxes
+  .q-checkbox {
+    color: $w98-dark !important;
+
+    .q-checkbox__bg {
+      background: $w98-field !important;
+      border: none !important;
+      border-radius: 0 !important;
+      @include w98-inset;
+    }
+
+    .q-checkbox__svg {
+      color: $w98-dark !important;
+    }
+
+    .q-checkbox__label {
+      color: $w98-dark !important;
+    }
+  }
+
+  // Toggles (Retro Win98 recessed switch track + raised bevel thumb)
+  .q-toggle {
+    .q-toggle__track {
+      border-radius: 0 !important;
+      height: 16px !important;
+      opacity: 1 !important;
+      background: $w98-highlight !important;
+      @include w98-inset-thin;
+    }
+
+    .q-toggle__thumb {
+      border-radius: 0 !important;
+      top: 0.22em;
+
+      &::after {
+        border-radius: 0 !important;
+        background: $w98-face !important;
+        @include w98-outset;
+      }
+    }
+
+    .q-toggle__inner--truthy .q-toggle__track {
+      background: $w98-navy !important;
+    }
+  }
+
+  // Cards
+  .q-card {
+    background: $w98-face !important;
+    color: $w98-dark !important;
+    border-radius: 0 !important;
+    @include w98-outset-window;
+  }
+
+  // Badges
+  .q-badge {
+    border-radius: 0 !important;
+    font-family: $w98-font !important;
+    border: 1px solid $w98-dark;
+  }
+
+  // Banners
+  .q-banner {
+    border-radius: 0 !important;
+    background: $w98-tooltip !important;
+    color: $w98-dark !important;
+    border: 1px solid $w98-dark !important;
+  }
+
+  // Menus & Select Popups
+  .q-menu {
+    border-radius: 0 !important;
+    background: $w98-face !important;
+    color: $w98-dark !important;
+    @include w98-outset-window;
+
+    .q-item:hover {
+      background: $w98-navy !important;
+      color: $w98-light !important;
+    }
+  }
+
+  // Tooltips (Classic Win98 Pale Yellow Tooltip)
+  .q-tooltip {
+    background: $w98-tooltip !important;
+    color: $w98-dark !important;
+    border: 1px solid $w98-dark !important;
+    border-radius: 0 !important;
+    font-family: $w98-font !important;
+    font-size: 11px !important;
+    padding: 3px 6px !important;
+    box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.35) !important;
+  }
+
+  // Notifications
+  .q-notification {
+    border-radius: 0 !important;
+    background: $w98-tooltip !important;
+    color: $w98-dark !important;
+    border: 1px solid $w98-dark !important;
+    font-family: $w98-font !important;
+    box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.4) !important;
+
+    .q-btn,
+    .q-icon {
+      color: $w98-dark !important;
+    }
+  }
+
+  // Spinners
+  .q-spinner {
+    color: $w98-navy !important;
+  }
+
+  // Separators
+  .q-separator {
+    background: $w98-shadow !important;
+    box-shadow: 0 1px 0 $w98-light;
+  }
+
+  // Pagination
+  .q-pagination .q-btn {
+    min-width: 28px;
+    min-height: 26px;
+    margin: 0 2px;
+  }
+}
+
+// ============================================================================
+// Wallet Main Page (BalanceView, Action Buttons, Property Sheet Tabs, History, Mints)
+// ============================================================================
+body[data-theme="win98"] {
+  // Balance Vault Panel
+  .balance-carousel-shell {
+    margin: 6px auto 12px auto !important;
+    padding: 14px 12px 10px 12px !important;
+    max-width: 480px;
+    background: $w98-field !important;
+    @include w98-inset;
+
+    .balance-amount {
+      font-family: $w98-mono !important;
+      color: $w98-navy !important;
+      letter-spacing: -0.02em;
+    }
+
+    .balance-secondary-line {
+      font-family: $w98-font !important;
+      color: #404040 !important;
+    }
+
+    .balance-unit-dot {
+      border-radius: 0 !important;
+      width: 10px !important;
+      height: 10px !important;
+      background: $w98-face !important;
+      border: 1px solid $w98-dark !important;
+
+      &--active {
+        background: $w98-navy !important;
+      }
+    }
+  }
+
+  // Wallet Receive / Scan / Send Buttons
+  .wallet-action-btn {
+    min-width: 132px !important;
+    height: 38px !important;
+    font-size: 14px !important;
+    font-weight: 700 !important;
+  }
+
+  .scan-button-container {
+    padding-bottom: 15px;
+
+    .q-btn {
+      width: 46px !important;
+      height: 38px !important;
+      padding: 0 !important;
+      background: $w98-face !important;
+      color: $w98-dark !important;
+      @include w98-outset;
+
+      &:active {
+        @include w98-pressed;
+      }
+    }
+  }
+
+  // Classic Windows 98 Property Sheet Tabs (History / Mints)
+  .q-tabs {
+    background: $w98-face !important;
+    padding: 0 8px;
+    align-items: flex-end;
+
+    .q-tabs__content {
+      justify-content: flex-start !important;
+      gap: 2px;
+    }
+
+    .q-tab {
+      background: #b6b6b6 !important;
+      color: $w98-dark !important;
+      border-radius: 0 !important;
+      min-height: 30px !important;
+      padding: 0 18px !important;
+      margin-bottom: 0;
+      box-shadow: inset -1px 0 0 $w98-dark, inset 1px 1px 0 $w98-light,
+        inset -2px 0 0 $w98-shadow, inset 2px 2px 0 $w98-highlight !important;
+
+      .q-tab__indicator {
+        display: none !important;
+      }
+
+      .q-tab__label {
+        font-family: $w98-font !important;
+        font-size: 12px !important;
+        font-weight: 400;
+      }
+
+      &.q-tab--active {
+        background: $w98-face !important;
+        z-index: 3;
+        min-height: 34px !important;
+        margin-bottom: -2px;
+        padding-bottom: 2px !important;
+
+        .q-tab__label {
+          font-weight: 700 !important;
+          color: $w98-dark !important;
+        }
+      }
+    }
+  }
+
+  .q-tab-panels {
+    background: $w98-face !important;
+    margin: 0 8px 8px 8px;
+    @include w98-outset-window;
+  }
+
+  .q-tab-panel {
+    background: $w98-face !important;
+    padding: 12px !important;
+  }
+
+  // History Table — Windows Explorer ListView
+  [data-testid="history-row"] {
+    background: $w98-field !important;
+    color: $w98-dark !important;
+    border-bottom: 1px solid #dfdfdf;
+    padding: 8px 10px !important;
+
+    &:hover {
+      background: $w98-navy !important;
+      color: $w98-light !important;
+
+      .text-grey-6,
+      .transaction-label,
+      .amount-text,
+      .transaction-icon,
+      .q-icon {
+        color: $w98-light !important;
+      }
+    }
+  }
+
+  .q-tab-panel .q-list:has([data-testid="history-row"]) {
+    background: $w98-field !important;
+    padding: 2px;
+    @include w98-inset;
+  }
+
+  // Mint Cards in MintSettings
+  .mint-card {
+    border-radius: 0 !important;
+    background: $w98-field !important;
+    color: $w98-dark !important;
+    @include w98-outset-window;
+
+    &.q-item--active {
+      background: #eef4ff !important;
+      box-shadow: inset -1px -1px 0 $w98-navy, inset 1px 1px 0 $w98-navy,
+        inset -2px -2px 0 $w98-navy, inset 2px 2px 0 $w98-navy !important;
+    }
+
+    .more-vert-icon .q-icon {
+      color: $w98-dark !important;
+    }
+
+    .mint-name {
+      color: $w98-dark !important;
+      font-weight: 700;
+    }
+
+    .mint-url {
+      color: #404040 !important;
+      font-family: $w98-mono !important;
+    }
+
+    .currency-unit-badge {
+      border-radius: 0 !important;
+      background: $w98-face !important;
+      color: $w98-dark !important;
+      padding: 2px 6px;
+      @include w98-inset-thin;
+    }
+
+    .currency-unit-text {
+      font-family: $w98-mono !important;
+      font-weight: 700;
+      color: $w98-navy !important;
+    }
+  }
+}
+
+// ============================================================================
+// Dialogs, Bottom Sheets, Send/Receive Flows & Win98 Calculator Keypad
+// ============================================================================
+body[data-theme="win98"] {
+  .q-dialog__backdrop {
+    background: rgba(0, 0, 0, 0.35) !important;
+    backdrop-filter: none !important;
+  }
+
+  .q-dialog__inner > div,
+  .q-dialog__inner--minimized > div {
+    border-radius: 0 !important;
+  }
+
+  .q-dialog .q-card {
+    background: $w98-face !important;
+    color: $w98-dark !important;
+    border-radius: 0 !important;
+    padding: 3px;
+    @include w98-outset-window;
+    box-shadow: inset -1px -1px 0 $w98-dark, inset 1px 1px 0 $w98-highlight,
+      inset -2px -2px 0 $w98-shadow, inset 2px 2px 0 $w98-light,
+      4px 4px 0 rgba(0, 0, 0, 0.4) !important;
+  }
+
+  // SendDialog & ReceiveDialog Drawer Cards -> Classic Win98 Dialog Box
+  .drawer-card {
+    background: $w98-face !important;
+    color: $w98-dark !important;
+
+    > .q-card__section:first-child {
+      background: linear-gradient(
+        90deg,
+        $w98-navy 0%,
+        $w98-navy-end 100%
+      ) !important;
+      color: $w98-light !important;
+      padding: 4px 6px !important;
+      min-height: 28px;
+
+      .text-h6 {
+        color: $w98-light !important;
+        font-size: 13px !important;
+        font-weight: 700 !important;
+        line-height: 1.2 !important;
+      }
+
+      .q-btn {
+        width: 22px !important;
+        height: 20px !important;
+        min-width: 22px !important;
+        min-height: 20px !important;
+        padding: 0 !important;
+        background: $w98-face !important;
+        color: $w98-dark !important;
+        @include w98-outset;
+
+        svg,
+        .lucide {
+          width: 14px;
+          height: 14px;
+          color: $w98-dark !important;
+        }
+      }
+    }
+
+    .lucide,
+    svg {
+      color: $w98-dark !important;
+    }
+
+    .action-row {
+      background: $w98-face !important;
+      color: $w98-dark !important;
+      border-radius: 0 !important;
+      padding: 12px 14px !important;
+      cursor: pointer;
+      @include w98-outset;
+
+      .icon-circle {
+        border-radius: 0 !important;
+        background: $w98-field !important;
+        color: $w98-navy !important;
+        width: 38px;
+        height: 38px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        @include w98-inset-thin;
+
+        svg,
+        .lucide {
+          color: $w98-navy !important;
+        }
+      }
+
+      &:hover {
+        background: $w98-navy !important;
+        color: $w98-light !important;
+
+        .text-body1 {
+          color: $w98-light !important;
+        }
+      }
+
+      &:active {
+        @include w98-pressed;
+      }
+    }
+  }
+
+  // BottomSheet -> Classic Win98 Dialog Box
+  .bottom-sheet {
+    border-radius: 0 !important;
+    background: $w98-face !important;
+    color: $w98-dark !important;
+
+    .bottom-sheet-header {
+      background: linear-gradient(
+        90deg,
+        $w98-navy 0%,
+        $w98-navy-end 100%
+      ) !important;
+      color: $w98-light !important;
+      padding: 5px 8px !important;
+    }
+
+    .bottom-sheet-title {
+      color: $w98-light !important;
+      font-family: $w98-font !important;
+      font-size: 13px !important;
+      font-weight: 700 !important;
+      letter-spacing: 0 !important;
+    }
+
+    .bottom-sheet-close {
+      opacity: 1 !important;
+      background: $w98-face !important;
+      color: $w98-dark !important;
+      width: 22px !important;
+      height: 20px !important;
+      min-width: 22px !important;
+      min-height: 20px !important;
+      @include w98-outset;
+    }
+  }
+
+  // Fullscreen Send / Receive / Pay Dialogs -> Win98 Window Styling
+  .send-fullscreen,
+  .receive-fullscreen,
+  .pay-fullscreen {
+    background: $w98-face !important;
+    color: $w98-dark !important;
+
+    .dialog-header {
+      color: $w98-dark !important;
+      font-family: $w98-font !important;
+      font-weight: 700 !important;
+    }
+  }
+
+  .mint-selector-btn {
+    border-radius: 0 !important;
+    background: $w98-field !important;
+    color: $w98-dark !important;
+    @include w98-inset;
+
+    .mint-name-label {
+      color: $w98-dark !important;
+      font-weight: 700;
+    }
+  }
+
+  .mint-option {
+    border-radius: 0 !important;
+    color: $w98-dark !important;
+
+    &:hover,
+    &.active {
+      background: $w98-navy !important;
+      color: $w98-light !important;
+
+      .mint-option-name,
+      .mint-option-balance,
+      .text-grey-6 {
+        color: $w98-light !important;
+      }
+    }
+  }
+
+  .mint-preview-pill {
+    border-radius: 0 !important;
+    background: $w98-field !important;
+    color: $w98-dark !important;
+    padding: 10px 12px !important;
+    @include w98-inset;
+  }
+
+  .qr-container {
+    border-radius: 0 !important;
+    background: $w98-field !important;
+    padding: 8px !important;
+    @include w98-inset;
+
+    canvas,
+    img {
+      border-radius: 0 !important;
+    }
+  }
+
+  .amount-display {
+    font-family: $w98-mono !important;
+    color: $w98-navy !important;
+  }
+
+  // Numeric Keyboard -> Classic Windows 98 Calculator (calc.exe) Look!
+  .numeric-keyboard {
+    border-radius: 0 !important;
+    background: $w98-face !important;
+    border-top: 1px solid $w98-shadow;
+    box-shadow: inset 0 1px 0 $w98-light;
+
+    .keyboard-grid {
+      gap: 6px !important;
+    }
+
+    .q-btn {
+      border-radius: 0 !important;
+      background: $w98-face !important;
+      color: $w98-navy !important;
+      font-family: $w98-font !important;
+      font-weight: 700 !important;
+      min-height: 46px !important;
+      @include w98-outset;
+
+      &:active {
+        @include w98-pressed;
+        transform: translate(1px, 1px);
+      }
+
+      &:nth-child(12),
+      &:nth-child(13) {
+        color: $w98-red !important;
+      }
+    }
+  }
+}
+
+// ============================================================================
+// Settings Pages (Control Panel & Property Sheet Group Boxes)
+// ============================================================================
+body[data-theme="win98"] {
+  .settings-sub-page {
+    background: $w98-face !important;
+    color: $w98-dark !important;
+    min-height: 100%;
+  }
+
+  .settings-page-header {
+    border-bottom: 1px solid $w98-shadow;
+    box-shadow: 0 1px 0 $w98-light;
+    margin-bottom: 16px;
+    padding-bottom: 10px !important;
+
+    .text-h5 {
+      font-family: $w98-font !important;
+      font-size: 16px !important;
+      font-weight: 700 !important;
+      color: $w98-dark !important;
+    }
+
+    .text-caption {
+      color: #404040 !important;
+    }
+  }
+
+  .settings-section-title {
+    color: $w98-navy !important;
+    font-size: 12px !important;
+    letter-spacing: 0.02em !important;
+    text-transform: none !important;
+  }
+
+  .settings-section-caption {
+    color: #404040 !important;
+  }
+
+  .settings-card,
+  .settings-menu-group {
+    @include w98-groupbox;
+    padding: 4px !important;
+  }
+
+  .settings-menu-item {
+    border-bottom: 1px solid #b0b0b0;
+    color: $w98-dark !important;
+
+    &:last-child {
+      border-bottom: none;
+    }
+
+    &:hover {
+      background: $w98-navy !important;
+      color: $w98-light !important;
+
+      .q-item__label,
+      .settings-menu-chevron {
+        color: $w98-light !important;
+      }
+
+      .settings-menu-icon {
+        background: $w98-field !important;
+        color: $w98-navy !important;
+      }
+    }
+  }
+
+  .settings-menu-icon {
+    border-radius: 0 !important;
+    background: $w98-field !important;
+    color: $w98-navy !important;
+    @include w98-inset-thin;
+  }
+
+  .settings-menu-chevron {
+    color: $w98-dark !important;
+  }
+
+  .settings-card .q-item__label--caption {
+    color: #404040 !important;
+  }
+}
+
+// ============================================================================
+// Welcome Onboarding Wizard -> Authentic Windows 98 Setup Wizard
+// ============================================================================
+body[data-theme="win98"] {
+  .welcome-slide,
+  .pwa-slide,
+  .choice-slide,
+  .seed-phrase-slide,
+  .mint-setup-slide,
+  .recover-seed-slide,
+  .restore-ecash-slide {
+    background: $w98-face !important;
+    color: $w98-dark !important;
+
+    .title,
+    .success-title,
+    h1,
+    h2,
+    h3,
+    strong {
+      color: $w98-dark !important;
+      font-family: $w98-font !important;
+    }
+
+    .description,
+    .subtitle,
+    .intro-text,
+    .outro-text,
+    .terms-text,
+    .seed-caption,
+    .seed-label,
+    .section-title,
+    .platform-title,
+    .success-text,
+    .installing-text,
+    .step,
+    .step span,
+    p {
+      color: #202020 !important;
+    }
+
+    .logo,
+    .icon-circle {
+      border-radius: 0 !important;
+      background: $w98-field !important;
+      @include w98-inset;
+
+      .q-icon {
+        color: $w98-navy !important;
+      }
+    }
+
+    .option {
+      border-radius: 0 !important;
+      background: $w98-face !important;
+      @include w98-outset;
+
+      .title {
+        font-size: 15px !important;
+        margin-bottom: 4px !important;
+      }
+
+      &:hover {
+        background: $w98-navy !important;
+        color: $w98-light !important;
+
+        .title,
+        .subtitle,
+        .q-icon {
+          color: $w98-light !important;
+        }
+      }
+    }
+
+    .seed-box,
+    .mint-item {
+      border-radius: 0 !important;
+      background: $w98-field !important;
+      color: $w98-dark !important;
+      @include w98-inset;
+
+      .seed-text {
+        color: $w98-dark !important;
+        font-family: $w98-mono !important;
+      }
+
+      .mint-name {
+        color: $w98-dark !important;
+      }
+
+      .mint-url {
+        color: #404040 !important;
+        font-family: $w98-mono !important;
+      }
+    }
+
+    .language-trigger {
+      background: $w98-face !important;
+      color: $w98-dark !important;
+      border-radius: 0 !important;
+      @include w98-outset;
+    }
+
+    .language-menu,
+    .terms-menu {
+      border-radius: 0 !important;
+      background: $w98-face !important;
+      color: $w98-dark !important;
+      @include w98-outset-window;
+
+      .language-menu-header,
+      .terms-menu-header {
+        background: linear-gradient(
+          90deg,
+          $w98-navy 0%,
+          $w98-navy-end 100%
+        ) !important;
+        padding: 6px 10px !important;
+
+        h3 {
+          color: $w98-light !important;
+          font-size: 13px !important;
+        }
+      }
+
+      .language-option {
+        color: $w98-dark !important;
+        border-bottom: 1px solid #b8b8b8 !important;
+
+        &:hover,
+        &.active {
+          background: $w98-navy !important;
+          color: $w98-light !important;
+        }
+      }
+
+      .terms-content {
+        background: $w98-field !important;
+        margin: 8px;
+        @include w98-inset;
+      }
+
+      .terms-text-content,
+      .terms-text-content p,
+      .terms-text-content strong {
+        color: $w98-dark !important;
+      }
+    }
+  }
+
+  .q-carousel {
+    background: $w98-face !important;
+  }
+
+  // Mint Settings, Discovery & Mint Details Page Overrides
+  .add-mint-description {
+    color: #202020 !important;
+  }
+
+  .discover-title,
+  .divider-text,
+  .mint-description,
+  .mint-description-long {
+    color: $w98-dark !important;
+    font-family: $w98-font !important;
+  }
+
+  .discover-subtitle {
+    color: #404040 !important;
+  }
+
+  .divider-line {
+    background-color: $w98-shadow !important;
+    box-shadow: 0 1px 0 $w98-light;
+  }
+}

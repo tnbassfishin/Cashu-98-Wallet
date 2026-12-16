@@ -1,0 +1,9 @@
+# Require repository owner approval for all changes, especially security-sensitive paths
+* @tnbassfishin
+/.github/ @tnbassfishin
+/SECURITY.md @tnbassfishin
+/Dockerfile @tnbassfishin
+/nginx.conf @tnbassfishin
+/package.json @tnbassfishin
+/package-lock.json @tnbassfishin
+/src/stores/ @tnbassfishin

@@ -1,0 +1,138 @@
+// app global css in SCSS form
+
+// Import Inter font from Google Fonts
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap");
+
+// Apply Inter as the primary font throughout the application
+body {
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    Oxygen, Ubuntu, Cantarell, "Fira Sans", "Droid Sans", "Helvetica Neue",
+    sans-serif;
+}
+
+// Dialog header typography
+// This class provides proper letter-spacing for dialog titles
+// The default Quasar 'overline' class has excessive letter-spacing for headers
+.dialog-header {
+  font-size: 1.2rem; // 16px
+  font-weight: 500; // Medium weight for headers
+  letter-spacing: -0.01em; // Tight letter spacing for better readability on headers
+  text-transform: none; // No uppercase transformation
+  line-height: 1.5; // Good line height for readability
+}
+
+// Native-app feel: disable text selection across the UI
+body {
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+// prevent pull to refresh
+html,
+body {
+  overscroll-behavior: none;
+}
+
+// Map CSS env() safe area to our custom variable for PWA iOS
+:root {
+  --safe-area-inset-top: env(safe-area-inset-top);
+}
+
+// margin for top elements for ios safe area
+body,
+.q-drawer,
+.q-header,
+.q-dialog__inner > div {
+  margin-top: var(--safe-area-inset-top);
+}
+
+.q-dialog__inner > div {
+  border-top-left-radius: 0px;
+  border-top-right-radius: 0px;
+  border-bottom-right-radius: 20px !important;
+  border-bottom-left-radius: 20px !important;
+}
+
+.q-card {
+  border-top-left-radius: 20px;
+  border-top-right-radius: 20px;
+}
+
+.q-dialog__inner--minimized > div {
+  border-top-left-radius: 20px;
+  border-top-right-radius: 20px;
+  border-bottom-right-radius: 20px;
+  border-bottom-left-radius: 20px;
+  max-width: 650px;
+}
+
+.custom-btn {
+  background: $grey-9;
+  color: white;
+  border-radius: 8px;
+  height: 80px;
+  box-shadow: none;
+  font-size: 18px;
+}
+
+.custom-btn:hover {
+  background: $grey-8;
+}
+
+.custom-btn-text {
+  font-size: 18px !important;
+  color: white;
+  padding-top: 2px;
+}
+
+.full-width-card {
+  width: 100%;
+  max-width: 600px;
+  margin: 0 auto;
+}
+
+.animated.tada {
+  animation-duration: 1s;
+}
+.animated.bounceIn {
+  animation-duration: 1s;
+}
+.animated.bounce {
+  animation-duration: 1s;
+}
+
+.q-checkbox__svg {
+  color: var(--q-dark);
+}
+
+// Minimum tap target for compact controls. The hit area grows to at least
+// 32px; icons and labels keep their size.
+.q-btn.tap-target {
+  min-height: 32px;
+}
+.q-btn.tap-target.q-btn--dense,
+.q-btn.tap-target.q-btn--round {
+  min-width: 32px;
+  min-height: 32px;
+}
+.q-icon.tap-target {
+  box-sizing: content-box;
+  padding: calc((32px - 1em) / 2);
+}
+// Badges keep their visual height; an invisible overlay extends the hit area.
+.q-badge.tap-target {
+  position: relative;
+
+  &::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 32px;
+    transform: translateY(-50%);
+  }
+}
