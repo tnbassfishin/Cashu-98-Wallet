@@ -57,7 +57,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.62.1",
-    "@quasar/app-vite": "^1.11.0",
+    "@quasar/app-vite": "^3.10.4",
     "@types/node": "^20.12.11",
     "@types/underscore": "^1.11.15",
     "@types/uuid": "^10.0.0",
@@ -75,7 +75,7 @@
     "typescript": "^5.4.5",
     "vite-jsconfig-paths": "^2.0.1",
     "vitest": "^3.1.1",
-    "workbox-build": "^6.6.1",
+    "workbox-build": "^7.4.1",
     "workbox-cacheable-response": "^6.6.1",
     "workbox-core": "^6.6.1",
     "workbox-expiration": "^6.6.1",
