@@ -4,9 +4,10 @@ import {
   Token,
   MeltQuoteBolt11Response,
 } from "@cashu/cashu-ts";
-import { StoredMint, useMintsStore } from "./mints";
+import { MintClass, StoredMint, useMintsStore } from "./mints";
 import { useWalletStore } from "./wallet";
 import { useProofsStore } from "./proofs";
+import { useP2PKStore } from "./p2pk";
 import { notifyError, notifyWarning } from "../js/notify";
 import { useTransactionWorkerStore } from "./transactionWorker";
 import token from "src/js/token";
@@ -58,7 +59,7 @@ export const useSwapStore = defineStore("swap", {
         !swapAmountData.fromUrl ||
         !swapAmountData.toUrl ||
         swapAmountData.fromUrl === swapAmountData.toUrl ||
-        !Number.isFinite(swapAmountData.amount) ||
+        !Number.isSafeInteger(swapAmountData.amount) ||
         swapAmountData.amount <= 0
       ) {
         notifyError(i18n.global.t("swap.invalid_swap_data_error_text"));
@@ -205,21 +206,37 @@ export const useSwapStore = defineStore("swap", {
 
       this.swapBlocking = true;
       try {
-        const tokenAmount = proofsStore.sumProofs(token.getProofs(tokenJson));
-        let meltAmount =
-          tokenAmount - Math.max(2, Math.ceil(tokenAmount * 0.02));
+        const proofs = token.getProofs(tokenJson);
+        if (!proofs.length) {
+          throw new Error("Token contains no proofs");
+        }
         const unit = token.getUnit(tokenJson);
         const fromMintUrl = token.getMint(tokenJson);
+        if (!fromMintUrl || !mint?.url || fromMintUrl === mint.url) {
+          throw new Error("Source and destination mint must be different");
+        }
+        if (!unit || !new MintClass(mint).units.includes(unit)) {
+          throw new Error(
+            `Destination mint does not support token unit: ${unit || "unknown"}`
+          );
+        }
+        if (useP2PKStore().isLocked(proofs)) {
+          throw new Error(
+            "Locked tokens must be received before swapping to another mint"
+          );
+        }
+        const tokenAmount = proofsStore.sumProofs(proofs);
+        let meltAmount =
+          tokenAmount - Math.max(2, Math.ceil(tokenAmount * 0.02));
         const fromWallet = await walletStore.mintWallet(
           fromMintUrl,
           unit,
           true
         );
         const toWallet = await walletStore.mintWallet(mint.url, unit, true);
-        const proofs = token.getProofs(tokenJson);
         const inputFees = fromWallet.getFeesForProofs(proofs).toNumber();
         meltAmount -= inputFees;
-        if (!Number.isFinite(meltAmount) || meltAmount <= 0) {
+        if (!Number.isSafeInteger(meltAmount) || meltAmount <= 0) {
           throw new Error("Token amount is too small to cover swap fees");
         }
 
@@ -295,6 +312,9 @@ export const useSwapStore = defineStore("swap", {
         if (maxRequired > tokenAmount) {
           throw new Error("Melt quote exceeds available token amount");
         }
+        // Persist external bearer proofs into IndexedDB before melting so
+        // exact-match melt paths can safely reserve and recover them on failure/reload.
+        await proofsStore.addMissingProofs(proofs);
         useTransactionWorkerStore().addInvoiceToChecker(mintQuote.quote, true);
         await walletStore.melt(proofs, meltQuote, fromWallet);
 

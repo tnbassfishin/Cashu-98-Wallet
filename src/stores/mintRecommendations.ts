@@ -14,6 +14,9 @@ import { createVerifiedNdk, verifyNdkEventSignature } from "src/js/nostr-utils";
 export const MAX_REVIEW_URLS_PER_EVENT = 5;
 export const MAX_REVIEW_COMMENT_CHARS = 4096;
 export const MAX_MINT_INFO_CONTENT_CHARS = 16384;
+export const MAX_INFO_D_TAG_LENGTH = 128;
+export const MAX_STORED_MINT_INFOS = 5000;
+export const MAX_STORED_MINT_REVIEWS = 10000;
 
 function normalizePublicMintUrl(rawUrl: unknown): string | null {
   if (typeof rawUrl !== "string") return null;
@@ -430,7 +433,7 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
         const row: InfoRow = {
           url: u,
           pubkey: ev.pubkey,
-          d: ev.tagValue("d") || "",
+          d: (ev.tagValue("d") || "").slice(0, MAX_INFO_D_TAG_LENGTH),
           content,
           created_at: ev.created_at || 0,
         };
@@ -446,7 +449,10 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
             await (this.db as MintReviewsDB).infos.update(duplicate.id, row);
           }
         } else {
-          await (this.db as MintReviewsDB).infos.add(row);
+          const totalInfos = await (this.db as MintReviewsDB).infos.count();
+          if (totalInfos < MAX_STORED_MINT_INFOS) {
+            await (this.db as MintReviewsDB).infos.add(row);
+          }
         }
       } catch {}
     },
@@ -454,6 +460,14 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
       if (!url || !url.startsWith("http")) return;
       const list = this.urlReviews.get(url) || [];
       if (list.some((r) => r.eventId === review.eventId)) return;
+      const existingByAuthor = list.find((r) => r.pubkey === review.pubkey);
+      // Reject stale review replays from relays that are older than the author's latest stored review
+      if (
+        existingByAuthor &&
+        (existingByAuthor.created_at || 0) > (review.created_at || 0)
+      ) {
+        return;
+      }
       const withoutSameAuthor = list.filter((r) => r.pubkey !== review.pubkey);
       withoutSameAuthor.push(review);
       withoutSameAuthor.sort(
@@ -571,11 +585,25 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
           .where("url")
           .equals(url)
           .toArray();
-        const oldIds = existingForUrl
-          .filter(
-            (r) => r.pubkey === review.pubkey && r.eventId !== review.eventId
+        const sameAuthorRows = existingForUrl.filter(
+          (r) => r.pubkey === review.pubkey
+        );
+        if (
+          sameAuthorRows.some(
+            (r) => (r.created_at || 0) > (review.created_at || 0)
           )
+        ) {
+          return;
+        }
+        const oldIds = sameAuthorRows
+          .filter((r) => r.eventId !== review.eventId)
           .map((r) => r.eventId);
+        if (oldIds.length === 0 && sameAuthorRows.length === 0) {
+          const totalReviews = await (this.db as MintReviewsDB).reviews.count();
+          if (totalReviews >= MAX_STORED_MINT_REVIEWS) {
+            return;
+          }
+        }
         if (oldIds.length) {
           await (this.db as MintReviewsDB).reviews.bulkDelete(oldIds);
         }

@@ -284,6 +284,15 @@ export async function mintBolt11(
         throw new Error("unknown state.");
     }
     // MintQuoteState must be PAID
+    if (
+      typeof invoice.mintQuote?.amount === "number" &&
+      Number.isSafeInteger(invoice.mintQuote.amount) &&
+      invoice.mintQuote.amount > 0 &&
+      invoice.amount > 0 &&
+      invoice.mintQuote.amount !== invoice.amount
+    ) {
+      throw new Error("Mint quote amount does not match invoice amount.");
+    }
     const proofs = await this.retryOnceOnRecoverableError(
       mintWallet.keysetId,
       async () =>
@@ -295,7 +304,13 @@ export async function mintBolt11(
           .privkey(invoice.privKey as string)
           .run()
     );
-    await proofsStore.addProofs(proofs);
+    const mintedAmount = proofsStore.sumProofs(proofs);
+    if (invoice.amount > 0 && mintedAmount !== invoice.amount) {
+      throw new Error(
+        `Mint returned proofs summing to ${mintedAmount}, expected ${invoice.amount}.`
+      );
+    }
+    await proofsStore.addMissingProofs(proofs);
 
     // update UI
     await this.setInvoicePaid(invoice.quote);
@@ -476,6 +491,8 @@ export async function meltInvoiceDataBolt11(
     if (err?.message === "invoice expired.") {
       throw err;
     }
+    notifyError("Invalid BOLT11 invoice.");
+    throw new Error("invalid invoice.");
   }
   const normalizedRequest = request.toLowerCase();
   const duplicate = this.invoiceHistory.find((i: InvoiceHistory) => {

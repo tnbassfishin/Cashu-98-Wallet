@@ -2413,7 +2413,7 @@ describe("wallet store", () => {
 
     await expect(wallet.redeem()).resolves.toBeUndefined();
 
-    expect(h.proofsStore.addProofs).toHaveBeenCalled();
+    expect(h.proofsStore.addMissingProofs).toHaveBeenCalled();
     expect(h.notifyApiError).toHaveBeenCalledWith(
       writeError,
       "wallet.notifications.history_save_failed"

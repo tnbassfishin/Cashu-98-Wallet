@@ -134,7 +134,9 @@ export const useNWCStore = defineStore("nwc", {
       return {
         result_type: "get_balance",
         result: {
-          balance: mintsStore.totalUnitBalance * 1000,
+          // Report only the active mint's sat balance (matching handlePayInvoice scope)
+          // to avoid disclosing balances held on unrelated mints.
+          balance: mintsStore.activeBalance * 1000,
         },
       };
     },
@@ -385,9 +387,16 @@ export const useNWCStore = defineStore("nwc", {
           mintWallet,
           true
         );
-        const paidAmount = Math.max(
+        // Cap change credit to meltQuote.fee_reserve so a malicious mint cannot
+        // refund the principal payment against NWC allowance via inflated change proofs.
+        const rawChange = Math.max(
           0,
-          maximumAmount - proofsStore.sumProofs(meltData.change ?? [])
+          proofsStore.sumProofs(meltData.change ?? [])
+        );
+        const boundedChange = Math.min(meltQuote.fee_reserve, rawChange);
+        const paidAmount = Math.max(
+          meltQuote.amount,
+          maximumAmount - boundedChange
         );
         const unusedReservation = Math.max(0, maximumAmount - paidAmount);
         if (unusedReservation > 0) {
@@ -691,8 +700,14 @@ export const useNWCStore = defineStore("nwc", {
           this.blocking = true;
           try {
             result = await this.handlePayInvoice(nwcCommand, conn);
-          } catch (e) {
-            return;
+          } catch {
+            result = {
+              result_type: nwcCommand.method,
+              error: {
+                code: "INTERNAL",
+                message: "Could not pay invoice",
+              },
+            } as NWCError;
           } finally {
             this.blocking = false;
           }
@@ -787,13 +802,17 @@ export const useNWCStore = defineStore("nwc", {
         return;
       }
       this.listeningInFlight = true;
+      let conn: NWCConnection | undefined;
       try {
         await this.generateNWCConnection();
+        // we only support one connection for now
+        conn = this.connections[0];
+        if (!conn) {
+          return;
+        }
       } finally {
         this.listeningInFlight = false;
       }
-      // we only support one connection for now
-      const conn = this.connections[0];
 
       const currentUnitTime = Math.floor(Date.now() / 1000);
       const subscribeSince = currentUnitTime - NWC_SUBSCRIPTION_WINDOW_SECONDS; // 24 hours

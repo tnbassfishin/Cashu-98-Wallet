@@ -279,27 +279,31 @@ export async function meltGeneric(
     if (isUnloading) {
       throw error;
     }
-    const meltQuote = normalizeMeltQuote(await checkQuote(quote.quote));
-    await this.updateOutgoingInvoiceInHistory(meltQuote);
-
-    if (
-      meltQuote.state == MeltQuoteState.PAID ||
-      meltQuote.state == MeltQuoteState.PENDING
-    ) {
-      // if (meltQuote.state == MeltQuoteState.PENDING) {
-      //   this.payInvoiceData.meltQuote.error = this.t(
-      //     "wallet.notifications.payment_pending_refresh"
-      //   );
-      // }
-      this.payInvoiceData.show = false;
-      // comment out "pending" notification now that we have onchain
-      // notify(this.t("wallet.notifications.payment_pending_refresh"));
+    let meltQuote: AppMeltQuote | null = null;
+    try {
+      meltQuote = normalizeMeltQuote(await checkQuote(quote.quote));
+      await this.updateOutgoingInvoiceInHistory(meltQuote);
+    } catch {
+      // Quote status could not be confirmed: keep proofs reserved and preserve
+      // meltChangeOutputData so background recovery can settle safely.
+      useTransactionWorkerStore().addOutgoingInvoiceToChecker?.(quote.quote);
       throw error;
     }
-    await proofsStore.setReserved(sendProofs, false);
-    await this.removeOutgoingInvoiceFromHistory(quote.quote);
-    console.error(error);
-    if (!silent) notifyApiError(error, "Payment failed");
+
+    if (meltQuote.state === MeltQuoteState.UNPAID) {
+      await proofsStore.setReserved(sendProofs, false);
+      await this.removeOutgoingInvoiceFromHistory(quote.quote);
+      console.error(error);
+      if (!silent) notifyApiError(error, "Payment failed");
+      throw error;
+    }
+
+    // PAID, PENDING, or any unknown/unrecognized state: fail closed by keeping
+    // proofs reserved and recovery data intact, and enroll in outgoing checker.
+    useTransactionWorkerStore().addOutgoingInvoiceToChecker?.(quote.quote);
+    if (!releaseMutex) {
+      this.payInvoiceData.show = false;
+    }
     throw error;
   } finally {
     if (!releaseMutex) {

@@ -11,10 +11,29 @@ const LOCAL_HTTP_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
  * IPv4, unique-local/link-local IPv6, or local-only mDNS/internal domains.
  */
 export function isPrivateOrLocalHost(hostname: string): boolean {
-  const host = hostname
+  let host = hostname
     .toLowerCase()
     .replace(/^\[|\]$/g, "")
+    .replace(/(%25|%)[a-z0-9._-]+$/i, "")
     .replace(/\.+$/, "");
+  // Canonicalize numeric/octal/hex IPv4 literals or uncompressed IPv6 addresses
+  // when callers pass raw host strings directly without prior URL parsing.
+  if (host && !host.includes("/") && !host.includes("?")) {
+    try {
+      const candidate = host.includes(":")
+        ? `http://[${host}]/`
+        : `http://${host}/`;
+      const normalized = new URL(candidate).hostname
+        .toLowerCase()
+        .replace(/^\[|\]$/g, "")
+        .replace(/\.+$/, "");
+      if (normalized) {
+        host = normalized;
+      }
+    } catch {
+      // Keep original normalized host for explicit pattern checks below
+    }
+  }
   if (
     !host ||
     host === "localhost" ||
@@ -62,9 +81,10 @@ export function isPrivateOrLocalHost(hostname: string): boolean {
   }
 
   // IPv6 unique-local (fc00::/7), link-local (fe80::/10), deprecated site-local
-  // (fec0::/10), multicast (ff00::/8), IPv4-mapped (::ffff:), IPv4-compatible
-  // (::x:y / ::a.b.c.d), NAT64 (64:ff9b::), 6to4 (2002::/16), Teredo (2001::/32),
-  // documentation (2001:db8::/32), discard-only (100::/64), all-zero unspecified
+  // (fec0::/10), multicast (ff00::/8), IPv4-mapped (::ffff: / 0:0:0:0:0:ffff:),
+  // IPv4-compatible (::x:y / ::a.b.c.d), NAT64 (64:ff9b::), 6to4 (2002::/16),
+  // Teredo (2001::/32), documentation (2001:db8::/32), discard-only (100::/64),
+  // all-zero unspecified
   if (host.includes(":")) {
     if (
       /^[0:]+$/.test(host) ||
@@ -85,6 +105,7 @@ export function isPrivateOrLocalHost(hostname: string): boolean {
       /^2001:0?db8:/.test(host) ||
       /^0?100:/.test(host) ||
       host.startsWith("::ffff:") ||
+      /^(0{1,4}:){5}ffff:/i.test(host) ||
       /^::([0-9a-f]{1,4}:[0-9a-f]{1,4}|\d{1,3}(\.\d{1,3}){3})$/.test(host)
     ) {
       return true;

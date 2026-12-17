@@ -28,8 +28,12 @@ import {
   assertSafeWssRelayUrl,
   safeHttpsImageUrl,
 } from "src/js/url-validation";
+import { validateMnemonic } from "@scure/bip39";
+import { wordlist } from "@scure/bip39/wordlists/english.js";
+import { hexToBytes } from "@noble/hashes/utils.js";
+import { isValidSecp256k1PrivateKey } from "src/js/crypto-utils";
 import { normalizeNpubCashBaseHost } from "./npubcash";
-import { useVaultStore } from "./vault";
+import { prepareForWalletWipe, useVaultStore } from "./vault";
 import { promptSecret } from "src/js/secret-prompt";
 
 const ENCRYPTED_BACKUP_FORMAT = "cashu-encrypted-backup";
@@ -236,6 +240,13 @@ export function validateRestoredLocalStorageEntry(
   ) {
     return false;
   }
+  if (key === "cashu.mnemonic") {
+    const trimmed = value.trim();
+    if (!trimmed || !validateMnemonic(trimmed, wordlist)) {
+      return false;
+    }
+    return true;
+  }
   if (key === "cashu.mints") {
     try {
       const parsed = JSON.parse(value);
@@ -378,7 +389,8 @@ export function validateRestoredLocalStorageEntry(
           typeof entry.publicKey !== "string" ||
           !/^(0[23])?[0-9a-f]{64}$/i.test(entry.publicKey) ||
           typeof entry.privateKey !== "string" ||
-          !/^[0-9a-f]{64}$/i.test(entry.privateKey)
+          !/^[0-9a-f]{64}$/i.test(entry.privateKey) ||
+          !isValidSecp256k1PrivateKey(hexToBytes(entry.privateKey))
         ) {
           return false;
         }
@@ -398,8 +410,10 @@ export function validateRestoredLocalStorageEntry(
           !/^[0-9a-f]{64}$/i.test(entry.walletPublicKey) ||
           typeof entry.walletPrivateKey !== "string" ||
           !/^[0-9a-f]{64}$/i.test(entry.walletPrivateKey) ||
+          !isValidSecp256k1PrivateKey(hexToBytes(entry.walletPrivateKey)) ||
           typeof entry.connectionSecret !== "string" ||
           !/^[0-9a-f]{64}$/i.test(entry.connectionSecret) ||
+          !isValidSecp256k1PrivateKey(hexToBytes(entry.connectionSecret)) ||
           typeof entry.connectionPublicKey !== "string" ||
           !/^[0-9a-f]{64}$/i.test(entry.connectionPublicKey)
         ) {
@@ -408,8 +422,15 @@ export function validateRestoredLocalStorageEntry(
         if (
           entry.allowanceLeft !== undefined &&
           (typeof entry.allowanceLeft !== "number" ||
-            !Number.isFinite(entry.allowanceLeft) ||
+            !Number.isSafeInteger(entry.allowanceLeft) ||
             entry.allowanceLeft < 0)
+        ) {
+          return false;
+        }
+        if (
+          entry.processedRequests !== undefined &&
+          (!Array.isArray(entry.processedRequests) ||
+            entry.processedRequests.length > 1000)
         ) {
           return false;
         }
@@ -722,10 +743,32 @@ export const useStorageStore = defineStore("storage", {
         return;
       }
 
-      // Phase 2: All backup tables validated — now reset vault state and apply cleanly.
+      // Phase 2: All backup tables validated — halt background writers, clear stale
+      // wallet state, reset vault state, and apply the validated backup cleanly.
+      try {
+        await prepareForWalletWipe();
+      } catch {}
       try {
         useVaultStore().resetVaultStateForRestore();
       } catch {}
+      await cashuDb.transaction(
+        "rw",
+        cashuDb.proofs,
+        cashuDb.paymentHistory,
+        cashuDb.mintQuotes,
+        cashuDb.meltQuotes,
+        cashuDb.ecashHistory,
+        async () => {
+          await cashuDb.proofs.clear();
+          await cashuDb.paymentHistory.clear();
+          await cashuDb.mintQuotes.clear();
+          await cashuDb.meltQuotes.clear();
+          await cashuDb.ecashHistory.clear();
+        }
+      );
+      for (const allowedKey of ALLOWED_RESTORE_LOCALSTORAGE_KEYS) {
+        localStorage.removeItem(allowedKey);
+      }
 
       if (validatedProofs && validatedProofs.length > 0) {
         await proofsStore.addMissingProofs(validatedProofs);

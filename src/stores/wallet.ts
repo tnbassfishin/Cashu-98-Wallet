@@ -970,7 +970,17 @@ export const useWalletStore = defineStore("wallet", {
                 .proofsWeHave(mintStore.mintUnitProofs(mint, historyToken.unit))
                 .run()
           );
-          await proofsStore.addProofs(proofs);
+          const receivedAmount = proofsStore.sumProofs(proofs);
+          if (
+            !Number.isSafeInteger(receivedAmount) ||
+            receivedAmount <= 0 ||
+            receivedAmount > inputAmount
+          ) {
+            throw new Error(
+              `Mint returned invalid redeemed proof sum: ${receivedAmount} (input ${inputAmount})`
+            );
+          }
+          await proofsStore.addMissingProofs(proofs);
         } catch (error: any) {
           console.error(error);
           throw new Error("Error receiving tokens: " + error);

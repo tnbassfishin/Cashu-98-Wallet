@@ -167,6 +167,15 @@ export async function checkOnchainAndMint(
     const updated = await mintWallet.checkMintQuoteOnchain(quoteId);
     const paid = cashuAmountToNumber(updated.amount_paid);
     const issued = cashuAmountToNumber(updated.amount_issued);
+    if (
+      !Number.isSafeInteger(paid) ||
+      paid < 0 ||
+      !Number.isSafeInteger(issued) ||
+      issued < 0 ||
+      paid < issued
+    ) {
+      throw new Error("Mint returned invalid on-chain quote amounts.");
+    }
     const delta = paid - issued;
 
     invoice.mintQuote = normalizeMintQuote(updated);
@@ -184,7 +193,7 @@ export async function checkOnchainAndMint(
       this.invoiceData.mintQuote = invoice.mintQuote;
     }
 
-    if (delta <= 0) {
+    if (!Number.isSafeInteger(delta) || delta <= 0) {
       throw new Error("Address not paid");
     }
 
@@ -200,10 +209,31 @@ export async function checkOnchainAndMint(
           .run(),
       verbose
     );
-    await proofsStore.addProofs(proofs);
+    const mintedAmount = proofsStore.sumProofs(proofs);
+    if (mintedAmount !== delta) {
+      throw new Error(
+        `Mint returned proofs summing to ${mintedAmount}, expected ${delta}.`
+      );
+    }
+    await proofsStore.addMissingProofs(proofs);
 
-    const mintQuoteAfterMint = await mintWallet.checkMintQuoteOnchain(quoteId);
-    const normalizedMintQuote = normalizeMintQuote(mintQuoteAfterMint);
+    // Best-effort post-mint quote refresh so transient network errors cannot
+    // prevent recording the already-minted proofs in payment history.
+    let normalizedMintQuote = {
+      ...invoice.mintQuote,
+      amount_issued: paid,
+    };
+    try {
+      const mintQuoteAfterMint = await mintWallet.checkMintQuoteOnchain(
+        quoteId
+      );
+      normalizedMintQuote = normalizeMintQuote(mintQuoteAfterMint);
+    } catch (refreshError) {
+      console.warn(
+        "Could not refresh on-chain mint quote after minting:",
+        refreshError
+      );
+    }
     invoice.mintQuote = normalizedMintQuote;
     await paymentHistoryStore.upsertMintQuote(
       normalizedMintQuote,
@@ -289,6 +319,9 @@ export async function meltQuoteInvoiceDataOnchain(this: any) {
     const amount = Math.floor(
       inputAmount * mintStore.activeUnitCurrencyMultiplyer
     );
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      throw new Error("invalid amount provided");
+    }
     const data = await mintWallet.createMeltQuoteOnchain(address, amount);
     mintStore.assertMintError(data);
     const quote = normalizeMeltQuote(data);
@@ -394,6 +427,16 @@ export async function meltOnchain(
     quote.selected_fee_index ?? quote.fee_options?.[0]?.fee_index;
   if (feeIndex == null) {
     throw new Error("no on-chain fee option found");
+  }
+  if (Array.isArray(quote.fee_options) && quote.fee_options.length > 0) {
+    const matchedOption = quote.fee_options.find(
+      (option) => option.fee_index === feeIndex
+    );
+    if (!matchedOption || matchedOption.fee_reserve !== quote.fee_reserve) {
+      throw new Error(
+        "selected on-chain fee option does not match quote fee reserve"
+      );
+    }
   }
   return this.meltGeneric(
     proofs,

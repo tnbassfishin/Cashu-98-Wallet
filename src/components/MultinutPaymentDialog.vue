@@ -722,7 +722,10 @@ export default defineComponent({
         });
 
         if (largestMint) {
-          partialAmounts[largestMint.url] += difference;
+          partialAmounts[largestMint.url] = Math.max(
+            0,
+            partialAmounts[largestMint.url] + difference
+          );
 
           // Ensure we don't exceed the mint's balance
           const mintBalance = this.mintClass(largestMint).unitBalance(
@@ -969,10 +972,11 @@ export default defineComponent({
       // Start payment process
       this.isPaymentInProgress = true;
       this.multiMeltButtonLoading = true;
+      uiStore.beginForegroundPayment();
 
       let mintsToQuotes = [];
       const mintsToAmounts = [];
-      let data;
+      let data = [];
 
       try {
         // Phase 1: Calculate amount for each Mint using custom proportions
@@ -1006,10 +1010,11 @@ export default defineComponent({
           notifyError(
             `Amount calculation error: ${totalCalculated} vs ${totalQuoteAmount}`
           );
+          this.clearMintStates();
           return;
         }
 
-        // Phase 2: Request quotes from all selected mints
+        // Phase 2: Request quotes from all selected mints using the validated invoiceRequest
         mintsToQuotes = await Promise.all(
           mintsToAmounts.map(async ([mint, partialAmount], i) => {
             if (partialAmount <= 0) {
@@ -1025,7 +1030,7 @@ export default defineComponent({
               this.setMintState(mint.url, "requesting");
               const quote = await this.meltQuote(
                 mintWallet,
-                this.payInvoiceData.input.request,
+                invoiceRequest,
                 partialAmount
               );
               const mintClass = new MintClass(mint);
@@ -1070,8 +1075,8 @@ export default defineComponent({
         // Filter out null values (for mints with partialAmount <= 0)
         mintsToQuotes = mintsToQuotes.filter((item) => item !== null);
 
-        // Phase 3: Execute payments
-        data = await Promise.all(
+        // Phase 3: Execute payments and inspect all settled outcomes so partial failures are surfaced clearly
+        const settledResults = await Promise.allSettled(
           mintsToQuotes.map(async ([mint, quote]) => {
             try {
               // Move to paying state
@@ -1101,18 +1106,34 @@ export default defineComponent({
             }
           })
         );
+        const failures = settledResults.filter(
+          (r): r is PromiseRejectedResult => r.status === "rejected"
+        );
+        if (failures.length > 0) {
+          throw new Error(
+            `${failures.length} of ${settledResults.length} mint payment(s) failed.`
+          );
+        }
+        data = settledResults.map(
+          (r) => (r as PromiseFulfilledResult<any>).value
+        );
       } catch (error) {
-        // notifyError(`Multi-nut payment failed: ${error}`);
         console.error(`${error}`);
+        notifyError(
+          error instanceof Error
+            ? `Multi-nut payment failed: ${error.message}`
+            : "Multi-nut payment failed"
+        );
 
         // Reset states on error so user can try again
         setTimeout(() => {
           this.clearMintStates();
         }, 3000); // Show error states for 3 seconds before clearing
 
-        throw error;
+        return;
       } finally {
         this.multiMeltButtonLoading = false;
+        uiStore.endForegroundPayment();
       }
 
       uiStore.vibrate();

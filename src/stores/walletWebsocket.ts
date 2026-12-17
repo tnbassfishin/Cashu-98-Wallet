@@ -127,6 +127,15 @@ async function subscribeMintQuotePaid(
   }
 
   const onUpdate = async (response: MintQuotePaidResponse) => {
+    if (
+      !response ||
+      typeof response !== "object" ||
+      (typeof (response as any).quote === "string" &&
+        (response as any).quote.length > 0 &&
+        (response as any).quote !== quoteId)
+    ) {
+      return;
+    }
     if (response.state === "PAID") {
       await onPaidCallback(response);
     }
@@ -228,17 +237,33 @@ export async function mintOnPaidGeneric(
   // 5. Subscribe via Websocket
   const uIStore = useUiStore();
   let cleanup = releaseSubscriptionReservation;
+  let cleanedUp = false;
   try {
     this.activeWebsocketConnections++;
     let unsubscribe: (() => void) | undefined = undefined;
     let cleanupRequested = false;
     cleanup = () => {
+      if (cleanedUp) {
+        if (unsubscribe && cleanupRequested) {
+          const fn = unsubscribe;
+          unsubscribe = undefined;
+          fn();
+        }
+        return;
+      }
+      cleanedUp = true;
       if (unsubscribe) {
-        unsubscribe();
+        const fn = unsubscribe;
+        unsubscribe = undefined;
+        fn();
       } else {
         cleanupRequested = true;
       }
       activeMintQuoteSubscriptions.delete(key);
+      this.activeWebsocketConnections = Math.max(
+        0,
+        this.activeWebsocketConnections - 1
+      );
     };
     activeMintQuoteSubscriptions.set(key, cleanup);
 
@@ -304,7 +329,5 @@ export async function mintOnPaidGeneric(
     if (verbose) {
       console.log("Error in websocket subscription", error);
     }
-  } finally {
-    this.activeWebsocketConnections--;
   }
 }

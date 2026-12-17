@@ -171,9 +171,18 @@ export async function checkOfferAndMintBolt12(
 
     const paid = cashuAmountToNumber(updated.amount_paid);
     const issued = cashuAmountToNumber(updated.amount_issued);
+    if (
+      !Number.isSafeInteger(paid) ||
+      paid < 0 ||
+      !Number.isSafeInteger(issued) ||
+      issued < 0 ||
+      paid < issued
+    ) {
+      throw new Error("Mint returned invalid BOLT12 quote amounts.");
+    }
     const delta = paid - issued;
     // Nothing new to mint
-    if (delta <= 0) {
+    if (!Number.isSafeInteger(delta) || delta <= 0) {
       if (verbose) notify(this.t("wallet.notifications.invoice_still_pending"));
       throw new Error("no new funds to mint");
     }
@@ -190,11 +199,29 @@ export async function checkOfferAndMintBolt12(
           .run(),
       verbose
     );
-    await proofsStore.addProofs(proofs);
+    const mintedAmount = proofsStore.sumProofs(proofs);
+    if (mintedAmount !== delta) {
+      throw new Error(
+        `Mint returned proofs summing to ${mintedAmount}, expected ${delta}.`
+      );
+    }
+    await proofsStore.addMissingProofs(proofs);
 
-    // Get the melt quote again with the mint so we can persist the updated state
-    const meltQuoteAfterMint = await mintWallet.checkMintQuoteBolt12(quoteId);
-    const normalizedMintQuote = normalizeMintQuote(meltQuoteAfterMint);
+    // Best-effort post-mint quote refresh so transient network errors cannot
+    // prevent recording the already-minted proofs in payment history.
+    let normalizedMintQuote = {
+      ...normalizeMintQuote(updated),
+      amount_issued: paid,
+    };
+    try {
+      const meltQuoteAfterMint = await mintWallet.checkMintQuoteBolt12(quoteId);
+      normalizedMintQuote = normalizeMintQuote(meltQuoteAfterMint);
+    } catch (refreshError) {
+      console.warn(
+        "Could not refresh BOLT12 mint quote after minting:",
+        refreshError
+      );
+    }
     invoice.mintQuote = normalizedMintQuote;
     const paymentHistoryStore = usePaymentHistoryStore();
     await paymentHistoryStore.upsertMintQuote(
@@ -297,6 +324,9 @@ export async function meltQuoteInvoiceDataBolt12(this: any) {
         amountMsat = Math.floor(inputAmount * satPrice) * 1000;
       } else {
         throw new Error(`unsupported unit for BOLT12 amount: ${unit}`);
+      }
+      if (!Number.isSafeInteger(amountMsat) || amountMsat <= 0) {
+        throw new Error("invalid amount provided");
       }
     }
 
