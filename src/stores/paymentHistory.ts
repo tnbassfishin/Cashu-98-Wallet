@@ -410,6 +410,21 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
         cashuDb.mintQuotes,
         cashuDb.meltQuotes,
         async () => {
+          const existingByQuote = await cashuDb.paymentHistory
+            .where("quote")
+            .equals(payment.quote)
+            .toArray();
+          for (const row of existingByQuote) {
+            if (row.id === payment.id) continue;
+            if (
+              (row.mint && payment.mint && row.mint !== payment.mint) ||
+              row.direction !== payment.direction
+            ) {
+              throw new Error(
+                `Refused to overwrite payment history for colliding quote ID`
+              );
+            }
+          }
           const existing = await cashuDb.paymentHistory.get(payment.id);
           if (existing) {
             if (
@@ -451,7 +466,8 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
       updates: Partial<PaymentHistoryRow> & {
         mintQuote?: Record<string, any>;
         meltQuote?: Record<string, any>;
-      }
+      },
+      options?: { direction?: PaymentDirection }
     ) {
       markVaultEnvelopeDirty();
       // Read inside the transaction so an update that overlaps
@@ -462,10 +478,13 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
         cashuDb.mintQuotes,
         cashuDb.meltQuotes,
         async () => {
-          const payments = await cashuDb.paymentHistory
+          const allPayments = await cashuDb.paymentHistory
             .where("quote")
             .equals(quote)
             .toArray();
+          const payments = options?.direction
+            ? allPayments.filter((p) => p.direction === options.direction)
+            : allPayments;
           if (payments.length === 0) return false;
           for (const payment of payments) {
             const { mintQuote, meltQuote, ...paymentUpdates } = updates;
@@ -491,7 +510,11 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
      * Delete the payment rows of `quote` and the quote row they referenced,
      * unless another payment or a stored proof still references that quote.
      */
-    async removePaymentByQuote(quote: string) {
+    async removePaymentByQuote(
+      quote: string,
+      options?: { direction?: PaymentDirection }
+    ) {
+      markVaultEnvelopeDirty();
       const removed = await cashuDb.transaction(
         "rw",
         [
@@ -501,10 +524,13 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
           cashuDb.proofs,
         ],
         async () => {
-          const rows = await cashuDb.paymentHistory
+          const allRows = await cashuDb.paymentHistory
             .where("quote")
             .equals(quote)
             .toArray();
+          const rows = options?.direction
+            ? allRows.filter((r) => r.direction === options.direction)
+            : allRows;
           if (rows.length === 0) return false;
           await cashuDb.paymentHistory.bulkDelete(rows.map((row) => row.id));
           // Every row with this `quote` is gone, so only a `parentQuote`
@@ -531,6 +557,7 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
       quote: string,
       updates?: { amount?: number; mintQuote?: any; meltQuote?: any }
     ) {
+      markVaultEnvelopeDirty();
       const rows = await cashuDb.paymentHistory
         .where("quote")
         .equals(quote)

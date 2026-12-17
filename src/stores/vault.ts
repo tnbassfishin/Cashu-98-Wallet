@@ -22,6 +22,7 @@ import { cashuDb } from "./dexie";
 import {
   getVaultMutationGeneration,
   registerVaultLockedChecker,
+  waitForCriticalWalletWrites,
 } from "./vaultState";
 
 export const VAULT_ENABLED_KEY = "cashu.vault.enabled";
@@ -721,9 +722,6 @@ async function hydrateStoresFromSecrets(
         typeof secrets["cashu.ndk.nip46Token"] === "string"
           ? secrets["cashu.ndk.nip46Token"]
           : "";
-      if (wallet.mnemonic) {
-        void nostr.initSigner();
-      }
     } catch {}
     try {
       worker.outgoingPayments =
@@ -873,6 +871,11 @@ export const useVaultStore = defineStore("vault", {
       this.locked = false;
       // Hydrate Pinia stores so live state stays in RAM, then scrub plaintext localStorage
       await hydrateStoresFromSecrets(localStorageSecrets, true);
+      try {
+        if (useWalletStore().mnemonic) {
+          void useNostrStore().initSigner();
+        }
+      } catch {}
       this.registerLifecycleHooks();
     },
 
@@ -928,6 +931,7 @@ export const useVaultStore = defineStore("vault", {
 
     async lockVault(): Promise<void> {
       if (!this.enabled) return;
+      await waitForCriticalWalletWrites(5000);
       const uiStore = useUiStore();
       await uiStore.lockMutex("foreground");
       try {
@@ -963,8 +967,8 @@ export const useVaultStore = defineStore("vault", {
       cachedVaultKey = key;
       cachedVaultSalt = envelope.salt;
       cachedVaultIterations = envelope.iterations;
-      this.enabled = true;
-      this.locked = false;
+      // Keep this.locked = true until BOTH Pinia stores and scrubbed Dexie tables
+      // are fully restored so App.vue does not mount WalletPage against empty Dexie.
       await hydrateStoresFromSecrets(payload.localStorageSecrets, true);
       // Only restore IndexedDB rows from the vault envelope if lockVault()
       // actually scrubbed IndexedDB; otherwise IndexedDB already holds the
@@ -977,6 +981,13 @@ export const useVaultStore = defineStore("vault", {
         await restoreDexieSecrets(payload.dexieSecrets);
         localStorage.removeItem(VAULT_DEXIE_SCRUBBED_KEY);
       }
+      this.enabled = true;
+      this.locked = false;
+      try {
+        if (useWalletStore().mnemonic) {
+          void useNostrStore().initSigner();
+        }
+      } catch {}
       this.registerLifecycleHooks();
     },
 
@@ -1011,6 +1022,11 @@ export const useVaultStore = defineStore("vault", {
         await restoreDexieSecrets(payload.dexieSecrets);
       }
       await hydrateStoresFromSecrets(secretsToPersist, false);
+      try {
+        if (useWalletStore().mnemonic) {
+          void useNostrStore().initSigner();
+        }
+      } catch {}
     },
 
     async resetVaultStateForRestore(): Promise<void> {

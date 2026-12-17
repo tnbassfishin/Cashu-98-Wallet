@@ -510,6 +510,10 @@ export async function checkOutgoingOnchain(
         })
       );
       workerStore.removeOutgoingInvoiceFromChecker?.(quote);
+    } else if (meltQuote.state !== MeltQuoteState.UNPAID) {
+      throw new Error(
+        `Unexpected on-chain melt quote state: ${String(meltQuote.state)}`
+      );
     }
   } catch (error: any) {
     if (verbose && error?.message !== "Payment pending") {

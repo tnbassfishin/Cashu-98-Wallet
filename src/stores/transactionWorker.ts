@@ -19,6 +19,10 @@ import {
 } from "src/stores/paymentHistory";
 import { useProofsStore } from "src/stores/proofs";
 import { useUiStore } from "src/stores/ui";
+import {
+  beginCriticalWalletWrite,
+  endCriticalWalletWrite,
+} from "src/stores/vaultState";
 import { currentDateStr } from "src/js/utils";
 import { createSubpaymentHistoryQuote } from "src/js/invoice-history";
 
@@ -1070,6 +1074,7 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
         uiStore.unlockMutex();
       }
 
+      beginCriticalWalletWrite();
       try {
         // The claim makes WebSocket callbacks stand down while this status
         // recheck and mint request run without holding the global wallet mutex.
@@ -1179,6 +1184,7 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
         }
       } finally {
         this.releaseMintQuotes(mintUrl, quoteIds);
+        endCriticalWalletWrite();
       }
     },
 

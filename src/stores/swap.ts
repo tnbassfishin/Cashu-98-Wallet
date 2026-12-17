@@ -212,6 +212,8 @@ export const useSwapStore = defineStore("swap", {
       this.swapBlocking = true;
       let newlyInsertedSecrets: string[] = [];
       let createdMintQuoteId: string | null = null;
+      let createdMeltQuoteId: string | null = null;
+      let meltSucceeded = false;
       try {
         const proofs = token.getProofs(tokenJson);
         if (!proofs.length) {
@@ -332,12 +334,14 @@ export const useSwapStore = defineStore("swap", {
           .filter((_, idx) => !existingRows[idx])
           .map((p) => p.secret);
         createdMintQuoteId = mintQuote.quote;
+        createdMeltQuoteId = meltQuote.quote;
 
         // Persist external bearer proofs into IndexedDB before melting so
         // exact-match melt paths can safely reserve and recover them on failure/reload.
         await proofsStore.addMissingProofs(proofs);
         useTransactionWorkerStore().addInvoiceToChecker(mintQuote.quote, true);
         await walletStore.melt(proofs, meltQuote, fromWallet);
+        meltSucceeded = true;
 
         await walletStore.checkInvoiceBolt11(mintQuote.quote);
         return true;
@@ -345,7 +349,7 @@ export const useSwapStore = defineStore("swap", {
         // Roll back newly inserted unreserved external proofs so forged/spent
         // swap tokens cannot poison the user's wallet balance or cause spend DoS.
         let keptAnyReserved = false;
-        if (newlyInsertedSecrets.length > 0) {
+        if (newlyInsertedSecrets.length > 0 && !meltSucceeded) {
           try {
             const currentRows = await cashuDb.proofs.bulkGet(
               newlyInsertedSecrets
@@ -369,10 +373,34 @@ export const useSwapStore = defineStore("swap", {
             );
           }
         }
-        if (createdMintQuoteId && !keptAnyReserved) {
+        let meltStillActive = meltSucceeded || keptAnyReserved;
+        if (!meltStillActive && createdMeltQuoteId) {
+          try {
+            const [reservedForQuote, outgoingRow] = await Promise.all([
+              proofsStore.getProofsForQuote(createdMeltQuoteId),
+              cashuDb.paymentHistory.get(`melt:${createdMeltQuoteId}`),
+            ]);
+            if (reservedForQuote.length > 0 || Boolean(outgoingRow)) {
+              meltStillActive = true;
+            }
+          } catch {
+            // Fail safe: keep destination quote recovery scheduled if DB check fails
+            meltStillActive = true;
+          }
+        }
+        if (createdMintQuoteId && !meltStillActive) {
           useTransactionWorkerStore().removeInvoiceFromChecker?.(
             createdMintQuoteId
           );
+        }
+        if (meltSucceeded) {
+          // Source melt already settled; destination mint quote remains queued
+          // in transactionWorkerStore for automatic claim once Lightning settles.
+          console.warn(
+            "Swap melt settled; destination mint quote queued for claim",
+            e
+          );
+          return true;
         }
         console.error("Error swapping", e);
         notifyError(i18n.global.t("swap.swap_error_text"));

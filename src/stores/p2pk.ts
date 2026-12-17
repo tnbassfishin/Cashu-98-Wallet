@@ -9,6 +9,7 @@ import {
   isValidSecp256k1PrivateKey,
 } from "src/js/crypto-utils";
 import { promptSecret } from "src/js/secret-prompt";
+import { markVaultEnvelopeDirty } from "./vaultState";
 import {
   Amount,
   verifyP2PKSpendingConditions,
@@ -160,6 +161,7 @@ export const useP2PKStore = defineStore("p2pk", {
         used: false,
         usedCount: 0,
       };
+      markVaultEnvelopeDirty();
       this.p2pkKeys = this.p2pkKeys.concat(keyPair);
     },
     generateKeypair: function () {
@@ -172,6 +174,7 @@ export const useP2PKStore = defineStore("p2pk", {
         used: false,
         usedCount: 0,
       };
+      markVaultEnvelopeDirty();
       this.p2pkKeys = this.p2pkKeys.concat(keyPair);
     },
     getSecretP2PKPubkey: function (

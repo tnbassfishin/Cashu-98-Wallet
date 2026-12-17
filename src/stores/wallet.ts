@@ -105,7 +105,7 @@ import {
   validateMnemonic,
 } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
-import { isVaultLockedState } from "./vaultState";
+import { isVaultLockedState, markVaultEnvelopeDirty } from "./vaultState";
 import { useSettingsStore } from "./settings";
 import { usePriceStore } from "./price";
 import { usePaymentHistoryStore } from "./paymentHistory";
@@ -378,6 +378,7 @@ export const useWalletStore = defineStore("wallet", {
           })
           .catch(() => {});
       }
+      markVaultEnvelopeDirty();
       this.mnemonic = normalized;
     },
     /**
@@ -566,6 +567,7 @@ export const useWalletStore = defineStore("wallet", {
       this.oldMnemonicCounters = [];
       this.keysetCounters = [];
       this.sharedCounterSource = null; // force re-creation on next wallet init
+      markVaultEnvelopeDirty();
       this.mnemonic = generateMnemonic(wordlist);
       // Clear cached seed-derived backup keys so future backups use the new seed
       import("./nostrMintBackup")
@@ -1604,17 +1606,25 @@ export const useWalletStore = defineStore("wallet", {
         await usePaymentHistoryStore().addPayment(invoice);
         this.syncPaymentHistoryCache();
       } catch (error) {
+        const idx = this.invoiceHistory.indexOf(invoice);
+        if (idx >= 0) {
+          this.invoiceHistory.splice(idx, 1);
+        }
         console.error("Could not persist outgoing payment history", error);
+        throw error;
       }
     },
     removeOutgoingInvoiceFromHistory: async function (quote: string) {
-      const index = this.invoiceHistory.findIndex((i) => i.quote === quote);
+      const index = this.invoiceHistory.findIndex(
+        (i) => i.quote === quote && (i.amount < 0 || Boolean(i.meltQuote))
+      );
       if (index >= 0) {
         this.invoiceHistory.splice(index, 1);
       }
       try {
         const updated = await usePaymentHistoryStore().removePaymentByQuote(
-          quote
+          quote,
+          { direction: "melt" }
         );
         if (updated) {
           this.syncPaymentHistoryCache();
@@ -1681,7 +1691,8 @@ export const useWalletStore = defineStore("wallet", {
         }
         const updated = await usePaymentHistoryStore().updatePayment(
           quote.quote,
-          updates
+          updates,
+          { direction: "melt" }
         );
         if (updated) {
           this.syncPaymentHistoryCache();
@@ -2436,6 +2447,7 @@ export const useWalletStore = defineStore("wallet", {
         if (isVaultCurrentlyLocked()) {
           return "";
         }
+        markVaultEnvelopeDirty();
         this.mnemonic = generateMnemonic(wordlist);
       }
       return this.mnemonic;

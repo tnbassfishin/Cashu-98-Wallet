@@ -17,6 +17,10 @@ import {
   notifyWarning,
 } from "src/js/notify";
 import { useTransactionWorkerStore } from "src/stores/transactionWorker";
+import {
+  beginCriticalWalletWrite,
+  endCriticalWalletWrite,
+} from "src/stores/vaultState";
 import { PaymentMethod } from "src/stores/walletTypes";
 import { useMintsStore, WalletProof } from "./mints";
 import { usePaymentHistoryStore } from "./paymentHistory";
@@ -170,6 +174,7 @@ export async function meltGeneric(
   if (!releaseMutex) {
     this.payInvoiceData.paying = true;
   }
+  beginCriticalWalletWrite();
   const workerStore = useTransactionWorkerStore();
   workerStore.claimOutgoingMeltQuote?.(quote.quote);
   let sendProofs: ProofLike[] = [];
@@ -316,6 +321,7 @@ export async function meltGeneric(
     throw error;
   } finally {
     workerStore.releaseOutgoingMeltQuote?.(quote.quote);
+    endCriticalWalletWrite();
     if (!releaseMutex) {
       this.payInvoiceData.paying = false;
     }
@@ -387,6 +393,10 @@ export async function checkOutgoingInvoiceGeneric(
         );
       }
       workerStore.removeOutgoingInvoiceFromChecker?.(quote);
+    } else {
+      throw new Error(
+        `Unexpected melt quote state: ${String(meltQuote.state)}`
+      );
     }
   } catch (error: any) {
     if (verbose) {
@@ -462,7 +472,26 @@ export async function finalizePaidMeltInvoice(
     const outputData = outputDataRecords.map((output: any) =>
       OutputData.deserialize(output)
     );
-    const changeProofs = mintWallet.createMeltChangeProofs(
+    let changeWallet = mintWallet;
+    try {
+      const requiredIds = new Set(
+        boundedMeltQuote.change
+          .map((sig: any) => sig?.id)
+          .filter((id: unknown): id is string => typeof id === "string")
+      );
+      const cachedKeyIds = new Set(
+        (
+          useMintsStore().mints.find((m) => m.url === invoice.mint)?.keys ?? []
+        ).map((k: any) => k.id)
+      );
+      if (
+        requiredIds.size > 0 &&
+        Array.from(requiredIds).some((id) => !cachedKeyIds.has(id))
+      ) {
+        changeWallet = await this.mintWallet(invoice.mint, invoice.unit, true);
+      }
+    } catch {}
+    const changeProofs = changeWallet.createMeltChangeProofs(
       outputData,
       boundedMeltQuote.change.map((signature) => ({
         ...signature,
@@ -475,11 +504,38 @@ export async function finalizePaidMeltInvoice(
     }
   }
 
-  let spentProofs;
+  let spentProofs: WalletProof[];
   if (checkSpentProofs) {
-    // The outgoing invoice below is the ledger entry for this melt. Recording
-    // its spent inputs as an ecash send as well would double-count it.
-    spentProofs = await this.checkProofsSpendable(proofs, mintWallet, false);
+    if (
+      proofs.length > 0 &&
+      typeof (mintWallet as any).groupProofsByState === "function"
+    ) {
+      const grouped = await (mintWallet as any).groupProofsByState(proofs);
+      const spent = Array.isArray(grouped?.spent) ? grouped.spent : [];
+      const unspent = Array.isArray(grouped?.unspent) ? grouped.unspent : [];
+      const pending = Array.isArray(grouped?.pending) ? grouped.pending : [];
+      if (spent.length > 0) {
+        await proofsStore.removeProofs(spent);
+      }
+      if (unspent.length > 0) {
+        await proofsStore.setReserved(unspent, false);
+      }
+      if (pending.length > 0) {
+        throw new Error("Melt input proofs are still pending at the mint");
+      }
+      spentProofs = spent;
+    } else {
+      // The outgoing invoice below is the ledger entry for this melt. Recording
+      // its spent inputs as an ecash send as well would double-count it.
+      spentProofs = await this.checkProofsSpendable(proofs, mintWallet, false);
+      const spentSecrets = new Set(spentProofs.map((p: any) => p.secret));
+      const remainingUnspent = proofs.filter(
+        (p) => !spentSecrets.has(p.secret)
+      );
+      if (remainingUnspent.length > 0) {
+        await proofsStore.setReserved(remainingUnspent, false);
+      }
+    }
   } else {
     await proofsStore.removeProofs(proofs);
     spentProofs = proofs;
@@ -508,10 +564,14 @@ export async function setMeltChangeOutputData(
       i.meltChangeOutputData = serialized;
       i.meltOutputData = [];
     });
-  const updated = await usePaymentHistoryStore().updatePayment(quote, {
-    meltChangeOutputData: serialized,
-    meltOutputData: [],
-  });
+  const updated = await usePaymentHistoryStore().updatePayment(
+    quote,
+    {
+      meltChangeOutputData: serialized,
+      meltOutputData: [],
+    },
+    { direction: "melt" }
+  );
   if (updated) {
     this.syncPaymentHistoryCache?.();
   }
@@ -524,10 +584,14 @@ export async function clearMeltChangeOutputData(this: any, quote: string) {
       i.meltChangeOutputData = [];
       i.meltOutputData = [];
     });
-  const updated = await usePaymentHistoryStore().updatePayment(quote, {
-    meltChangeOutputData: [],
-    meltOutputData: [],
-  });
+  const updated = await usePaymentHistoryStore().updatePayment(
+    quote,
+    {
+      meltChangeOutputData: [],
+      meltOutputData: [],
+    },
+    { direction: "melt" }
+  );
   if (updated) {
     this.syncPaymentHistoryCache?.();
   }

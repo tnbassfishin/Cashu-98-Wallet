@@ -12,6 +12,7 @@ import { nip44, generateSecretKey, getPublicKey } from "nostr-tools";
 import { useMintsStore } from "./mints";
 import { useWalletStore, InvoiceHistory } from "./wallet";
 import { useProofsStore } from "./proofs";
+import { cashuDb } from "./dexie";
 import { notifyWarning } from "../js/notify";
 import { useNostrStore } from "./nostr";
 import { decode as decodeBolt11 } from "light-bolt11-decoder";
@@ -439,6 +440,27 @@ export const useNWCStore = defineStore("nwc", {
         }
         this.connections = [...this.connections];
       };
+      const activeMintObj = mintStore.mints.find(
+        (m) => m.url === mintStore.activeMintUrl
+      );
+      const activeUnitKeysetIds = new Set(
+        (activeMintObj?.keysets ?? [])
+          .filter((k) => k.unit === mintStore.activeUnit)
+          .map((k) => k.id)
+      );
+      const readActiveMintTotalFromDb = async (): Promise<number | null> => {
+        if (activeUnitKeysetIds.size === 0) return null;
+        try {
+          const allDbProofs = await cashuDb.proofs.toArray();
+          const unitProofs = allDbProofs.filter((p) =>
+            activeUnitKeysetIds.has(p.id)
+          );
+          return proofsStore.sumProofs(unitProofs);
+        } catch {
+          return null;
+        }
+      };
+      const balanceBeforeMelt = await readActiveMintTotalFromDb();
       try {
         const meltData = await walletStore.meltBolt11(
           mintStore.activeProofs,
@@ -468,13 +490,27 @@ export const useNWCStore = defineStore("nwc", {
           },
         };
       } catch {
-        // Refund the allowance reservation ONLY if the mint confirms the quote is strictly UNPAID.
+        // Refund the allowance reservation ONLY if the mint confirms the quote is strictly UNPAID,
+        // minus any real swap input fees burned before the melt failed.
         try {
           const quoteStatus = await mintWallet.mint.checkMeltQuoteBolt11(
             meltQuote.quote
           );
           if (quoteStatus?.state === MeltQuoteState.UNPAID) {
-            restoreAllowanceSafely(maximumAmount);
+            let burnedSwapFees = 0;
+            if (balanceBeforeMelt !== null) {
+              const balanceAfterMelt = await readActiveMintTotalFromDb();
+              if (balanceAfterMelt !== null) {
+                burnedSwapFees = Math.min(
+                  maximumAmount,
+                  Math.max(0, balanceBeforeMelt - balanceAfterMelt)
+                );
+              }
+            }
+            const refundable = Math.max(0, maximumAmount - burnedSwapFees);
+            if (refundable > 0) {
+              restoreAllowanceSafely(refundable);
+            }
           }
         } catch {
           // Status unknown or still pending: keep allowance reserved conservatively.

@@ -113,6 +113,7 @@ export const useTokensStore = defineStore("tokens", {
       id: string,
       changes: Partial<HistoryToken>
     ): Promise<HistoryToken | undefined> {
+      markVaultEnvelopeDirty();
       const cached = this.historyTokens.find((t) => t.id === id);
       if (!cached) return undefined;
       const expectedToken = cached.token;
@@ -323,6 +324,7 @@ export const useTokensStore = defineStore("tokens", {
       spent: { amount: number; token: string },
       unspent: { amount: number; token: string }
     ): Promise<HistoryToken | undefined> {
+      markVaultEnvelopeDirty();
       const original = this.historyTokens.find((t) => t.token === tokenToSplit);
       if (!original) return undefined;
       const id = original.id;
@@ -378,6 +380,7 @@ export const useTokensStore = defineStore("tokens", {
       return remainder;
     },
     async deleteToken(token: string) {
+      markVaultEnvelopeDirty();
       const index = this.historyTokens.findIndex((t) => t.token === token);
       if (index >= 0) {
         const id = this.historyTokens[index].id;
@@ -397,6 +400,7 @@ export const useTokensStore = defineStore("tokens", {
       return this.historyTokens.find((t) => t.token === tokenStr);
     },
     async redactOldPaidTokens(maxHistory = 200) {
+      markVaultEnvelopeDirty();
       const paidTokens = this.historyTokens
         .filter((t) => t.status == "paid")
         .sort((a, b) => {
