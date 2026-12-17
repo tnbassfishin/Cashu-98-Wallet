@@ -487,6 +487,7 @@ export const useWalletStore = defineStore("wallet", {
             "Wallet is locked; unlock vault before accessing keys"
           );
         }
+        markVaultEnvelopeDirty();
         this.mnemonic = generateMnemonic(wordlist);
       }
       const bip39seed = mnemonicToSeedSync(this.mnemonic);

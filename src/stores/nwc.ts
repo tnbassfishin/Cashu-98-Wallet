@@ -20,6 +20,7 @@ import { MeltQuoteState } from "@cashu/cashu-ts";
 import { createVerifiedNdk, verifyNdkEventSignature } from "src/js/nostr-utils";
 import { filterSafeWssRelayUrls } from "src/js/url-validation";
 import { MAX_SWAP_FEE_RESERVE_RATIO, MIN_SWAP_FEE_RESERVE_FLOOR } from "./swap";
+import { markVaultEnvelopeDirty } from "./vaultState";
 
 type ProcessedNWCRequest = {
   id: string;
@@ -416,6 +417,7 @@ export const useNWCStore = defineStore("nwc", {
       const expectedAfterReserve = Math.max(0, allowanceLeft - maximumAmount);
       const connectionKey = activeConn.connectionPublicKey;
       activeConn.allowanceLeft = expectedAfterReserve;
+      markVaultEnvelopeDirty();
       this.connections = [...this.connections];
       const restoreAllowanceSafely = (refundAmount: number) => {
         if (!Number.isFinite(refundAmount) || refundAmount <= 0) return;
@@ -438,6 +440,7 @@ export const useNWCStore = defineStore("nwc", {
             current + refundAmount
           );
         }
+        markVaultEnvelopeDirty();
         this.connections = [...this.connections];
       };
       const activeMintObj = mintStore.mints.find(
@@ -846,6 +849,7 @@ export const useNWCStore = defineStore("nwc", {
           connectionPublicKey: connectionPublicKeyHex,
           allowanceLeft: 1000,
         } as NWCConnection;
+        markVaultEnvelopeDirty();
         this.connections = this.connections.concat(conn);
       } else {
         conn = this.connections[0];
@@ -1015,6 +1019,7 @@ export const useNWCStore = defineStore("nwc", {
             createdAt: event.created_at,
           });
           // Re-assign to trigger Vue/Pinia LocalStorage watch
+          markVaultEnvelopeDirty();
           this.connections = [...this.connections];
 
           await this.parseNWCCommand(decryptedContent, event, conn, encryption);
@@ -1038,6 +1043,7 @@ export const useNWCStore = defineStore("nwc", {
     },
     resetNWCConnection: async function () {
       this.unsubscribeNWC();
+      markVaultEnvelopeDirty();
       this.connections = [];
       this.showNWCDialog = false;
       this.showNWCData = {

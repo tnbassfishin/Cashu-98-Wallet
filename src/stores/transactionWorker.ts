@@ -23,6 +23,7 @@ import {
   beginCriticalWalletWrite,
   endCriticalWalletWrite,
   isVaultLockedState,
+  markVaultEnvelopeDirty,
 } from "src/stores/vaultState";
 import { currentDateStr } from "src/js/utils";
 import { createSubpaymentHistoryQuote } from "src/js/invoice-history";
@@ -416,6 +417,7 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
         (entry) => entry.type === type && entry.id === id
       );
       if (!exists) {
+        markVaultEnvelopeDirty();
         if (this.outgoingPayments.length >= this.maxLength) {
           this.outgoingPayments.shift();
         }
@@ -434,7 +436,10 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
       const index = this.outgoingPayments.findIndex(
         (entry) => entry.type === type && entry.id === id
       );
-      if (index !== -1) this.outgoingPayments.splice(index, 1);
+      if (index !== -1) {
+        markVaultEnvelopeDirty();
+        this.outgoingPayments.splice(index, 1);
+      }
     },
 
     dueTime(entry: { lastChecked: number; checkCount: number }) {
@@ -535,6 +540,7 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
           );
         });
       }
+      const prevOutgoingCount = this.outgoingPayments.length;
       this.outgoingPayments = this.outgoingPayments.filter((entry) => {
         if (now - entry.addedAt >= this.maxAge) return false;
         if (entry.type === "invoice") {
@@ -548,6 +554,9 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
           tokens.find((item) => item.token === entry.id)
         );
       });
+      if (this.outgoingPayments.length !== prevOutgoingCount) {
+        markVaultEnvelopeDirty();
+      }
     },
 
     mintUrlsWithWork(walletStore: any, scope: WorkScope) {

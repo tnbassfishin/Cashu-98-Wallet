@@ -14,10 +14,12 @@ import {
   useVaultStore,
   VAULT_DEXIE_SCRUBBED_KEY,
   VAULT_ENABLED_KEY,
+  VAULT_ENVELOPE_FRESH_KEY,
   VAULT_ENVELOPE_KEY,
   VAULT_STORAGE_KEY,
 } from "../vault";
 import { usePaymentHistoryStore } from "../paymentHistory";
+import { useProofsStore } from "../proofs";
 import { useTokensStore } from "../tokens";
 import { useTransactionWorkerStore } from "../transactionWorker";
 import { useWalletStore } from "../wallet";
@@ -263,5 +265,179 @@ describe("Multi-Model Security Hardening Round 6", () => {
     expect(localStorage.getItem(VAULT_ENABLED_KEY)).toBe("true");
     expect(localStorage.getItem(VAULT_ENVELOPE_KEY)).toBe(envelopeBefore);
     expect(await cashuDb.proofs.count()).toBe(0);
+  });
+
+  it("restores proofs on unlockVault via atomic Dexie meta flag even if localStorage quota fails on VAULT_DEXIE_SCRUBBED_KEY", async () => {
+    localStorage.setItem(
+      "cashu.mnemonic",
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    );
+    await cashuDb.proofs.put({
+      id: "00cc",
+      amount: 64,
+      secret: "atomic-meta-secret",
+      C: "02" + "33".repeat(32),
+      reserved: false,
+    } as any);
+
+    const vault = useVaultStore();
+    await vault.enableVault("round10-atomic-meta");
+    await vault.syncVault();
+
+    const origSetItem = localStorage.setItem.bind(localStorage);
+    const setItemSpy = vi
+      .spyOn(localStorage, "setItem")
+      .mockImplementation((k: string, v: string) => {
+        if (k === VAULT_DEXIE_SCRUBBED_KEY) {
+          throw new Error("QuotaExceededError");
+        }
+        return origSetItem(k, v);
+      });
+
+    try {
+      await vault.lockVault();
+      expect(await cashuDb.proofs.count()).toBe(0);
+      expect(localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY)).toBeNull();
+      expect((await cashuDb.vault.get("meta"))?.dexieScrubbed).toBe(true);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+
+    await vault.unlockVault("round10-atomic-meta");
+    expect(vault.locked).toBe(false);
+    expect(await cashuDb.proofs.count()).toBe(1);
+    expect((await cashuDb.vault.get("meta"))?.dexieScrubbed).toBe(false);
+  });
+
+  it("rejects enableVault when already enabled/locked and makes duplicate unlockVault a no-op", async () => {
+    localStorage.setItem(
+      "cashu.mnemonic",
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    );
+    const vault = useVaultStore();
+    await vault.enableVault("round10-guards");
+    await expect(vault.enableVault("round10-other-pass")).rejects.toThrow(
+      /already enabled/i
+    );
+    await vault.lockVault();
+    await expect(vault.enableVault("round10-other-pass")).rejects.toThrow(
+      /already enabled/i
+    );
+
+    await vault.unlockVault("round10-guards");
+    const wallet = useWalletStore();
+    wallet.mnemonic = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong";
+    // Second unlockVault while already unlocked must NOT overwrite live Pinia state
+    await vault.unlockVault("round10-guards");
+    expect(wallet.mnemonic).toBe(
+      "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong"
+    );
+  });
+
+  it("clears historyTokens/paymentHistory in RAM on lock and reloads proofsStore when Dexie was not scrubbed", async () => {
+    localStorage.setItem(
+      "cashu.mnemonic",
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    );
+    await cashuDb.proofs.put({
+      id: "00dd",
+      amount: 128,
+      secret: "unscrubbed-reload-secret",
+      C: "02" + "44".repeat(32),
+      reserved: false,
+    } as any);
+    const proofsStore = useProofsStore();
+    proofsStore.proofs = await proofsStore.getProofs();
+    const tokensStore = useTokensStore();
+    tokensStore.historyTokens = [
+      {
+        id: "t1",
+        status: "pending",
+        amount: -10,
+        date: new Date().toISOString(),
+        token: "cashuB_secret_bearer",
+        mint: "https://mint.example",
+        unit: "sat",
+      },
+    ];
+    const paymentHistoryStore = usePaymentHistoryStore();
+    paymentHistoryStore.paymentHistory = [
+      {
+        id: "p1",
+        direction: "mint",
+        quote: "q1",
+        method: PaymentMethod.Bolt11,
+        amount: 10,
+        request: "lnbc1...",
+        memo: "",
+        date: new Date().toISOString(),
+        status: "pending",
+        mint: "https://mint.example",
+        unit: "sat",
+        privKey: "aa".repeat(32),
+      },
+    ];
+
+    const vault = useVaultStore();
+    await vault.enableVault("round10-ram-clear");
+    // Simulate skipped Dexie scrub by clearing VAULT_ENVELOPE_FRESH_KEY after lock snapshot
+    const origSetItem = localStorage.setItem.bind(localStorage);
+    const setItemSpy = vi
+      .spyOn(localStorage, "setItem")
+      .mockImplementation((k: string, v: string) => {
+        if (k === VAULT_ENVELOPE_FRESH_KEY) {
+          throw new Error("QuotaExceededError");
+        }
+        return origSetItem(k, v);
+      });
+    localStorage.removeItem(VAULT_ENVELOPE_FRESH_KEY);
+    try {
+      await vault.lockVault();
+    } finally {
+      setItemSpy.mockRestore();
+    }
+
+    // Even when Dexie scrub is skipped, RAM secrets must be cleared
+    expect(tokensStore.historyTokens).toEqual([]);
+    expect(paymentHistoryStore.paymentHistory).toEqual([]);
+    expect(proofsStore.proofs).toEqual([]);
+    // Dexie still holds the proof
+    expect(await cashuDb.proofs.count()).toBe(1);
+
+    // Unlocking must reload proofsStore.proofs even though dexieWasScrubbed is false
+    await vault.unlockVault("round10-ram-clear");
+    expect(proofsStore.proofs).toHaveLength(1);
+    expect(proofsStore.proofs[0].amount).toBe(128);
+  });
+
+  it("preserves encrypted vault envelope on disableVault if plaintext localStorage write fails quota", async () => {
+    localStorage.setItem(
+      "cashu.mnemonic",
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    );
+    const vault = useVaultStore();
+    await vault.enableVault("round10-disable-quota");
+    await vault.lockVault();
+
+    const origSetItem = localStorage.setItem.bind(localStorage);
+    const setItemSpy = vi
+      .spyOn(localStorage, "setItem")
+      .mockImplementation((k: string, v: string) => {
+        if (k === "cashu.mnemonic") {
+          throw new Error("QuotaExceededError");
+        }
+        return origSetItem(k, v);
+      });
+
+    try {
+      await expect(vault.disableVault("round10-disable-quota")).rejects.toThrow(
+        /QuotaExceededError/i
+      );
+      expect(vault.enabled).toBe(true);
+      expect(localStorage.getItem(VAULT_ENABLED_KEY)).toBe("true");
+      expect((await cashuDb.vault.get("primary"))?.envelope).toBeTruthy();
+    } finally {
+      setItemSpy.mockRestore();
+    }
   });
 });

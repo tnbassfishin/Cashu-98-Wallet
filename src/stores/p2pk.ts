@@ -89,6 +89,7 @@ export const useP2PKStore = defineStore("p2pk", {
         if (!candidate) continue;
         const thisKeys = this.p2pkKeys.filter((k) => k.privateKey == candidate);
         if (thisKeys.length) {
+          markVaultEnvelopeDirty();
           thisKeys[0].used = true;
           thisKeys[0].usedCount += 1;
         }

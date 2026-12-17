@@ -16,7 +16,7 @@ import NDK, {
 import { nip19, nip44 } from "nostr-tools";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js"; // already an installed dependency
 import { useWalletStore } from "./wallet";
-import { isVaultLockedState } from "./vaultState";
+import { isVaultLockedState, markVaultEnvelopeDirty } from "./vaultState";
 import { generateSecretKey, getPublicKey } from "nostr-tools";
 import {
   assertSafeHttpsUrl,
@@ -292,6 +292,7 @@ export const useNostrStore = defineStore("nostr", {
       });
       // wait until the signer is ready before persisting token or switching signerType
       const loggedinUser = await signer.blockUntilReady();
+      markVaultEnvelopeDirty();
       this.nip46Token = normalizedBunkerToken;
       this.signerType = SignerType.NIP46;
       this.setSigner(signer);
@@ -299,6 +300,7 @@ export const useNostrStore = defineStore("nostr", {
       this.setPubkey(loggedinUser.pubkey);
     },
     resetNip46Signer: async function () {
+      markVaultEnvelopeDirty();
       this.nip46Token = "";
       await this.initWalletSeedPrivateKeySigner();
     },
@@ -356,6 +358,7 @@ export const useNostrStore = defineStore("nostr", {
           }
         }
       }
+      markVaultEnvelopeDirty();
       this.privateKeySignerPrivateKey = bytesToHex(privateKeyBytes);
       this.privateKeySigner = new NDKPrivateKeySigner(
         this.privateKeySignerPrivateKey
@@ -366,6 +369,7 @@ export const useNostrStore = defineStore("nostr", {
       this.setPubkey(publicKeyHex);
     },
     resetPrivateKeySigner: async function () {
+      markVaultEnvelopeDirty();
       this.privateKeySignerPrivateKey = "";
       await this.initWalletSeedPrivateKeySigner();
     },
