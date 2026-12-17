@@ -437,6 +437,7 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
     },
 
     removeOutgoingPaymentFromChecker(type: "invoice" | "token", id: string) {
+      if (isVaultLockedState()) return;
       const index = this.outgoingPayments.findIndex(
         (entry) => entry.type === type && entry.id === id
       );

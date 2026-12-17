@@ -119,6 +119,7 @@ let sessionLockGeneration = 0;
 let releaseSessionLock: (() => void) | null = null;
 let sessionLockSettlement: Promise<void> | null = null;
 let lockProtectedScrubInFlight = false;
+let disableCommitInFlight = false;
 let lastObservedProtectedSecretsFingerprint = "";
 let lastKnownVaultRevision = 0;
 
@@ -249,7 +250,10 @@ async function scrubDexieSafely(
       lockProtectedScrubInFlight = false;
     }
   } else {
-    await scrubDexieSecretsIfExclusive(markScrubbedFlag, requireFreshFlag);
+    // Once this tab no longer continuously holds the exclusive lock, always
+    // require VAULT_ENVELOPE_FRESH_KEY so another tab's unsynced proofs are
+    // never wiped.
+    await scrubDexieSecretsIfExclusive(markScrubbedFlag, true);
   }
 }
 
@@ -950,6 +954,28 @@ async function clearPersistedVaultEnvelopes(): Promise<void> {
   } catch {}
 }
 
+function stopBackgroundSubscriptionsAndWorkers(): void {
+  try {
+    useNWCStore().unsubscribeNWC();
+  } catch {}
+  try {
+    useNostrStore().stopNip17Subscription?.();
+  } catch {}
+  try {
+    useNpubCashStore().stopQuoteUpdates();
+  } catch {}
+  try {
+    useTransactionWorkerStore().stopTransactionWorker();
+  } catch {}
+  try {
+    useWorkersStore().clearAllWorkers();
+  } catch {}
+  try {
+    clearAllSentTokenSubscriptions();
+    clearAllMintQuoteSubscriptions();
+  } catch {}
+}
+
 function clearInMemorySecrets(): void {
   suppressReactiveSync = true;
   try {
@@ -1281,9 +1307,16 @@ export const useVaultStore = defineStore("vault", {
           return;
         }
         if (this.locked) {
-          // Defense-in-depth: if a late async callback writes a protected secret
-          // while truly locked (key already cleared), immediately re-clear RAM and
-          // scrub any VueUse-flushed plaintext from localStorage.
+          // Defense-in-depth: always scrub any VueUse-flushed plaintext whenever
+          // locked, and re-clear RAM if the vault key has already been cleared.
+          void Promise.resolve().then(() => {
+            if (
+              typeof localStorage !== "undefined" &&
+              localStorage.getItem(VAULT_ENABLED_KEY) === "true"
+            ) {
+              scrubPlaintextSecretsFromStorage();
+            }
+          });
           if (cachedVaultKey === null) {
             const leaked = collectLiveLocalStorageSecrets(true);
             const hasNonEmptySecret = Object.values(leaked).some(
@@ -1291,14 +1324,6 @@ export const useVaultStore = defineStore("vault", {
             );
             if (hasNonEmptySecret) {
               clearInMemorySecrets();
-              void Promise.resolve().then(() => {
-                if (
-                  typeof localStorage !== "undefined" &&
-                  localStorage.getItem(VAULT_ENABLED_KEY) === "true"
-                ) {
-                  scrubPlaintextSecretsFromStorage();
-                }
-              });
             }
           }
           return;
@@ -1409,11 +1434,13 @@ export const useVaultStore = defineStore("vault", {
               cachedVaultKey = null;
               cachedVaultSalt = null;
               lastObservedProtectedSecretsFingerprint = "";
-              if (!store.locked) {
+              if (!store.locked && !disableCommitInFlight) {
                 store.enabled = false;
                 store.locked = false;
               }
-              void releaseUnlockedSessionLock();
+              if (!disableCommitInFlight) {
+                void releaseUnlockedSessionLock();
+              }
             }
           } catch {}
           return;
@@ -1781,9 +1808,11 @@ export const useVaultStore = defineStore("vault", {
             typeof localStorage !== "undefined" &&
             localStorage.getItem(VAULT_ENABLED_KEY) === "true" &&
             localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY) !== "true";
-          // Mark locked BEFORE taking the final snapshot so all guarded Dexie/history/proof
-          // writers fail closed and cannot slip an unsynced mutation past our final sync.
+          // Mark locked and halt background network listeners/workers BEFORE
+          // taking the final snapshot so concurrent NWC/Nostr/worker callbacks
+          // cannot dirty the envelope or slip mutations past the final sync.
           this.locked = true;
+          stopBackgroundSubscriptionsAndWorkers();
           await syncChain.catch(() => {});
           if (key && salt && isSnapshotStillValid()) {
             try {
@@ -2397,31 +2426,57 @@ export const useVaultStore = defineStore("vault", {
               }
             }
 
-            // Synchronously remove VAULT_ENABLED_KEY first so a late pagehide
-            // cannot start a new Dexie scrub, but keep this.locked unchanged until
-            // Pinia hydration, Dexie cache refresh, and envelope deletion complete.
+            // Synchronously remove all localStorage vault markers first while
+            // holding the exclusive session lock across Dexie envelope deletion
+            // (guarded by disableCommitInFlight so pagehide cannot release the
+            // lock mid-commit and let another tab race enableVault).
             vaultLifecycleEpoch += 1;
             cachedVaultKey = null;
             cachedVaultSalt = null;
             lastObservedProtectedSecretsFingerprint = "";
-            if (typeof localStorage !== "undefined") {
-              localStorage.removeItem(VAULT_ENABLED_KEY);
-              localStorage.removeItem(VAULT_ENVELOPE_KEY);
-              localStorage.removeItem(VAULT_STORAGE_KEY);
-              localStorage.removeItem(VAULT_REVISION_KEY);
-              localStorage.removeItem(VAULT_ENVELOPE_FRESH_KEY);
-              localStorage.removeItem(VAULT_DEXIE_SCRUBBED_KEY);
-              localStorage.removeItem(VAULT_DEXIE_RESTORING_KEY);
-            }
-            await syncChain.catch(() => {});
-            await drainActiveScrubs();
-            if (wasLocked) {
-              await hydrateStoresFromSecrets(secretsToPersist, false);
-              if (!dexieWasScrubbed) {
-                await refreshDexieBackedStores();
+            disableCommitInFlight = true;
+            try {
+              if (typeof localStorage !== "undefined") {
+                localStorage.removeItem(VAULT_ENABLED_KEY);
+                localStorage.removeItem(VAULT_ENVELOPE_KEY);
+                localStorage.removeItem(VAULT_STORAGE_KEY);
+                localStorage.removeItem(VAULT_REVISION_KEY);
+                localStorage.removeItem(VAULT_ENVELOPE_FRESH_KEY);
+                localStorage.removeItem(VAULT_DEXIE_SCRUBBED_KEY);
+                localStorage.removeItem(VAULT_DEXIE_RESTORING_KEY);
               }
+              await syncChain.catch(() => {});
+              await drainActiveScrubs();
+              if (
+                (typeof localStorage === "undefined" ||
+                  localStorage.getItem(VAULT_ENABLED_KEY) !== "true") &&
+                (typeof navigator === "undefined" ||
+                  typeof navigator.locks?.request !== "function" ||
+                  Boolean(releaseSessionLock))
+              ) {
+                try {
+                  await cashuDb.vault.delete("primary");
+                  await cashuDb.vault.delete("meta");
+                } catch {}
+              }
+              if (wasLocked) {
+                await hydrateStoresFromSecrets(secretsToPersist, false);
+                if (!dexieWasScrubbed) {
+                  await refreshDexieBackedStores();
+                }
+              }
+            } finally {
+              disableCommitInFlight = false;
             }
-            await clearPersistedVaultEnvelopes();
+            if (
+              typeof localStorage !== "undefined" &&
+              localStorage.getItem(VAULT_ENABLED_KEY) === "true"
+            ) {
+              clearInMemorySecrets();
+              this.enabled = true;
+              this.locked = true;
+              return;
+            }
             this.enabled = false;
             this.locked = false;
             try {

@@ -20,7 +20,7 @@ import { MeltQuoteState } from "@cashu/cashu-ts";
 import { createVerifiedNdk, verifyNdkEventSignature } from "src/js/nostr-utils";
 import { filterSafeWssRelayUrls } from "src/js/url-validation";
 import { MAX_SWAP_FEE_RESERVE_RATIO, MIN_SWAP_FEE_RESERVE_FLOOR } from "./swap";
-import { markVaultEnvelopeDirty } from "./vaultState";
+import { isVaultLockedState, markVaultEnvelopeDirty } from "./vaultState";
 
 type ProcessedNWCRequest = {
   id: string;
@@ -303,6 +303,12 @@ export const useNWCStore = defineStore("nwc", {
           error: { code: "INTERNAL", message: "Error requesting melt quote" },
         } as NWCError;
       }
+      if (isVaultLockedState()) {
+        return {
+          result_type: nwcCommand.method,
+          error: { code: "INTERNAL", message: "Wallet is locked" },
+        } as NWCError;
+      }
       if (
         !meltQuote ||
         !Number.isFinite(meltQuote.amount) ||
@@ -413,6 +419,12 @@ export const useNWCStore = defineStore("nwc", {
         return {
           result_type: nwcCommand.method,
           error: { code: "QUOTA_EXCEEDED", message: "Your quota has exceeded" },
+        } as NWCError;
+      }
+      if (isVaultLockedState()) {
+        return {
+          result_type: nwcCommand.method,
+          error: { code: "INTERNAL", message: "Wallet is locked" },
         } as NWCError;
       }
       // Reserve maximumAmount upfront so PENDING / timed-out hold-invoice melts
@@ -936,7 +948,7 @@ export const useNWCStore = defineStore("nwc", {
         if (event.kind != NWCKind.NWCRequest) {
           return; // ignore non-NWC events
         }
-        if (!this.nwcEnabled) {
+        if (!this.nwcEnabled || isVaultLockedState()) {
           return;
         }
         // Explicitly verify sender pubkey, target tag, and Schnorr signature client-side
@@ -1015,6 +1027,9 @@ export const useNWCStore = defineStore("nwc", {
         }
 
         try {
+          if (isVaultLockedState()) {
+            return;
+          }
           // Track the authenticated processed request ID
           conn.processedRequests.push({
             id: event.id,
