@@ -13,7 +13,9 @@ vi.mock("src/js/notify", () => ({
 import {
   useVaultStore,
   VAULT_DEXIE_SCRUBBED_KEY,
+  VAULT_ENABLED_KEY,
   VAULT_ENVELOPE_KEY,
+  VAULT_STORAGE_KEY,
 } from "../vault";
 import { usePaymentHistoryStore } from "../paymentHistory";
 import { useTokensStore } from "../tokens";
@@ -143,6 +145,7 @@ describe("Multi-Model Security Hardening Round 6", () => {
       /QuotaExceededError/i
     );
     expect(vault.locked).toBe(true);
+    expect(useWalletStore().mnemonic).toBe("");
     expect(localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY)).toBe("true");
     expect(localStorage.getItem(VAULT_ENVELOPE_KEY)).toBe(envelopeBefore);
 
@@ -194,5 +197,71 @@ describe("Multi-Model Security Hardening Round 6", () => {
       dexiePutSpy.mockRestore();
       setItemSpy.mockRestore();
     }
+  });
+
+  it("frees old localStorage envelope quota when switching pointer to dexie", async () => {
+    localStorage.setItem(
+      "cashu.mnemonic",
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    );
+    const vault = useVaultStore();
+    await vault.enableVault("round9-dexie-fallback");
+    await vault.syncVault();
+    expect(localStorage.getItem(VAULT_ENVELOPE_KEY)).toBeTruthy();
+
+    const origSetItem = localStorage.setItem.bind(localStorage);
+    const setItemSpy = vi
+      .spyOn(localStorage, "setItem")
+      .mockImplementation((k: string, v: string) => {
+        if (k === VAULT_ENVELOPE_KEY) {
+          throw new Error("QuotaExceededError");
+        }
+        // Fail VAULT_STORAGE_KEY while old VAULT_ENVELOPE_KEY still occupies quota
+        if (
+          k === VAULT_STORAGE_KEY &&
+          localStorage.getItem(VAULT_ENVELOPE_KEY) !== null
+        ) {
+          throw new Error("QuotaExceededError");
+        }
+        return origSetItem(k, v);
+      });
+
+    try {
+      await vault.syncVault();
+      expect(localStorage.getItem(VAULT_STORAGE_KEY)).toBe("dexie");
+      expect(localStorage.getItem(VAULT_ENVELOPE_KEY)).toBeNull();
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it("aborts disableVault cleanly without deleting vault envelope if pagehide fires mid-PBKDF2", async () => {
+    localStorage.setItem(
+      "cashu.mnemonic",
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    );
+    await cashuDb.proofs.put({
+      id: "00bb",
+      amount: 32,
+      secret: "disable-pagehide-secret",
+      C: "02" + "22".repeat(32),
+      reserved: false,
+    } as any);
+
+    const vault = useVaultStore();
+    await vault.enableVault("round9-disable-pagehide");
+    await vault.lockVault();
+    const envelopeBefore = localStorage.getItem(VAULT_ENVELOPE_KEY);
+    expect(envelopeBefore).toBeTruthy();
+
+    const disablePromise = vault.disableVault("round9-disable-pagehide");
+    window.dispatchEvent(new Event("pagehide"));
+    await disablePromise;
+
+    expect(vault.enabled).toBe(true);
+    expect(vault.locked).toBe(true);
+    expect(localStorage.getItem(VAULT_ENABLED_KEY)).toBe("true");
+    expect(localStorage.getItem(VAULT_ENVELOPE_KEY)).toBe(envelopeBefore);
+    expect(await cashuDb.proofs.count()).toBe(0);
   });
 });
