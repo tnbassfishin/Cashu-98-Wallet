@@ -458,10 +458,10 @@ export const usePRStore = defineStore("payment-request", {
       transport: PaymentRequestTransport,
       tokenStr: string
     ): Promise<boolean> {
-      // Enforce HTTPS (or localhost/.onion) before transmitting bearer ecash proofs
+      // Enforce public HTTPS (or .onion) before transmitting bearer ecash proofs
       const safeTarget = assertSafeHttpsUrl(transport.target, {
-        allowLocalHttp: true,
         allowOnionHttp: true,
+        disallowPrivateHosts: true,
       });
       const decodedToken = await token.decodeFull(tokenStr);
       if (!decodedToken) {

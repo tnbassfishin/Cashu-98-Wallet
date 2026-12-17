@@ -851,6 +851,10 @@ export default defineComponent({
       //
       const totalQuoteAmount = this.payInvoiceData.meltQuote.response.amount;
       const activeUnit = useMintsStore().activeUnit;
+      if (activeUnit !== "sat") {
+        notifyError("Multinut payments are only supported when active unit is sat");
+        return;
+      }
       // update selected mints
       this.selectedMints.forEach((mint) => {
         this.updateMintMultinutSelection(mint.url, true);
@@ -921,7 +925,19 @@ export default defineComponent({
                 this.payInvoiceData.input.request,
                 partialAmount
               );
-              console.log(quote);
+              const mintBalance = new MintClass(mint).unitBalance(activeUnit);
+              if (
+                !quote ||
+                !Number.isFinite(quote.amount) ||
+                quote.amount !== partialAmount ||
+                !Number.isFinite(quote.fee_reserve) ||
+                quote.fee_reserve < 0 ||
+                quote.amount + quote.fee_reserve > mintBalance
+              ) {
+                throw new Error(
+                  `Invalid or unaffordable MPP quote from ${mint.url}`
+                );
+              }
               return [mint, quote];
             } catch (error) {
               console.error(`Quote failed for mint ${mint.url}:`, error);

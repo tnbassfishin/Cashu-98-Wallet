@@ -4,7 +4,7 @@ import { useSettingsStore } from "./settings";
 import { useNostrStore } from "./nostr";
 import { useLocalStorage } from "@vueuse/core";
 import Dexie from "dexie";
-import { assertSafeHttpsUrl } from "src/js/url-validation";
+import { assertSafeHttpsUrl, safeHttpsImageUrl } from "src/js/url-validation";
 import {
   createVerifiedNdk,
   verifyNdkEventSignature,
@@ -265,8 +265,11 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
           }, ms);
           this.infoTimers.set(url, id);
         }
-        const info = await new (mod as any).MintClass(tempMint).api.getInfo();
-        console.log("HTTP info for mint", url, info.name);
+        const rawInfo = await new (mod as any).MintClass(tempMint).api.getInfo();
+        const info = rawInfo
+          ? { ...rawInfo, icon_url: safeHttpsImageUrl(rawInfo.icon_url) }
+          : rawInfo;
+        console.log("HTTP info for mint", url, info?.name);
         const row: HttpInfoRow = {
           url,
           info,

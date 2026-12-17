@@ -359,6 +359,11 @@ export default defineComponent({
       }
     },
   },
+  beforeUnmount() {
+    if (!this.onboarding) {
+      this.mnemonicToRestore = "";
+    }
+  },
   methods: {
     ...mapActions(useRestoreStore, ["restoreMint"]),
     ...mapActions(useUiStore, ["pasteFromClipboard"]),
@@ -433,6 +438,9 @@ export default defineComponent({
           })
         );
       } finally {
+        if (!this.onboarding) {
+          this.mnemonicToRestore = "";
+        }
         this.restoreAllMintsText = this.$i18n.t(
           "RestoreView.actions.restore_all_mints.label"
         );
@@ -457,6 +465,9 @@ export default defineComponent({
           })
         );
       } finally {
+        if (!this.onboarding) {
+          this.mnemonicToRestore = "";
+        }
         this.restoreAllMintsText = this.$i18n.t(
           "RestoreView.actions.restore_all_mints.label"
         );
@@ -502,6 +513,9 @@ export default defineComponent({
           })
         );
       } finally {
+        if (!this.onboarding) {
+          this.mnemonicToRestore = "";
+        }
         this.restoreAllMintsText = this.$i18n.t(
           "RestoreView.actions.restore_all_mints.label"
         );

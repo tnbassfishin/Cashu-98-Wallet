@@ -8,6 +8,7 @@ import { useMintsStore } from "./mints";
 import { notify, notifyError, notifySuccess } from "src/js/notify";
 import { useUiStore } from "./ui";
 import { useProofsStore } from "./proofs";
+import { assertSafeHttpsUrl } from "src/js/url-validation";
 import { i18n } from "../boot/i18n";
 
 const BATCH_SIZE = 200;
@@ -62,6 +63,13 @@ export const useRestoreStore = defineStore("restore", {
       const walletStore = useWalletStore();
       const proofsStore = useProofsStore();
       const mintStore = useMintsStore();
+      const safeUrl = assertSafeHttpsUrl(url, {
+        allowLocalHttp: true,
+        allowOnionHttp: true,
+      })
+        .toString()
+        .replace(/\/+$/, "");
+      url = safeUrl;
       await mintStore.activateMintUrl(url);
 
       const mnemonic = this.mnemonicToRestore;
@@ -136,50 +144,61 @@ export const useRestoreStore = defineStore("restore", {
         // Advance the keyset counter past the highest index that returned a
         // signature so a subsequent deterministic op cannot collide with an
         // already-signed output, even when restored proofs are sparse.
-        if (maxLastCounterWithSignature >= 0) {
-          const nextCounter = maxLastCounterWithSignature + 1;
-          if (nextCounter > walletStore.keysetCounter(keyset.id)) {
-            await walletStore
-              .getOrCreateCounterSource()
-              .advanceToAtLeast(keyset.id, nextCounter);
-            walletStore.syncCounterToStorage(keyset.id, nextCounter);
-          }
-        }
-
+        const uiStore = useUiStore();
+        await uiStore.lockMutex();
         let restoredProofs: Proof[] = [];
-        for (let i = 0; i < restoreProofs.length; i += BATCH_SIZE) {
-          this.restoreStatus = i18n.global.t(
-            "restore.checking_proofs_for_keyset_info_text",
-            {
-              startIndex: i,
-              endIndex: i + BATCH_SIZE,
-              keysetId: keyset.id,
+        try {
+          if (maxLastCounterWithSignature >= 0) {
+            const nextCounter = maxLastCounterWithSignature + 1;
+            if (nextCounter > walletStore.keysetCounter(keyset.id)) {
+              await walletStore
+                .getOrCreateCounterSource()
+                .advanceToAtLeast(keyset.id, nextCounter);
+              walletStore.syncCounterToStorage(keyset.id, nextCounter);
             }
-          );
-          const checkRestoreProofs = restoreProofs.slice(i, i + BATCH_SIZE);
-          const proofStates = await wallet.checkProofsStates(
-            checkRestoreProofs
-          );
-          const spentProofs = checkRestoreProofs.filter(
-            (p, i) => proofStates[i].state === CheckStateEnum.SPENT
-          );
-          const spentProofsSecrets = spentProofs.map((p) => p.secret);
-          const unspentProofs = checkRestoreProofs.filter(
-            (p) => !spentProofsSecrets.includes(p.secret)
-          );
-          if (unspentProofs.length > 0) {
-            const unspentAmount = proofsStore.sumProofs(unspentProofs);
-            console.log(
-              `Found ${unspentProofs.length} unspent proofs with sum ${unspentAmount}`
-            );
           }
-          const newProofs = unspentProofs.filter(
-            (p) => !proofsStore.proofs.some((pr) => pr.secret === p.secret)
-          );
-          await useProofsStore().addProofs(newProofs);
-          restoredProofs = restoredProofs.concat(newProofs);
-          currentStep++;
-          this.restoreProgress = currentStep / totalSteps;
+
+          for (let i = 0; i < restoreProofs.length; i += BATCH_SIZE) {
+            this.restoreStatus = i18n.global.t(
+              "restore.checking_proofs_for_keyset_info_text",
+              {
+                startIndex: i,
+                endIndex: i + BATCH_SIZE,
+                keysetId: keyset.id,
+              }
+            );
+            const checkRestoreProofs = restoreProofs.slice(i, i + BATCH_SIZE);
+            const proofStates = await wallet.checkProofsStates(
+              checkRestoreProofs
+            );
+            if (
+              !Array.isArray(proofStates) ||
+              proofStates.length !== checkRestoreProofs.length
+            ) {
+              throw new Error(
+                "Mint returned mismatched proof state count during restore"
+              );
+            }
+            // Only restore strictly UNSPENT proofs (exclude SPENT and PENDING)
+            const unspentProofs = checkRestoreProofs.filter(
+              (_p, idx) => proofStates[idx]?.state === CheckStateEnum.UNSPENT
+            );
+            if (unspentProofs.length > 0) {
+              const unspentAmount = proofsStore.sumProofs(unspentProofs);
+              console.log(
+                `Found ${unspentProofs.length} unspent proofs with sum ${unspentAmount}`
+              );
+            }
+            const newProofs = unspentProofs.filter(
+              (p) => !proofsStore.proofs.some((pr) => pr.secret === p.secret)
+            );
+            await useProofsStore().addProofs(newProofs);
+            restoredProofs = restoredProofs.concat(newProofs);
+            currentStep++;
+            this.restoreProgress = currentStep / totalSteps;
+          }
+        } finally {
+          uiStore.unlockMutex();
         }
         const restoredAmount = proofsStore.sumProofs(restoredProofs);
         const restoredAmountStr = useUiStore().formatCurrency(

@@ -4,7 +4,11 @@ import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { bytesToHex } from "@noble/hashes/utils.js"; // already an installed dependency
 import { WalletProof } from "stores/mints";
 import token from "src/js/token";
-import { isValidCompressedSecp256k1Pubkey } from "src/js/crypto-utils";
+import {
+  isValidCompressedSecp256k1Pubkey,
+  isValidSecp256k1PrivateKey,
+} from "src/js/crypto-utils";
+import { promptSecret } from "src/js/secret-prompt";
 import {
   Amount,
   verifyP2PKSpendingConditions,
@@ -100,8 +104,16 @@ export const useP2PKStore = defineStore("p2pk", {
         this.showP2PKDialog = true;
       }
     },
-    importNsec: async function () {
-      const nsec = (await prompt("Enter your nsec")) as string;
+    importNsec: async function (providedNsec?: string) {
+      const nsec =
+        typeof providedNsec === "string"
+          ? providedNsec
+          : await promptSecret({
+              title: "Import P2PK Key",
+              message: "Enter your nsec private key.",
+              label: "nsec1...",
+              minLength: 1,
+            });
       if (!nsec || !nsec.trim().startsWith("nsec1")) {
         console.log("input was not an nsec");
         return;
@@ -113,7 +125,11 @@ export const useP2PKStore = defineStore("p2pk", {
         console.log("invalid nsec encoding");
         return;
       }
-      if (decoded.type !== "nsec" || !(decoded.data instanceof Uint8Array)) {
+      if (
+        decoded.type !== "nsec" ||
+        !(decoded.data instanceof Uint8Array) ||
+        !isValidSecp256k1PrivateKey(decoded.data)
+      ) {
         console.log("input was not an nsec");
         return;
       }
@@ -233,6 +249,68 @@ export const useP2PKStore = defineStore("p2pk", {
         if (pubkey) {
           sawLockedProof = true;
           if (!this.haveThisKey(pubkey)) {
+            return false;
+          }
+          // Enforce multisig threshold (n_sigs > 1) on the primary spend path:
+          // skip when locktime has expired and we are spending via an owned refund key.
+          try {
+            const secretObject = JSON.parse(proof.secret);
+            if (
+              Array.isArray(secretObject) &&
+              secretObject[0] === "P2PK" &&
+              secretObject[1]
+            ) {
+              const { data, tags } = secretObject[1];
+              const now = Math.floor(Date.now() / 1000);
+              const locktimeTag =
+                Array.isArray(tags) &&
+                tags.find((t: any) => Array.isArray(t) && t[0] === "locktime");
+              const rawLocktime = locktimeTag
+                ? String(locktimeTag[1] ?? "").trim()
+                : "";
+              const locktime = /^\d+$/.test(rawLocktime)
+                ? Number(rawLocktime)
+                : Infinity;
+              const refundTag =
+                Array.isArray(tags) &&
+                tags.find((t: any) => Array.isArray(t) && t[0] === "refund");
+              const refundKeys =
+                refundTag && refundTag.length > 1 ? refundTag.slice(1) : [];
+              const spendingViaExpiredRefund =
+                locktime <= now &&
+                refundKeys.some((rk: unknown) => sameXOnlyKey(rk, pubkey));
+
+              if (!spendingViaExpiredRefund) {
+                const nSigsTag =
+                  Array.isArray(tags) &&
+                  tags.find((t: any) => Array.isArray(t) && t[0] === "n_sigs");
+                const nSigs =
+                  nSigsTag && /^\d+$/.test(String(nSigsTag[1] ?? "").trim())
+                    ? parseInt(String(nSigsTag[1]).trim(), 10)
+                    : 1;
+                if (nSigs > 1) {
+                  const pubkeysTag = tags.find(
+                    (t: any) => Array.isArray(t) && t[0] === "pubkeys"
+                  );
+                  const candidates = [
+                    data,
+                    ...(pubkeysTag && pubkeysTag.length > 1
+                      ? pubkeysTag.slice(1)
+                      : []),
+                  ];
+                  const ownedDistinctX = new Set<string>();
+                  for (const candidate of candidates) {
+                    if (this.haveThisKey(candidate)) {
+                      ownedDistinctX.add(xOnly(candidate));
+                    }
+                  }
+                  if (ownedDistinctX.size < nSigs) {
+                    return false;
+                  }
+                }
+              }
+            }
+          } catch {
             return false;
           }
         }

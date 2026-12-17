@@ -5,6 +5,7 @@
       <component :is="Component" />
     </transition>
   </router-view>
+  <SecretPromptDialog />
 </template>
 
 <script lang="ts">
@@ -12,11 +13,13 @@ import { defineComponent } from "vue";
 import { mapState } from "pinia";
 import { useVaultStore } from "src/stores/vault";
 import VaultLockScreen from "src/components/VaultLockScreen.vue";
+import SecretPromptDialog from "src/components/SecretPromptDialog.vue";
 
 export default defineComponent({
   name: "App",
   components: {
     VaultLockScreen,
+    SecretPromptDialog,
   },
   computed: {
     ...mapState(useVaultStore, { vaultLocked: "locked" }),

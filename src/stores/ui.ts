@@ -10,8 +10,6 @@ import {
 import { Clipboard } from "@capacitor/clipboard";
 import { Haptics, ImpactStyle } from "@capacitor/haptics";
 import { formatBigIntCurrency } from "src/js/format-currency";
-
-import ts from "typescript";
 import { useSettingsStore } from "./settings";
 
 export type MutexPriority = "foreground" | "normal" | "background";

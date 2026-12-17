@@ -6,7 +6,10 @@ import { date } from "quasar";
 import { nip19 } from "nostr-tools";
 import { markRaw } from "vue";
 import { notifyApiError, notifyError } from "src/js/notify";
-import { assertSafeHttpsUrl } from "src/js/url-validation";
+import {
+  assertSafeHttpsUrl,
+  isPrivateOrLocalHost,
+} from "src/js/url-validation";
 import { createVerifiedNdk } from "src/js/nostr-utils";
 import { useTransactionWorkerStore } from "src/stores/transactionWorker";
 import { useMintsStore } from "src/stores/mints";
@@ -68,6 +71,7 @@ const NPUB_CASH_STORAGE_VERSION = "1";
 const NPUB_CASH_STORAGE_PREFIX = "cashu.npubcash";
 const NIP_98_KIND = 27235;
 const QUOTE_PAGE_SIZE = 50;
+const MAX_QUOTE_PAGES = 20;
 const QUOTE_SYNC_DEBOUNCE_MS = 250;
 const QUOTE_RECONNECT_MAX_MS = 30_000;
 
@@ -88,7 +92,8 @@ export function normalizeNpubCashBaseHost(input: string): string {
     url.port ||
     (url.pathname !== "/" && url.pathname !== "") ||
     url.search ||
-    url.hash
+    url.hash ||
+    isPrivateOrLocalHost(url.hostname)
   ) {
     throw new Error("Enter a valid HTTPS server URL");
   }
@@ -390,7 +395,24 @@ export const useNpubCashStore = defineStore("npubCash", {
         if (data.error) {
           throw new Error(data.message);
         }
-        this.mintUrl = data.data.user.mintUrl;
+        const returnedMintUrl = String(data?.data?.user?.mintUrl ?? "")
+          .trim()
+          .replace(/\/+$/, "");
+        const expectedMintUrl = mintUrl.trim().replace(/\/+$/, "");
+        if (returnedMintUrl && returnedMintUrl !== expectedMintUrl) {
+          assertSafeHttpsUrl(returnedMintUrl, {
+            allowLocalHttp: true,
+            allowOnionHttp: true,
+          });
+          if (
+            !mintsStore.mints.some(
+              (mint) => mint.url.replace(/\/+$/, "") === returnedMintUrl
+            )
+          ) {
+            throw new Error("npub.cash returned an untrusted mint URL");
+          }
+        }
+        this.mintUrl = returnedMintUrl || expectedMintUrl;
       } catch (error) {
         if (this.mintUrl === mintUrl) {
           this.mintUrl = previousMintUrl;
@@ -438,8 +460,16 @@ export const useNpubCashStore = defineStore("npubCash", {
         const quotesUrl = npubCashQuotesUrl(syncHost);
         let offset = 0;
         let total = 0;
+        let pagesFetched = 0;
 
         do {
+          if (pagesFetched >= MAX_QUOTE_PAGES) {
+            console.warn(
+              `Stopping npub.cash quote pagination after ${MAX_QUOTE_PAGES} pages`
+            );
+            break;
+          }
+          pagesFetched += 1;
           const params = new URLSearchParams({
             limit: String(QUOTE_PAGE_SIZE),
             offset: String(offset),
@@ -460,17 +490,23 @@ export const useNpubCashStore = defineStore("npubCash", {
           const responseData: NpubCashQuoteResponse = await response.json();
           if (responseData.error) throw new Error(responseData.message);
 
-          const page = responseData.data.quotes;
-          total = responseData.metadata.total;
+          const page = Array.isArray(responseData.data?.quotes)
+            ? responseData.data.quotes
+            : [];
+          total = Number.isFinite(Number(responseData.metadata?.total))
+            ? Number(responseData.metadata.total)
+            : 0;
+          let addedInPage = 0;
           for (const quote of page) {
             const key = `${quote.mintUrl}|${quote.quoteId}`;
             if (!seenQuotes.has(key)) {
               seenQuotes.add(key);
               quotes.push(quote);
+              addedInPage += 1;
             }
           }
           offset += page.length;
-          if (page.length === 0) break;
+          if (page.length === 0 || addedInPage === 0) break;
         } while (offset < total);
 
         if (

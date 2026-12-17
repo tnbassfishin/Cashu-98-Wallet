@@ -8,6 +8,7 @@ import { StoredMint, useMintsStore } from "./mints";
 import { useWalletStore } from "./wallet";
 import { useProofsStore } from "./proofs";
 import { notifyError, notifyWarning } from "../js/notify";
+import { useTransactionWorkerStore } from "./transactionWorker";
 import token from "src/js/token";
 import { i18n } from "../boot/i18n";
 
@@ -48,7 +49,12 @@ export const useSwapStore = defineStore("swap", {
         notifyWarning(i18n.global.t("swap.in_progress_warning_text"));
         return;
       }
-      if (!swapAmountData.fromUrl || !swapAmountData.toUrl) {
+      if (
+        !swapAmountData.fromUrl ||
+        !swapAmountData.toUrl ||
+        !Number.isFinite(swapAmountData.amount) ||
+        swapAmountData.amount <= 0
+      ) {
         notifyError(i18n.global.t("swap.invalid_swap_data_error_text"));
         return;
       }
@@ -67,6 +73,9 @@ export const useSwapStore = defineStore("swap", {
           swapAmountData.amount,
           toWallet
         );
+        // Track the destination mint quote so funds are recoverable if the melt
+        // succeeds and the immediate checkInvoiceBolt11 call drops.
+        useTransactionWorkerStore().addInvoiceToChecker(mintQuote.quote, true);
 
         // pay invoice
         const fromWallet = await walletStore.mintWallet(
@@ -133,16 +142,31 @@ export const useSwapStore = defineStore("swap", {
         );
         const toWallet = await walletStore.mintWallet(mint.url, unit, true);
         const proofs = token.getProofs(tokenJson);
-        meltAmount -= fromWallet.getFeesForProofs(proofs).toNumber();
+        const inputFees = fromWallet.getFeesForProofs(proofs).toNumber();
+        meltAmount -= inputFees;
+        if (!Number.isFinite(meltAmount) || meltAmount <= 0) {
+          throw new Error("Token amount is too small to cover swap fees");
+        }
 
         const mintQuote = await walletStore.requestMintBolt11(
           meltAmount,
           toWallet
         );
+        useTransactionWorkerStore().addInvoiceToChecker(mintQuote.quote, true);
         const meltQuote = await walletStore.meltQuote(
           fromWallet,
           mintQuote.request
         );
+        const maxRequired = meltQuote.amount + meltQuote.fee_reserve + inputFees;
+        if (
+          !Number.isFinite(meltQuote.amount) ||
+          meltQuote.amount <= 0 ||
+          !Number.isFinite(meltQuote.fee_reserve) ||
+          meltQuote.fee_reserve < 0 ||
+          maxRequired > tokenAmount
+        ) {
+          throw new Error("Melt quote exceeds available token amount");
+        }
         await walletStore.melt(proofs, meltQuote, fromWallet);
 
         await walletStore.checkInvoiceBolt11(mintQuote.quote);

@@ -685,7 +685,7 @@ export default defineComponent({
         );
         const tokensBase64 = this.serializeProofs(sendProofs);
         const historyToken = {
-          amount: -this.sendData.amount,
+          amount: -sendAmount,
           token: tokensBase64,
           unit: this.activeUnit,
           mint: this.activeMintUrl,

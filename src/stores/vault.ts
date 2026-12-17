@@ -1,14 +1,20 @@
 import { defineStore } from "pinia";
+import { JSONInt } from "@cashu/cashu-ts";
 import { useWalletStore } from "./wallet";
 import { useP2PKStore } from "./p2pk";
 import { useNWCStore } from "./nwc";
 import { useNostrStore } from "./nostr";
+import { useProofsStore } from "./proofs";
+import { useMintsStore } from "./mints";
+import { useTokensStore } from "./tokens";
+import { usePaymentHistoryStore } from "./paymentHistory";
+import { cashuDb } from "./dexie";
 
 export const VAULT_ENABLED_KEY = "cashu.vault.enabled";
 export const VAULT_ENVELOPE_KEY = "cashu.vault.envelope";
 
 const VAULT_FORMAT = "cashu-encrypted-vault";
-const VAULT_VERSION = 1;
+const VAULT_VERSION = 2;
 const VAULT_PBKDF2_ITERATIONS = 600_000;
 const MIN_VAULT_PBKDF2_ITERATIONS = 100_000;
 const MAX_VAULT_PBKDF2_ITERATIONS = 5_000_000;
@@ -25,7 +31,7 @@ export const VAULT_PROTECTED_KEYS = [
 
 export type VaultEnvelope = {
   format: typeof VAULT_FORMAT;
-  version: typeof VAULT_VERSION;
+  version: 1 | 2;
   kdf: "PBKDF2-SHA256";
   iterations: number;
   cipher: "AES-256-GCM";
@@ -34,11 +40,30 @@ export type VaultEnvelope = {
   ciphertext: string;
 };
 
+type VaultDexieSecrets = {
+  proofs: any[];
+  pendingEcashTokens: Array<{ id: string; token: string }>;
+  paymentSecrets: Array<{
+    id: string;
+    privKey?: string;
+    meltChangeOutputData?: any[];
+    meltOutputData?: any[];
+  }>;
+};
+
+type VaultPayloadV2 = {
+  localStorageSecrets: Record<string, string>;
+  dexieSecrets?: VaultDexieSecrets;
+};
+
 // Module-local ephemeral non-extractable key; never exposed in Pinia state or storage.
 let cachedVaultKey: CryptoKey | null = null;
 let cachedVaultSalt: string | null = null;
 let cachedVaultIterations: number = VAULT_PBKDF2_ITERATIONS;
 let lifecycleListenersRegistered = false;
+const subscribedStores = new WeakSet<object>();
+let suppressReactiveSync = false;
+let syncChain: Promise<void> = Promise.resolve();
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -87,10 +112,14 @@ async function encryptWithKey(
   key: CryptoKey,
   saltB64: string,
   iterations: number,
-  secrets: Record<string, string>
+  payload: VaultPayloadV2
 ): Promise<VaultEnvelope> {
   const iv = globalThis.crypto.getRandomValues(new Uint8Array(VAULT_IV_BYTES));
-  const plaintext = new TextEncoder().encode(JSON.stringify(secrets));
+  const serialized = JSONInt.stringify(payload);
+  if (serialized === undefined) {
+    throw new Error("Could not serialize vault payload");
+  }
+  const plaintext = new TextEncoder().encode(serialized);
   const encrypted = await globalThis.crypto.subtle.encrypt(
     { name: "AES-GCM", iv },
     key,
@@ -114,7 +143,7 @@ function validateEnvelope(raw: unknown): VaultEnvelope {
     !env ||
     typeof env !== "object" ||
     env.format !== VAULT_FORMAT ||
-    env.version !== VAULT_VERSION ||
+    (env.version !== 1 && env.version !== 2) ||
     env.kdf !== "PBKDF2-SHA256" ||
     env.cipher !== "AES-256-GCM" ||
     !Number.isInteger(env.iterations) ||
@@ -134,16 +163,246 @@ function validateEnvelope(raw: unknown): VaultEnvelope {
   return env;
 }
 
-function collectPlaintextSecretsFromStorage(): Record<string, string> {
-  const secrets: Record<string, string> = {};
-  if (typeof localStorage === "undefined") return secrets;
-  for (const key of VAULT_PROTECTED_KEYS) {
-    const value = localStorage.getItem(key);
-    if (value !== null) {
-      secrets[key] = value;
-    }
+async function decryptEnvelopePayload(
+  rawEnvelope: string,
+  passphrase: string
+): Promise<{
+  key: CryptoKey;
+  envelope: VaultEnvelope;
+  payload: VaultPayloadV2;
+}> {
+  const envelope = validateEnvelope(JSON.parse(rawEnvelope));
+  const salt = base64ToBytes(envelope.salt);
+  const iv = base64ToBytes(envelope.iv);
+  const ciphertext = base64ToBytes(envelope.ciphertext);
+
+  const key = await deriveVaultKey(passphrase, salt, envelope.iterations);
+  const decrypted = await globalThis.crypto.subtle.decrypt(
+    { name: "AES-GCM", iv },
+    key,
+    ciphertext
+  );
+  const parsed = JSONInt.parse(new TextDecoder().decode(decrypted));
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Malformed vault payload");
   }
+  if (envelope.version === 1) {
+    return {
+      key,
+      envelope,
+      payload: {
+        localStorageSecrets: parsed as Record<string, string>,
+      },
+    };
+  }
+  const v2 = parsed as VaultPayloadV2;
+  if (
+    !v2.localStorageSecrets ||
+    typeof v2.localStorageSecrets !== "object" ||
+    Array.isArray(v2.localStorageSecrets)
+  ) {
+    throw new Error("Malformed vault payload");
+  }
+  return { key, envelope, payload: v2 };
+}
+
+function collectLiveLocalStorageSecrets(
+  preferPinia = false
+): Record<string, string> {
+  const secrets: Record<string, string> = {};
+  const ls = typeof localStorage !== "undefined" ? localStorage : undefined;
+
+  const readKey = (
+    key: (typeof VAULT_PROTECTED_KEYS)[number],
+    fromPinia: () => string | null
+  ) => {
+    let piniaVal: string | null = null;
+    try {
+      piniaVal = fromPinia();
+    } catch {
+      piniaVal = null;
+    }
+    const lsVal = ls ? ls.getItem(key) : null;
+    if (preferPinia) {
+      if (piniaVal !== null) {
+        secrets[key] = piniaVal;
+      } else if (lsVal !== null) {
+        secrets[key] = lsVal;
+      }
+      return;
+    }
+    // Before hydration (e.g. initial enableVault), prefer non-empty Pinia or localStorage
+    if (piniaVal && piniaVal !== "[]") {
+      secrets[key] = piniaVal;
+    } else if (lsVal !== null) {
+      secrets[key] = lsVal;
+    } else if (piniaVal !== null) {
+      secrets[key] = piniaVal;
+    }
+  };
+
+  readKey("cashu.mnemonic", () => {
+    const val = useWalletStore().mnemonic;
+    return typeof val === "string" && val.length > 0 ? val : null;
+  });
+  readKey("cashu.P2PKKeys", () => {
+    const keys = useP2PKStore().p2pkKeys;
+    return Array.isArray(keys) ? JSON.stringify(keys) : null;
+  });
+  readKey("cashu.nwc.connections", () => {
+    const conns = useNWCStore().connections;
+    return Array.isArray(conns) ? JSON.stringify(conns) : null;
+  });
+  readKey("cashu.ndk.privateKeySignerPrivateKey", () => {
+    const val = useNostrStore().privateKeySignerPrivateKey;
+    return typeof val === "string" && val.length > 0 ? val : null;
+  });
+  readKey("cashu.ndk.nip46Token", () => {
+    const val = useNostrStore().nip46Token;
+    return typeof val === "string" && val.length > 0 ? val : null;
+  });
+
   return secrets;
+}
+
+async function collectDexieSecrets(): Promise<VaultDexieSecrets> {
+  try {
+    const [proofs, ecashHistory, paymentHistory] = await Promise.all([
+      cashuDb.proofs.toArray(),
+      cashuDb.ecashHistory.toArray(),
+      cashuDb.paymentHistory.toArray(),
+    ]);
+    const pendingEcashTokens = ecashHistory
+      .filter(
+        (row: any) =>
+          row &&
+          row.status === "pending" &&
+          typeof row.id === "string" &&
+          typeof row.token === "string" &&
+          row.token.length > 0
+      )
+      .map((row: any) => ({ id: row.id as string, token: row.token as string }));
+    const paymentSecrets = paymentHistory
+      .filter(
+        (row: any) =>
+          row &&
+          typeof row.id === "string" &&
+          (Boolean(row.privKey) ||
+            (Array.isArray(row.meltChangeOutputData) &&
+              row.meltChangeOutputData.length > 0) ||
+            (Array.isArray(row.meltOutputData) &&
+              row.meltOutputData.length > 0))
+      )
+      .map((row: any) => ({
+        id: row.id as string,
+        privKey: row.privKey,
+        meltChangeOutputData: row.meltChangeOutputData,
+        meltOutputData: row.meltOutputData,
+      }));
+    return { proofs, pendingEcashTokens, paymentSecrets };
+  } catch {
+    return { proofs: [], pendingEcashTokens: [], paymentSecrets: [] };
+  }
+}
+
+async function scrubDexieSecrets(): Promise<void> {
+  try {
+    await cashuDb.transaction(
+      "rw",
+      [cashuDb.proofs, cashuDb.ecashHistory, cashuDb.paymentHistory],
+      async () => {
+        await cashuDb.proofs.clear();
+        const ecashRows = await cashuDb.ecashHistory.toArray();
+        for (const row of ecashRows) {
+          if (row.status === "pending" && row.token) {
+            await cashuDb.ecashHistory.update(row.id, { token: undefined });
+          }
+        }
+        const paymentRows = await cashuDb.paymentHistory.toArray();
+        for (const row of paymentRows) {
+          if (
+            row.privKey ||
+            row.meltChangeOutputData?.length ||
+            row.meltOutputData?.length
+          ) {
+            await cashuDb.paymentHistory.update(row.id, {
+              privKey: undefined,
+              meltChangeOutputData: undefined,
+              meltOutputData: undefined,
+            });
+          }
+        }
+      }
+    );
+  } catch {
+    // IndexedDB unavailable in minimal test environments
+  }
+  try {
+    useProofsStore().proofs = [];
+    useMintsStore().activeProofs = [];
+  } catch {}
+  try {
+    await useTokensStore().refreshEcashHistory();
+  } catch {}
+  try {
+    await usePaymentHistoryStore().refreshFromDexie();
+    useWalletStore().syncPaymentHistoryCache?.();
+  } catch {}
+}
+
+async function restoreDexieSecrets(
+  dexieSecrets?: VaultDexieSecrets
+): Promise<void> {
+  if (!dexieSecrets) return;
+  try {
+    await cashuDb.transaction(
+      "rw",
+      [cashuDb.proofs, cashuDb.ecashHistory, cashuDb.paymentHistory],
+      async () => {
+        if (Array.isArray(dexieSecrets.proofs) && dexieSecrets.proofs.length) {
+          await cashuDb.proofs.bulkPut(dexieSecrets.proofs);
+        }
+        if (Array.isArray(dexieSecrets.pendingEcashTokens)) {
+          for (const entry of dexieSecrets.pendingEcashTokens) {
+            if (entry?.id && typeof entry.token === "string") {
+              await cashuDb.ecashHistory.update(entry.id, {
+                token: entry.token,
+              });
+            }
+          }
+        }
+        if (Array.isArray(dexieSecrets.paymentSecrets)) {
+          for (const entry of dexieSecrets.paymentSecrets) {
+            if (entry?.id) {
+              const updates: Record<string, any> = {};
+              if (entry.privKey !== undefined) updates.privKey = entry.privKey;
+              if (entry.meltChangeOutputData !== undefined) {
+                updates.meltChangeOutputData = entry.meltChangeOutputData;
+              }
+              if (entry.meltOutputData !== undefined) {
+                updates.meltOutputData = entry.meltOutputData;
+              }
+              await cashuDb.paymentHistory.update(entry.id, updates);
+            }
+          }
+        }
+      }
+    );
+  } catch {
+    // IndexedDB unavailable in minimal test environments
+  }
+  try {
+    const proofsStore = useProofsStore();
+    proofsStore.proofs = await proofsStore.getProofs();
+    proofsStore.updateActiveProofs();
+  } catch {}
+  try {
+    await useTokensStore().refreshEcashHistory();
+  } catch {}
+  try {
+    await usePaymentHistoryStore().refreshFromDexie();
+    useWalletStore().syncPaymentHistoryCache?.();
+  } catch {}
 }
 
 function scrubPlaintextSecretsFromStorage(): void {
@@ -153,66 +412,97 @@ function scrubPlaintextSecretsFromStorage(): void {
   }
 }
 
-function clearInMemorySecrets(): void {
-  try {
-    useWalletStore().mnemonic = "";
-  } catch {}
-  try {
-    useP2PKStore().p2pkKeys = [];
-  } catch {}
-  try {
-    const nwc = useNWCStore();
-    nwc.unsubscribeNWC();
-    nwc.connections = [];
-  } catch {}
-  try {
-    const nostr = useNostrStore();
-    nostr.privateKeySignerPrivateKey = "";
-    nostr.seedSignerPrivateKey = "";
-    nostr.nip46Token = "";
-    nostr.initialized = false;
-  } catch {}
-}
-
-function hydrateStoresFromSecrets(secrets: Record<string, string>): void {
-  if (typeof localStorage !== "undefined") {
-    for (const key of VAULT_PROTECTED_KEYS) {
-      if (typeof secrets[key] === "string") {
-        localStorage.setItem(key, secrets[key]);
-      } else {
-        localStorage.removeItem(key);
-      }
+function writeSecretsToLocalStorage(secrets: Record<string, string>): void {
+  if (typeof localStorage === "undefined") return;
+  for (const key of VAULT_PROTECTED_KEYS) {
+    if (typeof secrets[key] === "string") {
+      localStorage.setItem(key, secrets[key]);
+    } else {
+      localStorage.removeItem(key);
     }
   }
+}
 
+function clearInMemorySecrets(): void {
+  suppressReactiveSync = true;
   try {
-    if (typeof secrets["cashu.mnemonic"] === "string") {
-      useWalletStore().mnemonic = secrets["cashu.mnemonic"];
-    }
-  } catch {}
+    try {
+      useWalletStore().mnemonic = "";
+    } catch {}
+    try {
+      useP2PKStore().p2pkKeys = [];
+    } catch {}
+    try {
+      const nwc = useNWCStore();
+      nwc.unsubscribeNWC();
+      nwc.connections = [];
+    } catch {}
+    try {
+      const nostr = useNostrStore();
+      nostr.stopNip17Subscription?.();
+      nostr.privateKeySignerPrivateKey = "";
+      nostr.seedSignerPrivateKey = "";
+      nostr.nip46Token = "";
+      nostr.initialized = false;
+    } catch {}
+    try {
+      useProofsStore().proofs = [];
+      useMintsStore().activeProofs = [];
+    } catch {}
+  } finally {
+    suppressReactiveSync = false;
+  }
+}
+
+async function hydrateStoresFromSecrets(
+  secrets: Record<string, string>,
+  keepPlaintextOutOfStorage: boolean
+): Promise<void> {
+  suppressReactiveSync = true;
   try {
-    if (typeof secrets["cashu.P2PKKeys"] === "string") {
-      useP2PKStore().p2pkKeys = JSON.parse(secrets["cashu.P2PKKeys"]);
-    }
-  } catch {}
-  try {
-    if (typeof secrets["cashu.nwc.connections"] === "string") {
-      useNWCStore().connections = JSON.parse(secrets["cashu.nwc.connections"]);
-    }
-  } catch {}
-  try {
-    const nostr = useNostrStore();
-    if (typeof secrets["cashu.ndk.privateKeySignerPrivateKey"] === "string") {
+    try {
+      useWalletStore().mnemonic =
+        typeof secrets["cashu.mnemonic"] === "string"
+          ? secrets["cashu.mnemonic"]
+          : "";
+    } catch {}
+    try {
+      useP2PKStore().p2pkKeys =
+        typeof secrets["cashu.P2PKKeys"] === "string"
+          ? JSON.parse(secrets["cashu.P2PKKeys"])
+          : [];
+    } catch {}
+    try {
+      useNWCStore().connections =
+        typeof secrets["cashu.nwc.connections"] === "string"
+          ? JSON.parse(secrets["cashu.nwc.connections"])
+          : [];
+    } catch {}
+    try {
+      const nostr = useNostrStore();
       nostr.privateKeySignerPrivateKey =
-        secrets["cashu.ndk.privateKeySignerPrivateKey"];
-    }
-    if (typeof secrets["cashu.ndk.nip46Token"] === "string") {
-      nostr.nip46Token = secrets["cashu.ndk.nip46Token"];
-    }
-    if (useWalletStore().mnemonic) {
-      void nostr.initSigner();
-    }
-  } catch {}
+        typeof secrets["cashu.ndk.privateKeySignerPrivateKey"] === "string"
+          ? secrets["cashu.ndk.privateKeySignerPrivateKey"]
+          : "";
+      nostr.nip46Token =
+        typeof secrets["cashu.ndk.nip46Token"] === "string"
+          ? secrets["cashu.ndk.nip46Token"]
+          : "";
+      if (useWalletStore().mnemonic) {
+        void nostr.initSigner();
+      }
+    } catch {}
+  } finally {
+    suppressReactiveSync = false;
+  }
+
+  // Let VueUse useLocalStorage watchers flush before enforcing storage policy
+  await Promise.resolve();
+  if (keepPlaintextOutOfStorage) {
+    scrubPlaintextSecretsFromStorage();
+  } else {
+    writeSecretsToLocalStorage(secrets);
+  }
 }
 
 export const useVaultStore = defineStore("vault", {
@@ -230,13 +520,45 @@ export const useVaultStore = defineStore("vault", {
     };
   },
   actions: {
+    getLiveProtectedSecrets(): Record<string, string> {
+      return collectLiveLocalStorageSecrets(this.enabled && !this.locked);
+    },
+
+    registerReactiveSync() {
+      const scheduleSync = () => {
+        if (suppressReactiveSync || !this.enabled || this.locked) return;
+        // Re-encrypt immediately and scrub any plaintext flushed by VueUse watchers
+        void this.syncVault();
+      };
+
+      const watchStore = (getStore: () => any) => {
+        try {
+          const store = getStore();
+          if (store && !subscribedStores.has(store)) {
+            subscribedStores.add(store);
+            store.$subscribe(() => scheduleSync(), { detached: true });
+          }
+        } catch {}
+      };
+
+      watchStore(() => useWalletStore());
+      watchStore(() => useP2PKStore());
+      watchStore(() => useNWCStore());
+      watchStore(() => useNostrStore());
+    },
+
     registerLifecycleHooks() {
+      this.registerReactiveSync();
       if (lifecycleListenersRegistered || typeof window === "undefined") return;
       lifecycleListenersRegistered = true;
       // Keep the encrypted envelope fresh when backgrounded and scrub plaintext
       // secrets from localStorage before tab unload so nothing sensitive rests unencrypted.
       document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "hidden" && this.enabled && !this.locked) {
+        if (
+          document.visibilityState === "hidden" &&
+          this.enabled &&
+          !this.locked
+        ) {
           void this.syncVault();
         }
       });
@@ -260,12 +582,13 @@ export const useVaultStore = defineStore("vault", {
         salt,
         VAULT_PBKDF2_ITERATIONS
       );
-      const secrets = collectPlaintextSecretsFromStorage();
+      const localStorageSecrets = collectLiveLocalStorageSecrets(false);
+      const dexieSecrets = await collectDexieSecrets();
       const envelope = await encryptWithKey(
         key,
         saltB64,
         VAULT_PBKDF2_ITERATIONS,
-        secrets
+        { localStorageSecrets, dexieSecrets }
       );
 
       localStorage.setItem(VAULT_ENVELOPE_KEY, JSON.stringify(envelope));
@@ -275,21 +598,40 @@ export const useVaultStore = defineStore("vault", {
       cachedVaultIterations = VAULT_PBKDF2_ITERATIONS;
       this.enabled = true;
       this.locked = false;
+      // Hydrate Pinia stores so live state stays in RAM, then scrub plaintext localStorage
+      await hydrateStoresFromSecrets(localStorageSecrets, true);
       this.registerLifecycleHooks();
     },
 
     async syncVault(): Promise<void> {
-      if (!this.enabled || this.locked || !cachedVaultKey || !cachedVaultSalt) {
-        return;
-      }
-      const secrets = collectPlaintextSecretsFromStorage();
-      const envelope = await encryptWithKey(
-        cachedVaultKey,
-        cachedVaultSalt,
-        cachedVaultIterations,
-        secrets
-      );
-      localStorage.setItem(VAULT_ENVELOPE_KEY, JSON.stringify(envelope));
+      const run = async () => {
+        const key = cachedVaultKey;
+        const salt = cachedVaultSalt;
+        const iterations = cachedVaultIterations;
+        if (!this.enabled || this.locked || !key || !salt) {
+          return;
+        }
+        const localStorageSecrets = collectLiveLocalStorageSecrets(true);
+        const dexieSecrets = await collectDexieSecrets();
+        // Bail if vault was locked or disabled while reading IndexedDB
+        if (!this.enabled || this.locked || cachedVaultKey !== key) {
+          return;
+        }
+        const envelope = await encryptWithKey(key, salt, iterations, {
+          localStorageSecrets,
+          dexieSecrets,
+        });
+        if (!this.enabled || this.locked || cachedVaultKey !== key) {
+          return;
+        }
+        localStorage.setItem(VAULT_ENVELOPE_KEY, JSON.stringify(envelope));
+        await Promise.resolve();
+        if (this.enabled && !this.locked && cachedVaultKey === key) {
+          scrubPlaintextSecretsFromStorage();
+        }
+      };
+      syncChain = syncChain.then(run, run);
+      return syncChain;
     },
 
     async lockVault(): Promise<void> {
@@ -299,11 +641,12 @@ export const useVaultStore = defineStore("vault", {
       }
       cachedVaultKey = null;
       cachedVaultSalt = null;
+      this.locked = true;
       clearInMemorySecrets();
       // Let VueUse useLocalStorage watchers flush cleared values before removing keys
       await Promise.resolve();
       scrubPlaintextSecretsFromStorage();
-      this.locked = true;
+      await scrubDexieSecrets();
     },
 
     async unlockVault(passphrase: string): Promise<void> {
@@ -311,26 +654,16 @@ export const useVaultStore = defineStore("vault", {
       if (!rawEnvelope) {
         throw new Error("Encrypted vault data not found");
       }
-      const envelope = validateEnvelope(JSON.parse(rawEnvelope));
-      const salt = base64ToBytes(envelope.salt);
-      const iv = base64ToBytes(envelope.iv);
-      const ciphertext = base64ToBytes(envelope.ciphertext);
-
-      const key = await deriveVaultKey(passphrase, salt, envelope.iterations);
-      const decrypted = await globalThis.crypto.subtle.decrypt(
-        { name: "AES-GCM", iv },
-        key,
-        ciphertext
+      const { key, envelope, payload } = await decryptEnvelopePayload(
+        rawEnvelope,
+        passphrase
       );
-      const secrets = JSON.parse(new TextDecoder().decode(decrypted));
-      if (!secrets || typeof secrets !== "object" || Array.isArray(secrets)) {
-        throw new Error("Malformed vault payload");
-      }
 
       cachedVaultKey = key;
       cachedVaultSalt = envelope.salt;
       cachedVaultIterations = envelope.iterations;
-      hydrateStoresFromSecrets(secrets as Record<string, string>);
+      await hydrateStoresFromSecrets(payload.localStorageSecrets, true);
+      await restoreDexieSecrets(payload.dexieSecrets);
       this.enabled = true;
       this.locked = false;
       this.registerLifecycleHooks();
@@ -338,12 +671,38 @@ export const useVaultStore = defineStore("vault", {
 
     async disableVault(passphrase: string): Promise<void> {
       if (!this.enabled) return;
-      // Always verify passphrase before disabling at-rest encryption
-      await this.unlockVault(passphrase);
+      const rawEnvelope = localStorage.getItem(VAULT_ENVELOPE_KEY);
+      if (!rawEnvelope) {
+        throw new Error("Encrypted vault data not found");
+      }
+      // Verify passphrase by decrypting the envelope WITHOUT rolling back live unlocked secrets
+      const { payload } = await decryptEnvelopePayload(rawEnvelope, passphrase);
+
+      const wasLocked = this.locked;
+      const secretsToPersist = wasLocked
+        ? payload.localStorageSecrets
+        : collectLiveLocalStorageSecrets(true);
+
       cachedVaultKey = null;
       cachedVaultSalt = null;
       localStorage.removeItem(VAULT_ENVELOPE_KEY);
       localStorage.removeItem(VAULT_ENABLED_KEY);
+      this.enabled = false;
+      this.locked = false;
+
+      if (wasLocked && payload.dexieSecrets) {
+        await restoreDexieSecrets(payload.dexieSecrets);
+      }
+      await hydrateStoresFromSecrets(secretsToPersist, false);
+    },
+
+    resetVaultStateForRestore(): void {
+      cachedVaultKey = null;
+      cachedVaultSalt = null;
+      if (typeof localStorage !== "undefined") {
+        localStorage.removeItem(VAULT_ENVELOPE_KEY);
+        localStorage.removeItem(VAULT_ENABLED_KEY);
+      }
       this.enabled = false;
       this.locked = false;
     },

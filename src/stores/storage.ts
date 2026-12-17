@@ -15,7 +15,13 @@ import { cashuDb } from "./dexie";
 import { useTransactionWorkerStore } from "src/stores/transactionWorker";
 import { deserializeProofs, JSONInt } from "@cashu/cashu-ts";
 import { normalizeCashuQuoteAmounts } from "src/js/cashu-amount";
-import { assertSafeHttpsUrl } from "src/js/url-validation";
+import {
+  assertSafeHttpsUrl,
+  assertSafeWssRelayUrl,
+} from "src/js/url-validation";
+import { normalizeNpubCashBaseHost } from "./npubcash";
+import { useVaultStore } from "./vault";
+import { promptSecret } from "src/js/secret-prompt";
 
 const ENCRYPTED_BACKUP_FORMAT = "cashu-encrypted-backup";
 const ENCRYPTED_BACKUP_VERSION = 1;
@@ -257,31 +263,100 @@ export function validateRestoredLocalStorageEntry(
         return false;
       }
     }
+  } else if (key === "cashu.npubcash.baseHost") {
+    try {
+      normalizeNpubCashBaseHost(value);
+    } catch {
+      return false;
+    }
   } else if (
     key === "cashu.settings.auditorUrl" ||
     key === "cashu.settings.auditorApiUrl"
   ) {
     try {
-      assertSafeHttpsUrl(value);
+      assertSafeHttpsUrl(value, { disallowPrivateHosts: true });
     } catch {
       return false;
     }
-  } else if (key === "cashu.nostr.relays" || key === "cashu.settings.defaultNostrRelays") {
+  } else if (
+    key === "cashu.nostr.relays" ||
+    key === "cashu.settings.defaultNostrRelays"
+  ) {
     try {
       const parsed = JSON.parse(value);
-      if (
-        !Array.isArray(parsed) ||
-        !parsed.every(
-          (r) => typeof r === "string" && /^wss:\/\/[^\s]+$/i.test(r.trim())
-        )
-      ) {
-        return false;
+      if (!Array.isArray(parsed)) return false;
+      for (const r of parsed) {
+        if (typeof r !== "string") return false;
+        assertSafeWssRelayUrl(r);
       }
+    } catch {
+      return false;
+    }
+  } else if (
+    key === "cashu.P2PKKeys" ||
+    key === "cashu.nwc.connections" ||
+    key === "cashu.keysetCounters" ||
+    key === "cashu.pr.ours"
+  ) {
+    try {
+      const parsed = JSON.parse(value);
+      if (!Array.isArray(parsed)) return false;
     } catch {
       return false;
     }
   }
   return true;
+}
+
+function isSafeRestoredMintUrl(url: unknown): boolean {
+  if (typeof url !== "string" || !url.trim()) return false;
+  try {
+    assertSafeHttpsUrl(url, { allowLocalHttp: true, allowOnionHttp: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function filterValidRestoredPaymentRows(rows: any[]): any[] {
+  return rows.filter(
+    (row) =>
+      row &&
+      typeof row === "object" &&
+      !Array.isArray(row) &&
+      typeof row.id === "string" &&
+      row.id.length > 0 &&
+      typeof row.quote === "string" &&
+      row.quote.length > 0 &&
+      typeof row.amount === "number" &&
+      Number.isFinite(row.amount) &&
+      isSafeRestoredMintUrl(row.mint)
+  );
+}
+
+export function filterValidRestoredQuoteRows(rows: any[]): any[] {
+  return rows.filter(
+    (row) =>
+      row &&
+      typeof row === "object" &&
+      !Array.isArray(row) &&
+      typeof row.quote === "string" &&
+      row.quote.length > 0
+  );
+}
+
+export function filterValidRestoredEcashRows(rows: any[]): any[] {
+  return rows.filter(
+    (row) =>
+      row &&
+      typeof row === "object" &&
+      !Array.isArray(row) &&
+      typeof row.id === "string" &&
+      row.id.length > 0 &&
+      typeof row.amount === "number" &&
+      Number.isFinite(row.amount) &&
+      isSafeRestoredMintUrl(row.mint)
+  );
 }
 
 export function stringifyBackupTable(rows: unknown[]): string {
@@ -319,7 +394,12 @@ export const useStorageStore = defineStore("storage", {
       if (backup.format === ENCRYPTED_BACKUP_FORMAT) {
         const secret =
           passphrase ??
-          (await prompt("Enter the passphrase to decrypt this wallet backup"));
+          (await promptSecret({
+            title: "Decrypt Wallet Backup",
+            message: "Enter the passphrase to decrypt this wallet backup.",
+            label: "Backup Passphrase",
+            minLength: 1,
+          }));
         if (!secret) {
           notifyError("Backup decryption cancelled");
           return;
@@ -351,6 +431,12 @@ export const useStorageStore = defineStore("storage", {
         return;
       }
 
+      // Clear any active vault envelope before restoring so restored keys are
+      // not scrubbed or overwritten by the previous vault on page reload.
+      try {
+        useVaultStore().resetVaultStateForRestore();
+      } catch {}
+
       const keys = Object.keys(resolvedBackup);
       for (const key of keys) {
         if (key === "__proto__" || key === "constructor" || key === "prototype") {
@@ -362,28 +448,41 @@ export const useStorageStore = defineStore("storage", {
           await proofsStore.addProofs(proofs);
         } else if (key === "cashu.dexie.db.paymentHistory") {
           await cashuDb.paymentHistory.bulkPut(
-            parseBackupTable(resolvedBackup[key])
+            filterValidRestoredPaymentRows(
+              parseBackupTable(resolvedBackup[key])
+            )
           );
         } else if (key === "cashu.dexie.db.mintQuotes") {
           await cashuDb.mintQuotes.bulkPut(
-            parseBackupTable(resolvedBackup[key]).map(
-              normalizeCashuQuoteAmounts
-            )
+            filterValidRestoredQuoteRows(
+              parseBackupTable(resolvedBackup[key])
+            ).map(normalizeCashuQuoteAmounts)
           );
         } else if (key === "cashu.dexie.db.meltQuotes") {
           await cashuDb.meltQuotes.bulkPut(
-            parseBackupTable(resolvedBackup[key]).map(
-              normalizeCashuQuoteAmounts
-            )
+            filterValidRestoredQuoteRows(
+              parseBackupTable(resolvedBackup[key])
+            ).map(normalizeCashuQuoteAmounts)
           );
         } else if (key === "cashu.dexie.db.ecashHistory") {
           await cashuDb.ecashHistory.bulkPut(
-            parseBackupTable(resolvedBackup[key])
+            filterValidRestoredEcashRows(parseBackupTable(resolvedBackup[key]))
           );
         } else if (key === "cashu.invoiceHistory") {
-          const rows = (
-            JSON.parse(resolvedBackup[key]) as LegacyInvoiceHistory[]
-          ).map((invoice) => buildPaymentRowsFromLegacyInvoice(invoice));
+          const parsedLegacy = JSON.parse(resolvedBackup[key]);
+          const validLegacy = (
+            Array.isArray(parsedLegacy) ? parsedLegacy : []
+          ).filter(
+            (invoice: any) =>
+              invoice &&
+              typeof invoice === "object" &&
+              isSafeRestoredMintUrl(invoice.mint) &&
+              typeof invoice.quote === "string" &&
+              invoice.quote.length > 0
+          ) as LegacyInvoiceHistory[];
+          const rows = validLegacy.map((invoice) =>
+            buildPaymentRowsFromLegacyInvoice(invoice)
+          );
           await cashuDb.transaction(
             "rw",
             cashuDb.paymentHistory,
@@ -400,18 +499,28 @@ export const useStorageStore = defineStore("storage", {
             }
           );
         } else if (key === "cashu.historyTokens") {
+          const parsedTokens = JSON.parse(resolvedBackup[key]);
           const historyTokens = (
-            JSON.parse(resolvedBackup[key]) as HistoryToken[]
-          ).map((historyToken) => ({
-            ...historyToken,
-            id:
-              historyToken.id ||
-              (globalThis.crypto?.randomUUID
-                ? globalThis.crypto.randomUUID()
-                : bytesToBase64(
-                    globalThis.crypto.getRandomValues(new Uint8Array(16))
-                  )),
-          }));
+            Array.isArray(parsedTokens) ? parsedTokens : []
+          )
+            .filter(
+              (historyToken: any) =>
+                historyToken &&
+                typeof historyToken === "object" &&
+                isSafeRestoredMintUrl(historyToken.mint) &&
+                typeof historyToken.amount === "number" &&
+                Number.isFinite(historyToken.amount)
+            )
+            .map((historyToken: HistoryToken) => ({
+              ...historyToken,
+              id:
+                historyToken.id ||
+                (globalThis.crypto?.randomUUID
+                  ? globalThis.crypto.randomUUID()
+                  : bytesToBase64(
+                      globalThis.crypto.getRandomValues(new Uint8Array(16))
+                    )),
+            }));
           await cashuDb.ecashHistory.bulkPut(historyTokens);
         } else if (
           validateRestoredLocalStorageEntry(key, resolvedBackup[key])
@@ -426,9 +535,15 @@ export const useStorageStore = defineStore("storage", {
       const secret =
         typeof passphrase === "string"
           ? passphrase
-          : prompt(
-              "Enter a strong passphrase to encrypt your wallet backup (required):"
-            );
+          : await promptSecret({
+              title: "Encrypt Wallet Backup",
+              message:
+                "Enter a strong passphrase (at least 8 characters) to encrypt your wallet backup.",
+              label: "Backup Passphrase",
+              confirm: true,
+              confirmLabel: "Confirm Passphrase",
+              minLength: 8,
+            });
       if (!secret || secret.length < 8) {
         notifyError(
           "Export cancelled: a passphrase of at least 8 characters is required to encrypt wallet backups."
@@ -445,6 +560,16 @@ export const useStorageStore = defineStore("storage", {
         const v = localStorage.getItem(k);
         jsonToSave[k] = v;
       }
+      // Include live vault-protected secrets from RAM when the encrypted vault
+      // has scrubbed plaintext keys from localStorage.
+      try {
+        const vaultSecrets = useVaultStore().getLiveProtectedSecrets();
+        for (const [k, v] of Object.entries(vaultSecrets)) {
+          if (ALLOWED_RESTORE_LOCALSTORAGE_KEYS.has(k) && typeof v === "string") {
+            jsonToSave[k] = v;
+          }
+        }
+      } catch {}
       // proofs table *magic*
       const proofs = await useProofsStore().getProofs();
       jsonToSave["cashu.dexie.db.proofs"] = JSONInt.stringify(proofs);

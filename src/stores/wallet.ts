@@ -1792,7 +1792,8 @@ export const useWalletStore = defineStore("wallet", {
           hostUrl = assertSafeHttpsUrl(
             `https://${validatedHost}/.well-known/lnurlp/${encodeURIComponent(
               user
-            )}`
+            )}`,
+            { disallowPrivateHosts: true }
           );
           const resp = await axios.get(hostUrl.toString());
           data = resp.data;
@@ -1801,7 +1802,10 @@ export const useWalletStore = defineStore("wallet", {
           const words = bech32.fromWords(decoded.words);
           const uint8Array = new Uint8Array(words);
           const decodedUrl = new TextDecoder().decode(uint8Array);
-          hostUrl = assertSafeHttpsUrl(decodedUrl, { allowOnionHttp: true });
+          hostUrl = assertSafeHttpsUrl(decodedUrl, {
+            allowOnionHttp: true,
+            disallowPrivateHosts: true,
+          });
 
           const resp = await axios.get(hostUrl.toString());
           data = resp.data;
@@ -1822,7 +1826,10 @@ export const useWalletStore = defineStore("wallet", {
       }
       if (data.tag == "payRequest") {
         try {
-          assertSafeHttpsUrl(data.callback, { allowOnionHttp: true });
+          assertSafeHttpsUrl(data.callback, {
+            allowOnionHttp: true,
+            disallowPrivateHosts: true,
+          });
         } catch {
           notifyError(
             this.t("wallet.notifications.invalid_lnurl"),
@@ -1842,13 +1849,35 @@ export const useWalletStore = defineStore("wallet", {
           this.payInvoiceData.lnurlpay.lightningAddress = "";
         }
         this.payInvoiceData.invoice = null;
+        const mintStore = useMintsStore();
+        let fixedInputAmount: number | undefined = undefined;
+        if (
+          this.payInvoiceData.lnurlpay.maxSendable ==
+            this.payInvoiceData.lnurlpay.minSendable &&
+          this.payInvoiceData.lnurlpay.maxSendable > 0
+        ) {
+          const fixedMsat = this.payInvoiceData.lnurlpay.maxSendable;
+          if (mintStore.activeUnit === "msat") {
+            fixedInputAmount = fixedMsat;
+          } else if (mintStore.activeUnit === "sat") {
+            fixedInputAmount = fixedMsat / 1000;
+          } else if (
+            mintStore.activeUnit === "usd" ||
+            mintStore.activeUnit === "eur"
+          ) {
+            const prices = usePriceStore().bitcoinPrices;
+            const rate = Number(
+              prices[mintStore.activeUnit.toUpperCase()] ??
+                prices[mintStore.activeUnit.toLowerCase()]
+            );
+            if (Number.isFinite(rate) && rate > 0) {
+              fixedInputAmount = (fixedMsat / 1000) * (rate / 1e8);
+            }
+          }
+        }
         this.payInvoiceData.input = {
           request: "",
-          amount:
-            this.payInvoiceData.lnurlpay.maxSendable ==
-            this.payInvoiceData.lnurlpay.minSendable
-              ? this.payInvoiceData.lnurlpay.maxSendable / 1000
-              : undefined,
+          amount: fixedInputAmount,
           comment: "",
           quote: "",
         };
@@ -1876,22 +1905,43 @@ export const useWalletStore = defineStore("wallet", {
         return;
       }
 
-      if (mintStore.activeUnit == "usd") {
-        const priceUsd = usePriceStore().bitcoinPrice;
-        if (priceUsd == 0) {
+      const unit = mintStore.activeUnit;
+      let expectedAmountMsat: number;
+      if (
+        this.payInvoiceData.lnurlpay.minSendable > 0 &&
+        this.payInvoiceData.lnurlpay.minSendable ===
+          this.payInvoiceData.lnurlpay.maxSendable
+      ) {
+        expectedAmountMsat = Math.round(
+          this.payInvoiceData.lnurlpay.minSendable
+        );
+      } else if (unit === "msat") {
+        expectedAmountMsat = Math.round(amount);
+      } else if (unit === "sat") {
+        expectedAmountMsat = Math.round(amount * 1000);
+      } else if (unit === "usd" || unit === "eur") {
+        const prices = usePriceStore().bitcoinPrices;
+        const rate = Number(
+          prices[unit.toUpperCase()] ?? prices[unit.toLowerCase()]
+        );
+        if (!Number.isFinite(rate) || rate <= 0) {
           notifyError(
             this.t("wallet.notifications.no_price_data"),
             this.t("wallet.notifications.lnurl_error")
           );
           return;
         }
-        const satPrice = 1 / (priceUsd / 1e8);
-        const usdAmount = amount;
-        amount = Math.floor(usdAmount * satPrice);
+        const satPrice = 1 / (rate / 1e8);
+        expectedAmountMsat = Math.floor(amount * satPrice) * 1000;
+      } else {
+        notifyError(
+          this.t("wallet.notifications.invalid_lnurl"),
+          this.t("wallet.notifications.lnurl_error")
+        );
+        return;
       }
-
-      const expectedAmountMsat = Math.round(amount * 1000);
       if (
+        !Number.isFinite(expectedAmountMsat) ||
         expectedAmountMsat <= 0 ||
         this.payInvoiceData.lnurlpay.minSendable > expectedAmountMsat ||
         this.payInvoiceData.lnurlpay.maxSendable < expectedAmountMsat
@@ -1907,7 +1957,7 @@ export const useWalletStore = defineStore("wallet", {
       try {
         callbackUrl = assertSafeHttpsUrl(
           this.payInvoiceData.lnurlpay.callback,
-          { allowOnionHttp: true }
+          { allowOnionHttp: true, disallowPrivateHosts: true }
         );
       } catch {
         notifyError(

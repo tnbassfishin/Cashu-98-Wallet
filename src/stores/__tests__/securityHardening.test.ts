@@ -1,3 +1,4 @@
+import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { finalizeEvent, generateSecretKey } from "nostr-tools";
 import {
@@ -14,8 +15,16 @@ import {
 import {
   decryptBackupPayload,
   encryptBackupPayload,
+  filterValidRestoredEcashRows,
+  filterValidRestoredPaymentRows,
   validateRestoredLocalStorageEntry,
 } from "src/stores/storage";
+import { cashuDb } from "src/stores/dexie";
+import { useP2PKStore } from "src/stores/p2pk";
+import { usePriceStore } from "src/stores/price";
+import { normalizeNpubCashBaseHost } from "src/stores/npubcash";
+import { usePRStore } from "src/stores/payment-request";
+import { splitAmount as utilSplitAmount } from "src/js/utils";
 import {
   fetchTxMetadata,
   isValidTxid,
@@ -351,7 +360,7 @@ describe("Security hardening regressions", () => {
   });
 
   describe("Encrypted at-rest wallet vault", () => {
-    it("encrypts, scrubs on lock, rejects wrong passphrases, and restores on unlock", async () => {
+    it("encrypts localStorage and IndexedDB secrets, keeps localStorage scrubbed while unlocked, and preserves live changes on disable", async () => {
       localStorage.setItem(
         "cashu.mnemonic",
         "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
@@ -359,10 +368,50 @@ describe("Security hardening regressions", () => {
       localStorage.setItem(
         "cashu.P2PKKeys",
         JSON.stringify([
-          { publicKey: "02aa", privateKey: "bb".repeat(32), used: false, usedCount: 0 },
+          {
+            publicKey: "02" + "aa".repeat(32),
+            privateKey: "bb".repeat(32),
+            used: false,
+            usedCount: 0,
+          },
         ])
       );
       localStorage.setItem("cashu.ndk.nip46Token", "bunker://secret");
+
+      // Seed IndexedDB proofs + pending ecash token + payment privKey
+      await cashuDb.proofs.clear();
+      await cashuDb.ecashHistory.clear();
+      await cashuDb.paymentHistory.clear();
+      await cashuDb.proofs.put({
+        id: "00ad268c4d1f5826",
+        amount: 64,
+        secret: "bearer-secret-1",
+        C: "02" + "11".repeat(32),
+        reserved: false,
+      } as any);
+      await cashuDb.ecashHistory.put({
+        id: "ecash-1",
+        status: "pending",
+        amount: -64,
+        date: "2026-01-01 00:00:00",
+        token: "cashuBpendingbearer",
+        mint: "https://mint.example",
+        unit: "sat",
+      });
+      await cashuDb.paymentHistory.put({
+        id: "mint:q1",
+        direction: "mint",
+        quote: "q1",
+        method: "bolt11" as any,
+        amount: 100,
+        request: "lnbc1",
+        memo: "",
+        date: "2026-01-01 00:00:00",
+        status: "pending",
+        mint: "https://mint.example",
+        unit: "sat",
+        privKey: "cc".repeat(32),
+      });
 
       const vault = useVaultStore();
       await vault.enableVault("correct-horse-battery");
@@ -370,6 +419,15 @@ describe("Security hardening regressions", () => {
       expect(vault.locked).toBe(false);
       expect(localStorage.getItem(VAULT_ENABLED_KEY)).toBe("true");
       expect(localStorage.getItem(VAULT_ENVELOPE_KEY)).toBeTruthy();
+      // Even while unlocked, plaintext protected keys stay scrubbed from localStorage
+      for (const key of VAULT_PROTECTED_KEYS) {
+        expect(localStorage.getItem(key)).toBeNull();
+      }
+
+      // Mutate a key while unlocked: reactive sync must preserve it across lock/unlock & disable
+      const p2pk = useP2PKStore();
+      p2pk.generateKeypair();
+      expect(p2pk.p2pkKeys.length).toBe(2);
 
       await vault.lockVault();
       expect(vault.locked).toBe(true);
@@ -377,6 +435,12 @@ describe("Security hardening regressions", () => {
         expect(localStorage.getItem(key)).toBeNull();
       }
       expect(useWalletStore().mnemonic).toBe("");
+      // IndexedDB bearer proofs, pending token, and NUT-20 privKey must be scrubbed while locked
+      expect(await cashuDb.proofs.count()).toBe(0);
+      expect((await cashuDb.ecashHistory.get("ecash-1"))?.token).toBeUndefined();
+      expect(
+        (await cashuDb.paymentHistory.get("mint:q1"))?.privKey
+      ).toBeUndefined();
 
       await expect(vault.unlockVault("wrong-passphrase")).rejects.toThrow();
       expect(vault.locked).toBe(true);
@@ -384,13 +448,164 @@ describe("Security hardening regressions", () => {
       await vault.unlockVault("correct-horse-battery");
       expect(vault.locked).toBe(false);
       expect(useWalletStore().mnemonic).toContain("abandon");
-      expect(localStorage.getItem("cashu.ndk.nip46Token")).toBe(
-        "bunker://secret"
+      expect(useNostrStore().nip46Token).toBe("bunker://secret");
+      expect(useP2PKStore().p2pkKeys.length).toBe(2);
+      expect(localStorage.getItem("cashu.ndk.nip46Token")).toBeNull();
+      // IndexedDB bearer proofs, pending token, and NUT-20 privKey restored on unlock
+      expect(await cashuDb.proofs.count()).toBe(1);
+      expect((await cashuDb.ecashHistory.get("ecash-1"))?.token).toBe(
+        "cashuBpendingbearer"
+      );
+      expect((await cashuDb.paymentHistory.get("mint:q1"))?.privKey).toBe(
+        "cc".repeat(32)
       );
 
+      // Generate a 3rd key while unlocked and disable vault -> must NOT roll back!
+      useP2PKStore().generateKeypair();
+      expect(useP2PKStore().p2pkKeys.length).toBe(3);
       await vault.disableVault("correct-horse-battery");
       expect(vault.enabled).toBe(false);
       expect(localStorage.getItem(VAULT_ENVELOPE_KEY)).toBeNull();
+      expect(useP2PKStore().p2pkKeys.length).toBe(3);
+      expect(localStorage.getItem("cashu.ndk.nip46Token")).toBe(
+        "bunker://secret"
+      );
+    });
+  });
+
+  describe("Second-pass hardening regressions", () => {
+    it("prevents cross-currency fallback in BOLT12 amount conversion", async () => {
+      const wallet = useWalletStore();
+      const mints = useMintsStore();
+      const priceStore = usePriceStore();
+      mints.activeUnit = "usd";
+      // Only JPY rate exists; bitcoinPrice is JPY (15_000_000) — must NOT be used for USD
+      priceStore.bitcoinPrice = 15_000_000;
+      priceStore.bitcoinPrices = { JPY: 15_000_000 };
+      const createMeltQuoteBolt12 = vi.fn();
+      vi.spyOn(wallet, "activeWallet").mockResolvedValue({
+        createMeltQuoteBolt12,
+      } as any);
+      wallet.payInvoiceData.invoice = {
+        bolt12: "lno1test",
+        msat: 0,
+        sat: 0,
+      } as any;
+      wallet.payInvoiceData.input.amount = 10;
+
+      await expect(wallet.meltQuoteInvoiceDataBolt12()).rejects.toThrow(
+        "no price data for USD"
+      );
+      expect(createMeltQuoteBolt12).not.toHaveBeenCalled();
+
+      // With uppercase USD rate (real Coinbase format), conversion succeeds accurately
+      priceStore.bitcoinPrices = { USD: 100_000, JPY: 15_000_000 };
+      createMeltQuoteBolt12.mockResolvedValue({
+        quote: "q1",
+        amount: 1000,
+        fee_reserve: 0,
+      });
+      await wallet.meltQuoteInvoiceDataBolt12();
+      expect(createMeltQuoteBolt12).toHaveBeenCalledWith("lno1test", 10_000_000);
+    });
+
+    it("enforces sat unit in NWC make_invoice and get_balance, and encodes relays in connection URI", async () => {
+      const nwc = useNWCStore();
+      const mints = useMintsStore();
+      mints.activeUnit = "usd";
+
+      const balRes: any = await nwc.handleGetBalance({
+        method: "get_balance",
+        params: {},
+      });
+      expect(balRes.error?.message).toContain("active unit must be sats");
+
+      const invRes: any = await nwc.handleMakeInvoice({
+        method: "make_invoice",
+        params: { amount: 5000 },
+      });
+      expect(invRes.error?.message).toContain("active unit must be sats");
+
+      useNostrStore().relays = ["wss://relay.example/?a=1&secret=evil"];
+      const uri = nwc.getConnectionString({
+        walletPublicKey: "pub",
+        walletPrivateKey: "priv",
+        connectionSecret: "real-secret",
+        connectionPublicKey: "cpub",
+        allowanceLeft: 1000,
+      });
+      expect(uri).not.toContain("&secret=evil&");
+      expect(uri).toContain(
+        encodeURIComponent("wss://relay.example/?a=1&secret=evil")
+      );
+    });
+
+    it("validates mint URL on updateMint and blocks private hosts on npub.cash, backup restore, and POST payment requests", async () => {
+      const mints = useMintsStore();
+      mints.mints = [{ url: "https://mint.example", keys: [], keysets: [] }];
+      mints.activeMintUrl = "https://mint.example";
+      expect(() =>
+        mints.updateMint(mints.mints[0], {
+          ...mints.mints[0],
+          url: "http://evil.example",
+        })
+      ).toThrow();
+      expect(() => normalizeNpubCashBaseHost("https://127.0.0.1")).toThrow();
+      expect(
+        validateRestoredLocalStorageEntry("cashu.npubcash.baseHost", "127.0.0.1")
+      ).toBe(false);
+      expect(
+        validateRestoredLocalStorageEntry(
+          "cashu.nostr.relays",
+          JSON.stringify(["wss://127.0.0.1:7777"])
+        )
+      ).toBe(false);
+      expect(
+        filterValidRestoredPaymentRows([
+          { id: "ok", quote: "q1", amount: 10, mint: "https://mint.example" },
+          { id: "bad", quote: "q2", amount: 10, mint: "javascript:alert(1)" },
+          { id: "nan", quote: "q3", amount: Number.NaN, mint: "https://mint.example" },
+        ]).map((r) => r.id)
+      ).toEqual(["ok"]);
+      expect(
+        filterValidRestoredEcashRows([
+          { id: "ok", amount: 5, mint: "https://mint.example" },
+          { id: "bad", amount: 5, mint: "http://evil.example" },
+        ]).map((r) => r.id)
+      ).toEqual(["ok"]);
+
+      const prStore = usePRStore();
+      await expect(
+        prStore.payPostPaymentRequest(
+          { transport: [] } as any,
+          { type: "post" as any, target: "https://127.0.0.1/steal" },
+          "cashuAtest"
+        )
+      ).rejects.toThrow("private or local host");
+    });
+
+    it("rejects active 2-of-2 P2PK proofs when only 1 key is held and handles large BigInt splitAmount", () => {
+      const p2pk = useP2PKStore();
+      p2pk.p2pkKeys = [];
+      p2pk.generateKeypair();
+      const ourKey = p2pk.p2pkKeys[0].publicKey;
+      const otherKey = "02" + "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+      const secret = JSON.stringify([
+        "P2PK",
+        {
+          nonce: "abcd",
+          data: ourKey,
+          tags: [
+            ["pubkeys", otherKey],
+            ["n_sigs", "2"],
+          ],
+        },
+      ]);
+      expect(
+        p2pk.isLockedToUs([{ secret, id: "00", amount: 1, C: "02", reserved: false }])
+      ).toBe(false);
+
+      expect(utilSplitAmount(2 ** 33)).toEqual([2 ** 33]);
     });
   });
 });

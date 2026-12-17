@@ -174,7 +174,9 @@ export async function meltGeneric(
     throw error;
   }
 
-  this.payInvoiceData.paying = true;
+  if (!releaseMutex) {
+    this.payInvoiceData.paying = true;
+  }
   await uIStore.lockMutex(mutexPriority);
   try {
     await this.addOutgoingPendingInvoiceToHistory(
@@ -251,8 +253,10 @@ export async function meltGeneric(
     await this.clearMeltChangeOutputData(quote.quote);
     useTransactionWorkerStore().removeOutgoingInvoiceFromChecker?.(quote.quote);
 
-    this.payInvoiceData.invoice = { sat: 0, memo: "", request: "" };
-    this.payInvoiceData.show = false;
+    if (!releaseMutex) {
+      this.payInvoiceData.invoice = { sat: 0, memo: "", request: "" };
+      this.payInvoiceData.show = false;
+    }
     return data;
   } catch (error: any) {
     if (isUnloading) {
@@ -281,7 +285,9 @@ export async function meltGeneric(
     if (!silent) notifyApiError(error, "Payment failed");
     throw error;
   } finally {
-    this.payInvoiceData.paying = false;
+    if (!releaseMutex) {
+      this.payInvoiceData.paying = false;
+    }
     uIStore.unlockMutex();
   }
 }

@@ -291,6 +291,7 @@ import { mapActions, mapState, mapWritableState } from "pinia";
 import { useNostrStore } from "src/stores/nostr";
 import { useNostrUserStore } from "src/stores/nostrUser";
 import { useNpubCashStore } from "src/stores/npubcash";
+import { assertSafeWssRelayUrl } from "src/js/url-validation";
 import SettingsPageShell from "./SettingsPageShell.vue";
 import SettingsSection from "./SettingsSection.vue";
 
@@ -392,12 +393,20 @@ export default defineComponent({
     },
     addRelay: function () {
       if (this.newRelay) {
-        this.newRelay = this.newRelay.trim();
+        let safeRelay: string;
+        try {
+          safeRelay = assertSafeWssRelayUrl(this.newRelay);
+        } catch (error: any) {
+          this.notifyError(
+            error?.message || "Relay URL must be a valid public wss:// URL"
+          );
+          return;
+        }
         // if relay is already in relays, don't add it, send notification
-        if (this.relays.includes(this.newRelay)) {
+        if (this.relays.includes(safeRelay)) {
           this.notifyWarning("Relay already added");
         } else {
-          this.relays.push(this.newRelay);
+          this.relays.push(safeRelay);
           this.newRelay = "";
         }
       }

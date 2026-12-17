@@ -9,7 +9,6 @@ import NDK, {
 import { useLocalStorage } from "@vueuse/core";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js"; // already an installed dependency
 import {
-  nip04,
   nip44,
   generateSecretKey,
   getPublicKey,
@@ -126,6 +125,12 @@ export const useNWCStore = defineStore("nwc", {
     },
     handleGetBalance: async function (nwcCommand: NWCCommand) {
       const mintsStore = useMintsStore() as any;
+      if (mintsStore.activeUnit !== "sat") {
+        return {
+          result_type: nwcCommand.method,
+          error: { code: "INTERNAL", message: "Your active unit must be sats" },
+        } as NWCError;
+      }
       return {
         result_type: "get_balance",
         result: {
@@ -176,10 +181,18 @@ export const useNWCStore = defineStore("nwc", {
       const decodedMsat = invoiceAmountSection
         ? parseInt(invoiceAmountSection.value, 10)
         : 0;
+      if (!Number.isSafeInteger(decodedMsat) || decodedMsat <= 0) {
+        return {
+          result_type: nwcCommand.method,
+          error: {
+            code: "INTERNAL",
+            message: "Amountless BOLT11 invoices are not supported",
+          },
+        } as NWCError;
+      }
       if (
         amountMsat !== undefined &&
         amountMsat !== null &&
-        decodedMsat > 0 &&
         Number(amountMsat) !== decodedMsat
       ) {
         return {
@@ -255,6 +268,17 @@ export const useNWCStore = defineStore("nwc", {
           error: { code: "INTERNAL", message: "Error requesting melt quote" },
         } as NWCError;
       }
+      const expectedQuoteSats = Math.ceil(decodedMsat / 1000);
+      if (meltQuote.amount !== expectedQuoteSats) {
+        notifyWarning("NWC: Mint melt quote amount mismatch");
+        return {
+          result_type: nwcCommand.method,
+          error: {
+            code: "INTERNAL",
+            message: "Mint quote amount does not match invoice amount",
+          },
+        } as NWCError;
+      }
       const maximumAmount = meltQuote.amount + meltQuote.fee_reserve;
       const allowanceLeft = Number(activeConn.allowanceLeft);
       if (
@@ -299,6 +323,14 @@ export const useNWCStore = defineStore("nwc", {
       }
     },
     handleMakeInvoice: async function (nwcCommand: NWCCommand) {
+      const mintStore = useMintsStore();
+      if (mintStore.activeUnit !== "sat") {
+        notifyWarning("NWC: Active unit must be sats");
+        return {
+          result_type: nwcCommand.method,
+          error: { code: "INTERNAL", message: "Your active unit must be sats" },
+        } as NWCError;
+      }
       const { amount, description } = nwcCommand.params ?? {};
       if (
         typeof amount !== "number" ||
@@ -376,6 +408,9 @@ export const useNWCStore = defineStore("nwc", {
       const invoiceHistory = walletStore.invoiceHistory;
       const transactionsHistory = invoiceHistory
         .filter((invoice) => {
+          if (invoice.unit && invoice.unit !== "sat" && invoice.unit !== "msat") {
+            return false;
+          }
           const date = new Date(invoice.date);
           const created_at = Math.floor(date.getTime() / 1000);
           if (from && created_at < from) {
@@ -466,7 +501,10 @@ export const useNWCStore = defineStore("nwc", {
     },
     mapToNwcTransaction(invoice: InvoiceHistory): NWCTransaction {
       const type = invoice.amount > 0 ? "incoming" : "outgoing";
-      const amount = Math.abs(invoice.amount) * 1000;
+      const amount =
+        invoice.unit === "msat"
+          ? Math.abs(invoice.amount)
+          : Math.abs(invoice.amount) * 1000;
       const created_at = Math.floor(new Date(invoice.date).getTime() / 1000);
       const settled_at =
         invoice.status == "paid"
@@ -487,25 +525,17 @@ export const useNWCStore = defineStore("nwc", {
       result: NWCResult | NWCError,
       event: NDKEvent,
       conn: NWCConnection,
-      encryption: "nip44_v2" | "nip04" = "nip04"
+      _encryption: "nip44_v2" = "nip44_v2"
     ) {
-      // reply to NWC with result
+      // reply to NWC with result (always authenticated NIP-44 v2)
       const replyEvent = new NDKEvent(event.ndk);
       replyEvent.kind = 23195;
       const serialized = JSON.stringify(result);
-      if (encryption === "nip44_v2") {
-        const conversationKey = nip44.v2.utils.getConversationKey(
-          hexToBytes(conn.walletPrivateKey),
-          conn.connectionPublicKey
-        );
-        replyEvent.content = nip44.v2.encrypt(serialized, conversationKey);
-      } else {
-        replyEvent.content = await nip04.encrypt(
-          conn.walletPrivateKey,
-          conn.connectionPublicKey,
-          serialized
-        );
-      }
+      const conversationKey = nip44.v2.utils.getConversationKey(
+        hexToBytes(conn.walletPrivateKey),
+        conn.connectionPublicKey
+      );
+      replyEvent.content = nip44.v2.encrypt(serialized, conversationKey);
       replyEvent.tags = [
         ["p", conn.connectionPublicKey],
         ["e", event.id],
@@ -516,7 +546,7 @@ export const useNWCStore = defineStore("nwc", {
       command: string,
       event: NDKEvent,
       conn: NWCConnection,
-      encryption: "nip44_v2" | "nip04" = "nip04"
+      encryption?: "nip44_v2"
     ) {
       // parse command to JSON object {method: 'pay_invoice', params: {invoice: '1234'}}
       let nwcCommand: NWCCommand;
@@ -575,9 +605,10 @@ export const useNWCStore = defineStore("nwc", {
       const walletPublicKeyHex = connection.walletPublicKey;
       const connectionSecretHex = connection.connectionSecret;
       const nostrStore = useNostrStore();
-      return `nostr+walletconnect://${walletPublicKeyHex}?relay=${nostrStore.relays.join(
-        "&relay="
-      )}&secret=${connectionSecretHex}`;
+      const encodedRelays = nostrStore.relays
+        .map((relay) => encodeURIComponent(relay))
+        .join("&relay=");
+      return `nostr+walletconnect://${walletPublicKeyHex}?relay=${encodedRelays}&secret=${connectionSecretHex}`;
     },
     generateNWCConnection: async function () {
       let conn: NWCConnection;
@@ -615,7 +646,7 @@ export const useNWCStore = defineStore("nwc", {
       const nip47InfoEvent = new NDKEvent(this.ndk as NDK);
       nip47InfoEvent.kind = NWCKind.NWCInfo;
       nip47InfoEvent.content = this.supportedMethods.join(" ");
-      nip47InfoEvent.tags = [["encryption", "nip44_v2 nip04"]];
+      nip47InfoEvent.tags = [["encryption", "nip44_v2"]];
       try {
         // let's fetch the info event from the relay to see if we need to republish it
         // use NWCKind.NWCInfo as an integer here
@@ -626,13 +657,13 @@ export const useNWCStore = defineStore("nwc", {
         const eventsInfoEvent = await this.ndk.fetchEvents(filterInfoEvent);
         if (eventsInfoEvent.size === 0) {
           await nip47InfoEvent.publish();
-          console.log("### published nip47InfoEvent", nip47InfoEvent);
+          console.log("### published nip47InfoEvent", nip47InfoEvent.id);
         } else {
           console.log("### nip47InfoEvent already published");
         }
       } catch (e) {
-        console.log("### could not publish nip47InfoEvent", nip47InfoEvent);
-        console.log("### error", e);
+        console.log("### could not publish nip47InfoEvent", nip47InfoEvent.id);
+        console.log("### error", e instanceof Error ? e.message : String(e));
       }
     },
     listenToNWCCommands: async function () {
@@ -721,27 +752,22 @@ export const useNWCStore = defineStore("nwc", {
         // Decrypt and validate payload BEFORE persisting to processedRequests
         // so unauthenticated/malformed events cannot consume replay-tracking capacity.
         let decryptedContent: string;
-        let encryption: "nip44_v2" | "nip04" = "nip04";
+        const encryption: "nip44_v2" = "nip44_v2";
         try {
           const encryptionTag = event.tagValue("encryption");
           const useNip44 =
             encryptionTag === "nip44_v2" ||
             (!event.content.includes("?iv=") && encryptionTag !== "nip04");
-          if (useNip44) {
-            encryption = "nip44_v2";
-            const conversationKey = nip44.v2.utils.getConversationKey(
-              hexToBytes(conn.walletPrivateKey),
-              conn.connectionPublicKey
-            );
-            decryptedContent = nip44.v2.decrypt(event.content, conversationKey);
-          } else {
-            encryption = "nip04";
-            decryptedContent = await nip04.decrypt(
-              conn.walletPrivateKey,
-              conn.connectionPublicKey,
-              event.content
-            );
+          if (!useNip44) {
+            // Reject legacy unauthenticated NIP-04 NWC requests
+            inFlightNwcEventIds.delete(event.id);
+            return;
           }
+          const conversationKey = nip44.v2.utils.getConversationKey(
+            hexToBytes(conn.walletPrivateKey),
+            conn.connectionPublicKey
+          );
+          decryptedContent = nip44.v2.decrypt(event.content, conversationKey);
           JSON.parse(decryptedContent);
         } catch {
           inFlightNwcEventIds.delete(event.id);

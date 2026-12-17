@@ -254,17 +254,21 @@ export async function meltQuoteInvoiceDataBolt12(this: any) {
       }
       const unit = mintStore.activeUnit;
       if (unit === "msat") {
-        amountMsat = inputAmount;
+        amountMsat = Math.round(inputAmount);
       } else if (unit === "sat") {
-        amountMsat = inputAmount * 1000;
-      } else {
-        const price =
-          usePriceStore().bitcoinPrices[unit] ?? usePriceStore().bitcoinPrice;
-        if (!price) {
-          throw new Error("no price data");
+        amountMsat = Math.round(inputAmount * 1000);
+      } else if (unit === "usd" || unit === "eur") {
+        const prices = usePriceStore().bitcoinPrices;
+        const rate = Number(
+          prices[unit.toUpperCase()] ?? prices[unit.toLowerCase()]
+        );
+        if (!Number.isFinite(rate) || rate <= 0) {
+          throw new Error(`no price data for ${unit.toUpperCase()}`);
         }
-        const satPrice = 1 / (price / 1e8);
+        const satPrice = 1 / (rate / 1e8);
         amountMsat = Math.floor(inputAmount * satPrice) * 1000;
+      } else {
+        throw new Error(`unsupported unit for BOLT12 amount: ${unit}`);
       }
     }
 

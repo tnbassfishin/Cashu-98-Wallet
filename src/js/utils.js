@@ -1,10 +1,16 @@
 import { date } from "quasar";
 
 function splitAmount(value) {
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    return [];
+  }
   const chunks = [];
-  for (let i = 0; i < 32; i++) {
-    const mask = 1 << i;
-    if ((value & mask) !== 0) chunks.push(Math.pow(2, i));
+  let remaining = BigInt(value);
+  for (let i = 0n; remaining > 0n; i++) {
+    if ((remaining & 1n) !== 0n) {
+      chunks.push(Number(1n << i));
+    }
+    remaining >>= 1n;
   }
   return chunks;
 }

@@ -300,7 +300,27 @@ export const useMintsStore = defineStore("mints", {
     },
     updateMint(oldMint: StoredMint, newMint: StoredMint) {
       const index = this.mints.findIndex((m) => m.url === oldMint.url);
-      this.mints[index] = newMint;
+      if (index === -1) {
+        throw new Error("Mint not found");
+      }
+      let cleanedUrl = String(newMint?.url ?? "").trim().replace(/\/+$/, "");
+      if (!/^[a-z][a-z\d+.-]*:\/\//i.test(cleanedUrl)) {
+        cleanedUrl = "https://" + cleanedUrl;
+      }
+      const validatedUrl = assertSafeHttpsUrl(cleanedUrl, {
+        allowLocalHttp: true,
+        allowOnionHttp: true,
+      })
+        .toString()
+        .replace(/\/+$/, "");
+      const updatedMint: StoredMint = {
+        ...newMint,
+        url: validatedUrl,
+      };
+      this.mints[index] = updatedMint;
+      if (this.activeMintUrl === oldMint.url) {
+        this.activeMintUrl = validatedUrl;
+      }
     },
     updateMintMultinutSelection(mintUrl: string, selected: boolean) {
       const mint = this.mints.find((m) => m.url === mintUrl);

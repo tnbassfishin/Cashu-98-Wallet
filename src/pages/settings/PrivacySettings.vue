@@ -230,6 +230,7 @@ import { useSettingsStore } from "src/stores/settings";
 import { useNostrMintBackupStore } from "src/stores/nostrMintBackup";
 import { usePriceStore } from "src/stores/price";
 import { useVaultStore } from "src/stores/vault";
+import { promptSecret } from "src/js/secret-prompt";
 import { i18n } from "src/boot/i18n";
 import SettingsPageShell from "./SettingsPageShell.vue";
 import SettingsSection from "./SettingsSection.vue";
@@ -325,19 +326,16 @@ export default defineComponent({
       }
     },
     onEnableVault: async function () {
-      const passphrase = window.prompt(
-        "Enter a strong passphrase (at least 8 characters) to encrypt wallet keys at rest:"
-      );
+      const passphrase = await promptSecret({
+        title: "Enable Encrypted Vault",
+        message:
+          "Enter a strong passphrase (at least 8 characters) to encrypt wallet keys and proofs at rest.",
+        label: "Vault Passphrase",
+        confirm: true,
+        confirmLabel: "Confirm Passphrase",
+        minLength: 8,
+      });
       if (!passphrase) return;
-      if (passphrase.length < 8) {
-        this.notifyError("Passphrase must be at least 8 characters long.");
-        return;
-      }
-      const confirmPass = window.prompt("Confirm your vault passphrase:");
-      if (confirmPass !== passphrase) {
-        this.notifyError("Passphrases do not match.");
-        return;
-      }
       this.vaultBusy = true;
       try {
         await useVaultStore().enableVault(passphrase);
@@ -359,9 +357,12 @@ export default defineComponent({
       }
     },
     onDisableVault: async function () {
-      const passphrase = window.prompt(
-        "Enter your current vault passphrase to disable encryption:"
-      );
+      const passphrase = await promptSecret({
+        title: "Disable Encrypted Vault",
+        message: "Enter your current vault passphrase to disable encryption.",
+        label: "Current Vault Passphrase",
+        minLength: 1,
+      });
       if (!passphrase) return;
       this.vaultBusy = true;
       try {

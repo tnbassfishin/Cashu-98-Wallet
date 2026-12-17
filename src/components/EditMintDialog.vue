@@ -54,7 +54,6 @@
             color="primary"
             class="update-btn"
             @click="updateMintLocal"
-            v-close-popup
           >
             {{ $t("EditMintDialog.actions.update.label") }}
           </q-btn>
@@ -67,6 +66,7 @@
 <script lang="ts">
 import { defineComponent, ref, watch, computed } from "vue";
 import { useMintsStore } from "src/stores/mints";
+import { notifyError } from "src/js/notify";
 import { useQuasar } from "quasar";
 
 export default defineComponent({
@@ -104,8 +104,12 @@ export default defineComponent({
 
     const updateMintLocal = () => {
       const mintStore = useMintsStore();
-      mintStore.updateMint(mintToEdit.value, editMintData.value);
-      showEditMintDialogLocal.value = false;
+      try {
+        mintStore.updateMint(mintToEdit.value as any, editMintData.value as any);
+        showEditMintDialogLocal.value = false;
+      } catch (error: any) {
+        notifyError(error?.message || "Invalid mint URL");
+      }
     };
 
     return {

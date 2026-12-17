@@ -122,6 +122,7 @@ import { defineComponent, computed, ref, watch } from "vue";
 import { useMintsStore } from "src/stores/mints";
 import { useMintRecommendationsStore } from "src/stores/mintRecommendations";
 import { getShortUrl } from "src/js/wallet-helpers";
+import { safeHttpsImageUrl } from "src/js/url-validation";
 import BottomSheet from "./BottomSheet.vue";
 import MintAuditInfo from "./MintAuditInfo.vue";
 import MintInfoContainer from "./MintInfoContainer.vue";
@@ -189,8 +190,8 @@ export default defineComponent({
       );
     });
 
-    const mintIconUrl = computed(
-      () => mintHttpInfo.value?.icon_url || undefined
+    const mintIconUrl = computed(() =>
+      safeHttpsImageUrl(mintHttpInfo.value?.icon_url)
     );
 
     const mintInfoLoading = computed(() => mintFetchState.value === "loading");
@@ -250,7 +251,10 @@ export default defineComponent({
         if (isOpen && url) {
           showAuditInfo.value = false;
           mintFetchState.value = "idle";
-          fetchMintPreview(url);
+          // Avoid automatic zero-click network beacons when opened from an external deep link
+          if (!props.addMintData?.skipAutoPreview) {
+            fetchMintPreview(url);
+          }
         }
       },
       { immediate: true }

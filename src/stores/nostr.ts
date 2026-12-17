@@ -27,8 +27,10 @@ import {
 } from "src/js/nostr-utils";
 import {
   deriveDomainSeparatedSecp256k1Key,
+  isValidSecp256k1PrivateKey,
   secureRandomInt,
 } from "src/js/crypto-utils";
+import { promptSecret } from "src/js/secret-prompt";
 import { useLocalStorage } from "@vueuse/core";
 import { useSettingsStore } from "./settings";
 import { useReceiveTokensStore } from "./receiveTokensStore";
@@ -66,6 +68,7 @@ export enum SignerType {
 
 const MAX_SEEN_NIP17_EVENTS = 1000;
 const inFlightNip17EventIds = new Set<string>();
+let activeNip17Subscription: { stop: () => void } | null = null;
 
 export const useNostrStore = defineStore("nostr", {
   state: () => {
@@ -197,12 +200,16 @@ export const useNostrStore = defineStore("nostr", {
     initNip46Signer: async function (nip46Token?: string) {
       const ndk = createVerifiedNdk({ explicitRelayUrls: this.relays });
       if (!nip46Token && !this.nip46Token.length) {
-        nip46Token = (await prompt(
-          "Enter your NIP-46 connection string"
-        )) as string;
-        if (!nip46Token) {
+        const enteredToken = await promptSecret({
+          title: "NIP-46 Signer",
+          message: "Enter your NIP-46 bunker connection string.",
+          label: "NIP-46 Connection String",
+          minLength: 1,
+        });
+        if (!enteredToken) {
           return;
         }
+        nip46Token = enteredToken.trim();
         this.nip46Token = nip46Token;
       } else {
         if (nip46Token) {
@@ -237,27 +244,56 @@ export const useNostrStore = defineStore("nostr", {
     },
     initPrivateKeySigner: async function (nsec?: string) {
       let privateKeyBytes: Uint8Array;
+      const decodeNsec = (raw: string): Uint8Array | null => {
+        try {
+          const decoded = nip19.decode(raw.trim());
+          if (
+            decoded.type !== "nsec" ||
+            !(decoded.data instanceof Uint8Array) ||
+            !isValidSecp256k1PrivateKey(decoded.data)
+          ) {
+            return null;
+          }
+          return decoded.data;
+        } catch {
+          return null;
+        }
+      };
       if (!nsec && !this.privateKeySignerPrivateKey.length) {
-        nsec = (await prompt("Enter your nsec")) as string;
-        if (!nsec) {
+        const entered = await promptSecret({
+          title: "Import Nostr Private Key",
+          message: "Enter your Nostr nsec private key.",
+          label: "nsec1...",
+          minLength: 1,
+        });
+        if (!entered) {
           return;
         }
-        const decoded = nip19.decode(nsec.trim());
-        if (decoded.type !== "nsec") {
+        const decoded = decodeNsec(entered);
+        if (!decoded) {
           notifyError("Invalid nsec private key");
           return;
         }
-        privateKeyBytes = decoded.data as Uint8Array;
+        privateKeyBytes = decoded;
       } else {
         if (nsec) {
-          const decoded = nip19.decode(nsec.trim());
-          if (decoded.type !== "nsec") {
+          const decoded = decodeNsec(nsec);
+          if (!decoded) {
             notifyError("Invalid nsec private key");
             return;
           }
-          privateKeyBytes = decoded.data as Uint8Array;
+          privateKeyBytes = decoded;
         } else {
-          privateKeyBytes = hexToBytes(this.privateKeySignerPrivateKey);
+          try {
+            privateKeyBytes = hexToBytes(this.privateKeySignerPrivateKey);
+          } catch {
+            notifyError("Invalid stored private key");
+            return;
+          }
+          if (!isValidSecp256k1PrivateKey(privateKeyBytes)) {
+            notifyError("Invalid stored private key");
+            return;
+          }
         }
       }
       this.privateKeySignerPrivateKey = bytesToHex(privateKeyBytes);
@@ -395,119 +431,134 @@ export const useNostrStore = defineStore("nostr", {
         notifyError("Could not publish NIP-17 event");
       }
     },
+    stopNip17Subscription: function () {
+      if (activeNip17Subscription) {
+        try {
+          activeNip17Subscription.stop();
+        } catch {}
+        activeNip17Subscription = null;
+      }
+    },
     subscribeToNip17DirectMessages: async function () {
       await this.walletSeedGenerateKeyPair();
       await this.initNdkReadOnly();
-      let nip17DirectMessageEvents: Set<NDKEvent> = new Set();
-      const fetchEventsPromise = new Promise<Set<NDKEvent>>((resolve) => {
-        if (!this.lastEventTimestamp) {
-          this.lastEventTimestamp = Math.floor(Date.now() / 1000);
-        }
-        const since = this.lastEventTimestamp - 172800; // last 2 days
-        console.log(
-          `### Subscribing to NIP-17 direct messages to ${this.seedSignerPublicKey} since ${since}`
-        );
-        this.ndk.connect();
-        const sub = this.ndk.subscribe(
-          {
-            kinds: [1059 as NDKKind],
-            "#p": [this.seedSignerPublicKey],
-            since: since,
-          } as NDKFilter,
-          { closeOnEose: false, groupable: false }
-        );
+      this.stopNip17Subscription();
 
-        sub.on("event", (wrapEvent: NDKEvent) => {
-          if (
-            !wrapEvent.id ||
-            wrapEvent.kind !== 1059 ||
-            wrapEvent.tagValue("p") !== this.seedSignerPublicKey ||
-            !verifyNdkEventSignature(wrapEvent)
-          ) {
-            console.warn("Rejected NIP-17 wrap event with invalid signature or target");
-            return;
-          }
-          if (
-            inFlightNip17EventIds.has(wrapEvent.id) ||
-            this.nip17EventIdsWeHaveSeen.find((e) => e.id === wrapEvent.id)
-          ) {
-            return;
-          }
-          inFlightNip17EventIds.add(wrapEvent.id);
-          let dmEvent: NDKEvent;
-          let content: string;
-          try {
-            const wappedContent = nip44.v2.decrypt(
-              wrapEvent.content,
-              nip44.v2.utils.getConversationKey(
-                hexToBytes(this.seedSignerPrivateKey),
-                wrapEvent.pubkey
-              )
-            );
-            const sealEvent = JSON.parse(wappedContent) as NostrEvent;
-            // NIP-59 / NIP-17 verification: verify kind-13 seal signature before trusting inner rumor
-            if (
-              !sealEvent ||
-              sealEvent.kind !== 13 ||
-              typeof sealEvent.pubkey !== "string" ||
-              typeof sealEvent.sig !== "string" ||
-              !verifyEvent(sealEvent as any)
-            ) {
-              console.warn("Rejected NIP-17 message with invalid seal event");
-              return;
-            }
-            const dmEventString = nip44.v2.decrypt(
-              sealEvent.content,
-              nip44.v2.utils.getConversationKey(
-                hexToBytes(this.seedSignerPrivateKey),
-                sealEvent.pubkey
-              )
-            );
-            dmEvent = JSON.parse(dmEventString) as NDKEvent;
-            // NIP-17 verification: rumor must be kind 14 and match authenticated seal pubkey
-            if (
-              !dmEvent ||
-              dmEvent.kind !== 14 ||
-              dmEvent.pubkey !== sealEvent.pubkey ||
-              typeof dmEvent.content !== "string"
-            ) {
-              console.warn("Rejected NIP-17 message with mismatched rumor author or kind");
-              return;
-            }
-            content = dmEvent.content;
-            console.log("### NIP-17 DM from", dmEvent.pubkey);
-          } catch (e) {
-            console.error(e);
-            return;
-          } finally {
-            inFlightNip17EventIds.delete(wrapEvent.id);
-          }
-
-          // Persist seen event ID only after full cryptographic verification and cap size
-          const eventLog = {
-            id: wrapEvent.id,
-            created_at: wrapEvent.created_at ?? Math.floor(Date.now() / 1000),
-          } as NostrEventLog;
-          const tenDaysAgo = Math.floor(Date.now() / 1000) - 10 * 24 * 60 * 60;
-          const filtered = this.nip17EventIdsWeHaveSeen.filter(
-            (e) => e.created_at > tenDaysAgo
-          );
-          filtered.push(eventLog);
-          this.nip17EventIdsWeHaveSeen =
-            filtered.length > MAX_SEEN_NIP17_EVENTS
-              ? filtered.slice(filtered.length - MAX_SEEN_NIP17_EVENTS)
-              : filtered;
-
-          nip17DirectMessageEvents.add(dmEvent);
-          this.lastEventTimestamp = Math.floor(Date.now() / 1000);
-          this.parseMessageForEcash(content);
-        });
-      });
-      try {
-        nip17DirectMessageEvents = await fetchEventsPromise;
-      } catch (error) {
-        console.error("Error fetching contact events:", error);
+      if (!this.lastEventTimestamp) {
+        this.lastEventTimestamp = Math.floor(Date.now() / 1000);
       }
+      const since = this.lastEventTimestamp - 172800; // last 2 days
+      console.log(
+        `### Subscribing to NIP-17 direct messages to ${this.seedSignerPublicKey} since ${since}`
+      );
+      this.ndk.connect();
+      const sub = this.ndk.subscribe(
+        {
+          kinds: [1059 as NDKKind],
+          "#p": [this.seedSignerPublicKey],
+          since: since,
+        } as NDKFilter,
+        { closeOnEose: false, groupable: false }
+      );
+      activeNip17Subscription = sub;
+
+      sub.on("event", (wrapEvent: NDKEvent) => {
+        if (
+          !wrapEvent.id ||
+          wrapEvent.kind !== 1059 ||
+          wrapEvent.tagValue("p") !== this.seedSignerPublicKey ||
+          !verifyNdkEventSignature(wrapEvent)
+        ) {
+          console.warn(
+            "Rejected NIP-17 wrap event with invalid signature or target"
+          );
+          return;
+        }
+        if (
+          inFlightNip17EventIds.has(wrapEvent.id) ||
+          this.nip17EventIdsWeHaveSeen.find((e) => e.id === wrapEvent.id)
+        ) {
+          return;
+        }
+        inFlightNip17EventIds.add(wrapEvent.id);
+        let dmEvent: NDKEvent;
+        let content: string;
+        try {
+          const wappedContent = nip44.v2.decrypt(
+            wrapEvent.content,
+            nip44.v2.utils.getConversationKey(
+              hexToBytes(this.seedSignerPrivateKey),
+              wrapEvent.pubkey
+            )
+          );
+          const sealEvent = JSON.parse(wappedContent) as NostrEvent;
+          // NIP-59 / NIP-17 verification: verify kind-13 seal signature before trusting inner rumor
+          if (
+            !sealEvent ||
+            sealEvent.kind !== 13 ||
+            typeof sealEvent.pubkey !== "string" ||
+            typeof sealEvent.sig !== "string" ||
+            !verifyEvent(sealEvent as any)
+          ) {
+            console.warn("Rejected NIP-17 message with invalid seal event");
+            return;
+          }
+          const dmEventString = nip44.v2.decrypt(
+            sealEvent.content,
+            nip44.v2.utils.getConversationKey(
+              hexToBytes(this.seedSignerPrivateKey),
+              sealEvent.pubkey
+            )
+          );
+          dmEvent = JSON.parse(dmEventString) as NDKEvent;
+          const hasOurRecipientTag =
+            Array.isArray(dmEvent?.tags) &&
+            dmEvent.tags.some(
+              (tag) =>
+                Array.isArray(tag) &&
+                tag[0] === "p" &&
+                tag[1] === this.seedSignerPublicKey
+            );
+          // NIP-17 verification: rumor must be kind 14, match authenticated seal pubkey, and address us
+          if (
+            !dmEvent ||
+            dmEvent.kind !== 14 ||
+            dmEvent.pubkey !== sealEvent.pubkey ||
+            typeof dmEvent.content !== "string" ||
+            !hasOurRecipientTag
+          ) {
+            console.warn(
+              "Rejected NIP-17 message with mismatched rumor author, target, or kind"
+            );
+            return;
+          }
+          content = dmEvent.content;
+          console.log("### NIP-17 DM from", dmEvent.pubkey);
+        } catch (e) {
+          console.error(e);
+          return;
+        } finally {
+          inFlightNip17EventIds.delete(wrapEvent.id);
+        }
+
+        // Persist seen event ID only after full cryptographic verification and cap size
+        const eventLog = {
+          id: wrapEvent.id,
+          created_at: wrapEvent.created_at ?? Math.floor(Date.now() / 1000),
+        } as NostrEventLog;
+        const tenDaysAgo = Math.floor(Date.now() / 1000) - 10 * 24 * 60 * 60;
+        const filtered = this.nip17EventIdsWeHaveSeen.filter(
+          (e) => e.created_at > tenDaysAgo
+        );
+        filtered.push(eventLog);
+        this.nip17EventIdsWeHaveSeen =
+          filtered.length > MAX_SEEN_NIP17_EVENTS
+            ? filtered.slice(filtered.length - MAX_SEEN_NIP17_EVENTS)
+            : filtered;
+
+        this.lastEventTimestamp = Math.floor(Date.now() / 1000);
+        this.parseMessageForEcash(content);
+      });
     },
     parseMessageForEcash: async function (message: string) {
       // first check if the message is a NUT-18 payment payload

@@ -49,11 +49,15 @@ jobs:
 
       - name: Determine Tag
         id: get_tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
-          if [[ "${{ github.event_name }}" == "release" ]]; then
-            echo "tag=${{ github.event.release.tag_name }}" >> "$GITHUB_OUTPUT"
+          if [[ "$EVENT_NAME" == "release" ]]; then
+            echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           else
-            echo "tag=${{ github.sha }}" >> "$GITHUB_OUTPUT"
+            echo "tag=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build and push on release
@@ -63,5 +67,7 @@ jobs:
           push: ${{ steps.creds.outputs.configured == 'true' && github.event_name == 'release' && github.event.action == 'released' }}
           tags: ${{ steps.creds.outputs.configured == 'true' && format('{0}/{1}:{2}', secrets.DOCKER_USERNAME, github.event.repository.name, steps.get_tag.outputs.tag) || format('{0}:{1}', github.event.repository.name, steps.get_tag.outputs.tag) }}
           platforms: linux/amd64
+          provenance: true
+          sbom: true
           cache-from: type=local,src=/tmp/.buildx-cache
           cache-to: type=local,dest=/tmp/.buildx-cache

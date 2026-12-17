@@ -232,6 +232,7 @@ import AndroidPWAPrompt from "components/AndroidPWAPrompt.vue";
 
 // pinia stores
 import { mapActions, mapState, mapWritableState } from "pinia";
+import { assertSafeHttpsUrl } from "src/js/url-validation";
 import { useMintsStore } from "src/stores/mints";
 import { useSendTokensStore } from "src/stores/sendTokensStore";
 import { useReceiveTokensStore } from "src/stores/receiveTokensStore";
@@ -632,9 +633,19 @@ export default {
     // mint url
     if (params.get("mint")) {
       const addMintUrl = params.get("mint") as string;
-      await this.setTab("mints");
-      this.showAddMintDialog = true;
-      this.addMintData = { url: addMintUrl };
+      try {
+        const validated = assertSafeHttpsUrl(addMintUrl, {
+          allowLocalHttp: true,
+          allowOnionHttp: true,
+        })
+          .toString()
+          .replace(/\/+$/, "");
+        await this.setTab("mints");
+        this.addMintData = { url: validated, nickname: "", skipAutoPreview: true };
+        this.showAddMintDialog = true;
+      } catch {
+        console.warn("Ignored unsafe mint URL query parameter");
+      }
     }
     if (!localStorage.getItem("cashu.activeMintUrl")) {
       this.setTab("mints");
