@@ -1,6 +1,30 @@
 <template>
-  <q-card class="q-ma-lg bg-dark q-pa-md">
-    <q-card-section>
+  <q-card class="q-ma-lg bg-dark q-pa-md no-mint-warn-card">
+    <div class="win98-notice-titlebar" aria-hidden="true">
+      <svg
+        width="14"
+        height="14"
+        viewBox="0 0 16 16"
+        shape-rendering="crispEdges"
+      >
+        <rect x="7" y="1" width="2" height="2" fill="#000" />
+        <rect x="6" y="3" width="4" height="2" fill="#000" />
+        <rect x="5" y="5" width="6" height="2" fill="#000" />
+        <rect x="4" y="7" width="8" height="2" fill="#000" />
+        <rect x="3" y="9" width="10" height="2" fill="#000" />
+        <rect x="2" y="11" width="12" height="2" fill="#000" />
+        <rect x="1" y="13" width="14" height="2" fill="#000" />
+        <rect x="7" y="3" width="2" height="2" fill="#ffff00" />
+        <rect x="6" y="5" width="4" height="2" fill="#ffff00" />
+        <rect x="5" y="7" width="6" height="2" fill="#ffff00" />
+        <rect x="4" y="9" width="8" height="2" fill="#ffff00" />
+        <rect x="3" y="11" width="10" height="2" fill="#ffff00" />
+        <rect x="7" y="6" width="2" height="4" fill="#000" />
+        <rect x="7" y="11" width="2" height="2" fill="#000" />
+      </svg>
+      <span>Mint Connection Required</span>
+    </div>
+    <q-card-section class="no-mint-warn-body">
       <div class="row items-center justify-center">
         <q-icon
           color="primary"
@@ -106,5 +130,9 @@ export default defineComponent({
   display: flex;
   flex-direction: column;
   border: 2px solid var(--q-primary);
+}
+
+.win98-notice-titlebar {
+  display: none;
 }
 </style>

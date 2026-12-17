@@ -21,15 +21,6 @@
             clickable
             @click="activateMintUrlInternal(mint.url)"
             class="mint-card q-mb-md cursor-pointer"
-            :style="{
-              'border-radius': '10px',
-              border:
-                mint.url == activeMintUrl
-                  ? '1px solid var(--q-primary) !important'
-                  : '1px solid rgba(128, 128, 128, 0.2) !important',
-              padding: '0px',
-              position: 'relative',
-            }"
             :loading="mint.url == activatingMintUrl"
           >
             <!-- hourglass spinner if mint is being activated -->
@@ -123,8 +114,24 @@
                       getRecommendation(mint.url).averageRating !== null
                     "
                   >
-                    <span>
-                      ⭐
+                    <span class="mint-rating-inline">
+                      <svg
+                        class="mint-rating-star"
+                        width="12"
+                        height="12"
+                        viewBox="0 0 12 12"
+                        shape-rendering="crispEdges"
+                        aria-hidden="true"
+                      >
+                        <rect x="5" y="1" width="2" height="2" fill="#c09000" />
+                        <rect x="4" y="3" width="4" height="2" fill="#ffcc00" />
+                        <rect x="1" y="4" width="10" height="2" fill="#ffcc00" />
+                        <rect x="3" y="6" width="6" height="2" fill="#c09000" />
+                        <rect x="2" y="8" width="3" height="2" fill="#c09000" />
+                        <rect x="7" y="8" width="3" height="2" fill="#c09000" />
+                        <rect x="1" y="10" width="2" height="1" fill="#806000" />
+                        <rect x="9" y="10" width="2" height="1" fill="#806000" />
+                      </svg>
                       {{ getRecommendation(mint.url).averageRating.toFixed(1) }}
                       ·
                       {{ getRecommendation(mint.url).reviewsCount }}
@@ -746,6 +753,28 @@ export default defineComponent({
 }
 
 /* More vert icon positioning */
+.mint-card {
+  border-radius: 10px;
+  border: 1px solid rgba(128, 128, 128, 0.2);
+  padding: 0;
+  position: relative;
+}
+
+.mint-card.q-item--active {
+  border-color: var(--q-primary);
+}
+
+.mint-rating-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mint-rating-star {
+  display: inline-block;
+  flex-shrink: 0;
+}
+
 .more-vert-icon {
   position: absolute;
   top: 12px;

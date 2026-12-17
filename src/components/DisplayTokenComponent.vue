@@ -4,21 +4,25 @@
     class="display-token-fullscreen"
   >
     <!-- Header -->
-    <div class="row items-center q-pa-md" style="position: relative">
+    <div
+      class="row items-center q-pa-md w98-flow-header"
+      style="position: relative"
+    >
       <q-btn
         v-close-popup
         flat
         round
         icon="close"
         color="grey"
+        aria-label="Close"
         class="floating-close-btn"
         @click="closeCardScanner"
       />
-      <div class="col text-center fixed-title-height">
+      <div class="col text-center fixed-title-height w98-flow-title">
         <div v-show="!showExpandedButtons">
           <q-item-label
             overline
-            class="q-mt-sm text-white"
+            class="q-mt-sm text-white dialog-header"
             style="font-size: 1rem"
           >
             {{
@@ -33,7 +37,7 @@
         </div>
       </div>
       <!-- Floating actions (expandable) -->
-      <div class="floating-actions">
+      <div class="floating-actions w98-flow-actions">
         <div class="row no-wrap items-center">
           <div
             v-if="showExpandedButtons"

@@ -16,16 +16,20 @@
         :class="$q.dark.isActive ? 'bg-dark' : 'bg-white'"
       >
         <!-- Header with centered title and unit toggle on right -->
-        <div class="row items-center q-pa-md" style="position: relative">
+        <div
+          class="row items-center q-pa-md w98-flow-header"
+          style="position: relative"
+        >
           <q-btn
             v-close-popup
             flat
             round
             icon="close"
             color="grey"
+            aria-label="Close"
             class="floating-close-btn"
           />
-          <div class="col text-center fixed-title-height">
+          <div class="col text-center fixed-title-height w98-flow-title">
             <div>
               <q-item-label
                 class="dialog-header q-mt-sm"
@@ -41,7 +45,7 @@
             </div>
           </div>
           <div
-            class="row items-center q-gutter-sm"
+            class="row items-center q-gutter-sm w98-flow-actions"
             style="position: absolute; right: 16px"
           >
             <q-btn

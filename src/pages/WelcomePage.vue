@@ -15,12 +15,39 @@
           <span class="win98-titlebar-text">Cashu 98 Setup Wizard</span>
         </div>
       </div>
-      <q-carousel
-        v-model="welcomeStore.currentSlide"
-        animated
-        control-color="primary"
-        class="welcome-wizard-carousel"
-      >
+      <div class="welcome-wizard-body">
+        <div v-if="isWin98Theme" class="win98-wizard-rail" aria-hidden="true">
+          <div class="win98-wizard-rail-emblem">
+            <svg
+              width="40"
+              height="40"
+              viewBox="0 0 16 16"
+              shape-rendering="crispEdges"
+            >
+              <rect x="2" y="2" width="12" height="12" fill="#000000" />
+              <rect x="3" y="3" width="10" height="10" fill="#ffff00" />
+              <rect x="4" y="4" width="8" height="8" fill="#c0a000" />
+              <rect x="5" y="5" width="6" height="6" fill="#ffff00" />
+              <rect x="7" y="4" width="2" height="8" fill="#804000" />
+              <rect x="6" y="5" width="4" height="1" fill="#804000" />
+              <rect x="6" y="7" width="4" height="2" fill="#804000" />
+              <rect x="6" y="10" width="4" height="1" fill="#804000" />
+            </svg>
+          </div>
+          <div class="win98-wizard-rail-brand">
+            <strong>Cashu</strong><span>98</span>
+          </div>
+          <div class="win98-wizard-rail-step">
+            Step {{ welcomeStore.currentSlide + 1 }} of
+            {{ welcomeStore.onboardingPath === "recover" ? 6 : 5 }}
+          </div>
+        </div>
+        <q-carousel
+          v-model="welcomeStore.currentSlide"
+          :animated="!isWin98Theme"
+          control-color="primary"
+          class="welcome-wizard-carousel"
+        >
         <q-carousel-slide :name="0">
           <WelcomeSlide1 />
         </q-carousel-slide>
@@ -56,6 +83,7 @@
           <WelcomeRestoreEcash />
         </q-carousel-slide>
       </q-carousel>
+      </div>
 
       <div
         class="welcome-wizard-nav q-pa-md flex justify-between"
@@ -211,6 +239,17 @@ export default {
   height: 100%;
   max-height: 100dvh;
   overflow: hidden;
+}
+
+.welcome-wizard-body {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.win98-wizard-rail {
+  display: none;
 }
 
 .welcome-wizard-carousel {

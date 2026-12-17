@@ -2196,18 +2196,37 @@ body[data-theme="win98"] {
     -webkit-overflow-scrolling: touch;
   }
 
-  // Safe-area aware maximized dialogs (WelcomePage, Send/Receive/Pay flows)
-  .q-dialog__inner--maximized {
-    padding: 0 !important;
+  // Safe-area aware maximized dialogs on mobile; centered Win98 utility windows on desktop
+  @media (max-width: 639px) {
+    .q-dialog__inner--maximized {
+      padding: 0 !important;
 
-    > div,
-    > .q-card {
-      width: 100% !important;
-      height: 100% !important;
-      max-height: 100% !important;
-      padding-top: env(safe-area-inset-top, 0px) !important;
-      padding-bottom: env(safe-area-inset-bottom, 0px) !important;
-      box-sizing: border-box;
+      > div,
+      > .q-card {
+        width: 100% !important;
+        height: 100% !important;
+        max-height: 100% !important;
+        padding-top: env(safe-area-inset-top, 0px) !important;
+        padding-bottom: env(safe-area-inset-bottom, 0px) !important;
+        box-sizing: border-box;
+      }
+    }
+  }
+
+  @media (min-width: 640px) {
+    .q-dialog__inner--maximized {
+      align-items: center !important;
+      justify-content: center !important;
+      padding: 20px !important;
+
+      > .q-card {
+        width: min(560px, 100%) !important;
+        height: min(760px, calc(100dvh - 40px)) !important;
+        max-height: calc(100dvh - 40px) !important;
+        padding: 3px !important;
+        box-sizing: border-box;
+        overflow: hidden;
+      }
     }
   }
 
@@ -2404,6 +2423,418 @@ body[data-theme="win98"] {
       .options {
         gap: 14px !important;
       }
+    }
+  }
+}
+
+// ============================================================================
+// Pass 2 Craft: Inner Transaction Flows, Mint Registry, Setup Wizard & Control Panel
+// ============================================================================
+body[data-theme="win98"] {
+  // Snap tab panels, carousels, and receive/pay content instantly (zero modern slide)
+  .q-tab-panels .q-panel,
+  .q-carousel__slide,
+  .q-transition--slide-left-enter-active,
+  .q-transition--slide-left-leave-active,
+  .q-transition--slide-right-enter-active,
+  .q-transition--slide-right-leave-active,
+  .receive-content-enter-active,
+  .receive-content-leave-active,
+  .slide-down-enter-active,
+  .slide-down-leave-active {
+    transition: none !important;
+    animation: none !important;
+  }
+
+  // 1. Unified Win98 Titlebar for Core Transaction Flows
+  // (SendTokenDialog, CreateInvoiceDialog, PayInvoiceDialog, DisplayTokenComponent)
+  .send-fullscreen,
+  .receive-fullscreen,
+  .pay-fullscreen,
+  .display-token-fullscreen {
+    background: var(--w98-face) !important;
+    color: var(--w98-ink) !important;
+
+    .w98-flow-header {
+      background: linear-gradient(
+        90deg,
+        var(--w98-title-active-a) 0%,
+        var(--w98-title-active-b) 100%
+      ) !important;
+      color: var(--w98-light) !important;
+      padding: 4px 6px !important;
+      min-height: 30px;
+      gap: 6px;
+      flex-wrap: nowrap;
+      margin-bottom: 10px;
+      border-bottom: 1px solid var(--w98-dark);
+
+      .w98-flow-title {
+        order: 1;
+        text-align: left !important;
+        min-height: 0 !important;
+        height: auto !important;
+        min-width: 0;
+        flex: 1 1 auto;
+        padding-left: 2px;
+
+        .dialog-header,
+        .q-item__label {
+          margin: 0 !important;
+          color: var(--w98-light) !important;
+          font-family: var(--w98-font-ui) !important;
+          font-size: 13px !important;
+          font-weight: 700 !important;
+          line-height: 1.25 !important;
+          letter-spacing: 0 !important;
+          text-transform: none !important;
+          white-space: nowrap !important;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+      }
+
+      .w98-flow-actions {
+        position: static !important;
+        order: 2;
+        margin: 0 !important;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex-shrink: 0;
+
+        .q-btn {
+          min-height: 22px !important;
+          height: 22px !important;
+          padding: 0 6px !important;
+          font-size: 11px !important;
+          font-weight: 700 !important;
+          background: var(--w98-face) !important;
+          color: var(--w98-ink) !important;
+          @include w98-outset;
+
+          .q-icon,
+          svg {
+            color: var(--w98-ink) !important;
+            width: 14px;
+            height: 14px;
+          }
+
+          &:active:not(.disabled) {
+            @include w98-pressed;
+          }
+        }
+      }
+
+      .floating-close-btn {
+        position: static !important;
+        order: 3;
+        width: 22px !important;
+        height: 20px !important;
+        min-width: 22px !important;
+        min-height: 20px !important;
+        padding: 0 !important;
+        margin: 0 0 0 2px !important;
+        background: var(--w98-face) !important;
+        color: var(--w98-ink) !important;
+        flex-shrink: 0;
+        @include w98-outset;
+
+        .q-icon {
+          font-size: 14px !important;
+          color: var(--w98-ink) !important;
+        }
+
+        &:active:not(.disabled) {
+          @include w98-pressed;
+        }
+      }
+    }
+
+    // Hard-surface Win98 styling for P2PK overlay & mint-unreachable alert
+    .p2pk-overlay {
+      background: var(--w98-face) !important;
+      border-bottom: 1px solid var(--w98-shadow);
+      box-shadow: 0 1px 0 var(--w98-light);
+      padding: 8px 0;
+    }
+
+    .mint-error-warning {
+      background: var(--w98-tooltip-bg) !important;
+      color: var(--w98-ink) !important;
+      border: 1px solid var(--w98-dark) !important;
+      border-radius: 0 !important;
+      box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.25);
+
+      .mint-error-title {
+        color: var(--w98-negative) !important;
+        font-weight: 700;
+      }
+
+      .mint-error-text {
+        color: var(--w98-ink) !important;
+      }
+    }
+  }
+
+  // 2. Compact Win98 Splitter Bar for WalletPage Ledger Expansion Toggle
+  .wallet-ledger-expansion {
+    > .q-expansion-item__container > .q-item {
+      min-height: 18px !important;
+      padding: 2px 8px !important;
+      margin: 0 8px 4px 8px;
+      background: transparent !important;
+
+      &:hover {
+        background: var(--w98-highlight) !important;
+      }
+    }
+
+    .wallet-ledger-toggle {
+      padding: 0 !important;
+      min-height: 14px;
+    }
+
+    .wallet-ledger-chevron {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 44px;
+      height: 14px;
+      background: var(--w98-face);
+      @include w98-outset;
+
+      .q-icon {
+        font-size: 14px !important;
+        color: var(--w98-ink) !important;
+      }
+    }
+  }
+
+  // 3. Mint Registry Fixes (Invisible Spinner, Inter Override, Rating Alignment)
+  .mint-card {
+    .mint-loading-spinner {
+      color: var(--w98-selection) !important;
+    }
+  }
+
+  .mint-input,
+  .mint-input .q-field__native,
+  .mint-input .q-field__input,
+  .mint-input .q-placeholder {
+    font-family: var(--w98-font-ui) !important;
+  }
+
+  .mint-input .q-field__control {
+    height: auto !important;
+    min-height: 36px !important;
+    border-radius: 0 !important;
+  }
+
+  // 4. NoMintWarnBanner -> Authentic Win98 System Notice Dialog
+  .no-mint-warn-card {
+    padding: 3px !important;
+    margin: 10px auto !important;
+    max-width: 460px;
+    background: var(--w98-face) !important;
+    color: var(--w98-ink) !important;
+    @include w98-outset-window;
+
+    .win98-notice-titlebar {
+      display: flex !important;
+      align-items: center;
+      gap: 6px;
+      height: 22px;
+      padding: 2px 6px;
+      background: linear-gradient(
+        90deg,
+        var(--w98-title-active-a) 0%,
+        var(--w98-title-active-b) 100%
+      );
+      color: var(--w98-light);
+      font-family: var(--w98-font-ui);
+      font-size: 12px;
+      font-weight: 700;
+      user-select: none;
+    }
+
+    .no-mint-warn-body {
+      padding: 14px 16px !important;
+    }
+
+    .text-h6 {
+      font-size: 14px !important;
+      font-weight: 700 !important;
+      color: var(--w98-ink) !important;
+    }
+
+    .text-subtitle2 {
+      font-size: 12px !important;
+      color: var(--w98-ink-muted) !important;
+      margin-top: 4px;
+    }
+  }
+
+  // 5. Windows 98 Setup Wizard (Desktop Split-Pane Rail + Etched Footer)
+  .welcome-wizard-card {
+    padding: 3px !important;
+
+    @media (min-width: 640px) {
+      width: min(640px, 94vw) !important;
+      height: min(560px, 88dvh) !important;
+      max-width: 640px !important;
+
+      .win98-wizard-rail {
+        display: flex !important;
+        flex-direction: column;
+        align-items: center;
+        justify-content: space-between;
+        width: 156px;
+        flex-shrink: 0;
+        padding: 22px 12px 16px 12px;
+        background: linear-gradient(
+          180deg,
+          var(--w98-title-active-a) 0%,
+          var(--w98-title-active-b) 100%
+        );
+        color: var(--w98-light);
+        border-right: 1px solid var(--w98-dark);
+        box-shadow: inset -1px 0 0 var(--w98-shadow);
+        user-select: none;
+      }
+
+      .win98-wizard-rail-emblem {
+        width: 64px;
+        height: 64px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--w98-face);
+        @include w98-outset;
+      }
+
+      .win98-wizard-rail-brand {
+        font-family: var(--w98-font-ui);
+        font-size: 18px;
+        letter-spacing: 0.02em;
+        color: var(--w98-light);
+
+        strong {
+          color: var(--w98-highlight);
+          font-weight: 700;
+        }
+      }
+
+      .win98-wizard-rail-step {
+        font-family: var(--w98-font-mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 11px;
+        padding: 3px 8px;
+        background: rgba(0, 0, 0, 0.25);
+        border: 1px solid rgba(255, 255, 255, 0.35);
+        color: var(--w98-light);
+      }
+    }
+
+    .welcome-wizard-nav {
+      background: var(--w98-face) !important;
+      border-top: 1px solid var(--w98-shadow);
+      box-shadow: inset 0 1px 0 var(--w98-light);
+      padding: 10px 14px max(10px, env(safe-area-inset-bottom, 0px)) 14px !important;
+      gap: 8px;
+
+      .q-btn {
+        min-width: 92px;
+        min-height: 28px;
+        padding: 2px 12px !important;
+        background: var(--w98-face) !important;
+        color: var(--w98-ink) !important;
+        font-weight: 700 !important;
+        @include w98-outset;
+
+        &:active:not(.disabled) {
+          @include w98-pressed;
+        }
+      }
+
+      [data-testid="onboarding-next"]:not(.disabled) {
+        color: var(--w98-selection) !important;
+        box-shadow: inset -1px -1px 0 var(--w98-dark),
+          inset 1px 1px 0 var(--w98-dark),
+          inset -2px -2px 0 var(--w98-dark),
+          inset 2px 2px 0 var(--w98-light),
+          inset -3px -3px 0 var(--w98-shadow),
+          inset 3px 3px 0 var(--w98-highlight) !important;
+      }
+    }
+  }
+
+  // 6. Desktop Control Panel Explorer Grid + Floating-Legend GroupBoxes
+  @media (min-width: 640px) {
+    .settings-menu-group {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+      gap: 6px;
+      padding: 10px !important;
+      background: var(--w98-field) !important;
+      border: none !important;
+      @include w98-inset;
+    }
+
+    .settings-menu-item {
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      text-align: center;
+      min-height: 82px !important;
+      padding: 10px 6px !important;
+      border-bottom: none !important;
+
+      .q-item__section--avatar {
+        padding: 0 0 6px 0 !important;
+        min-width: 0 !important;
+        align-items: center;
+      }
+
+      .q-item__label--caption,
+      .q-item__section--side {
+        display: none !important;
+      }
+
+      .q-item__label {
+        font-size: 12px !important;
+        line-height: 1.25;
+      }
+    }
+  }
+
+  // Classic Win98 floating-legend GroupBoxes on Settings subpages
+  .settings-section {
+    position: relative;
+    margin-bottom: 20px;
+
+    .settings-section-header {
+      margin-bottom: 6px;
+      padding: 0 8px;
+      position: relative;
+      z-index: 2;
+
+      .settings-section-title {
+        display: inline-block;
+        background: var(--w98-face);
+        padding: 0 5px;
+        font-weight: 700 !important;
+      }
+    }
+
+    // Float legend cleanly over the GroupBox top border when there is no caption
+    .settings-section-header:not(:has(.settings-section-caption)) {
+      margin-bottom: -10px;
+    }
+
+    .settings-section-header:not(:has(.settings-section-caption))
+      + .settings-card {
+      padding-top: 12px !important;
     }
   }
 }
