@@ -502,20 +502,17 @@ export const useNWCStore = defineStore("nwc", {
           if (!Number.isFinite(current)) return;
           // If the user explicitly reduced or revoked allowance while the melt
           // was in flight, never resurrect the revoked quota.
+          let nextAllowance: number;
           if (current < expectedAfterReserve) {
             if (current <= 0) return;
             const userReduction = expectedAfterReserve - current;
             const maxAllowed = Math.max(0, liveAllowanceLeft - userReduction);
-            liveConn.allowanceLeft = Math.min(
-              maxAllowed,
-              current + refundAmount
-            );
+            nextAllowance = Math.min(maxAllowed, current + refundAmount);
           } else {
-            liveConn.allowanceLeft = Math.min(
-              liveAllowanceLeft,
-              current + refundAmount
-            );
+            nextAllowance = Math.min(liveAllowanceLeft, current + refundAmount);
           }
+          if (nextAllowance === current) return;
+          liveConn.allowanceLeft = nextAllowance;
           markVaultEnvelopeDirty();
           this.connections = [...this.connections];
         };

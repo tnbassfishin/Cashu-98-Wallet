@@ -1345,16 +1345,10 @@ export const useVaultStore = defineStore("vault", {
           }
           return;
         }
-        const currentFingerprint = fingerprintProtectedSecrets(
-          collectLiveLocalStorageSecrets(true)
-        );
-        if (currentFingerprint === lastObservedProtectedSecretsFingerprint) {
-          return;
-        }
-        lastObservedProtectedSecretsFingerprint = currentFingerprint;
-        markVaultEnvelopeDirty();
-        // Scrub VueUse-flushed plaintext on the immediate next microtask even if
-        // syncChain is currently busy awaiting IndexedDB or WebCrypto.
+        // Always scrub VueUse-flushed plaintext on the immediate next microtask
+        // even when a reference-only mutation leaves the secret fingerprint
+        // unchanged (otherwise VueUse writes plaintext into an already-scrubbed
+        // localStorage key without triggering syncVault).
         void Promise.resolve().then(() => {
           if (
             typeof localStorage !== "undefined" &&
@@ -1363,6 +1357,14 @@ export const useVaultStore = defineStore("vault", {
             scrubPlaintextSecretsFromStorage();
           }
         });
+        const currentFingerprint = fingerprintProtectedSecrets(
+          collectLiveLocalStorageSecrets(true)
+        );
+        if (currentFingerprint === lastObservedProtectedSecretsFingerprint) {
+          return;
+        }
+        lastObservedProtectedSecretsFingerprint = currentFingerprint;
+        markVaultEnvelopeDirty();
         // Re-encrypt immediately and scrub any plaintext flushed by VueUse watchers
         void this.syncVault().catch(() => {});
       };
@@ -2001,6 +2003,9 @@ export const useVaultStore = defineStore("vault", {
                 localStorage.getItem(VAULT_ENABLED_KEY) === "true"
               ) {
                 this.enabled = true;
+                await cleanupAbortedVaultSecrets();
+              } else {
+                clearInMemorySecrets();
               }
               this.locked = true;
               return;
@@ -2261,6 +2266,9 @@ export const useVaultStore = defineStore("vault", {
                   localStorage.getItem(VAULT_ENABLED_KEY) === "true"
                 ) {
                   this.enabled = true;
+                  await cleanupAbortedVaultSecrets();
+                } else {
+                  clearInMemorySecrets();
                 }
                 this.locked = true;
                 return;

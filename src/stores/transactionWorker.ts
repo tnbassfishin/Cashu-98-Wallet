@@ -546,7 +546,7 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
         });
       }
       const prevOutgoingCount = this.outgoingPayments.length;
-      this.outgoingPayments = this.outgoingPayments.filter((entry) => {
+      const filteredOutgoing = this.outgoingPayments.filter((entry) => {
         if (now - entry.addedAt >= this.maxAge) return false;
         if (entry.type === "invoice") {
           if (!invoicesReady) return true;
@@ -559,7 +559,8 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
           tokens.find((item) => item.token === entry.id)
         );
       });
-      if (this.outgoingPayments.length !== prevOutgoingCount) {
+      if (filteredOutgoing.length !== prevOutgoingCount) {
+        this.outgoingPayments = filteredOutgoing;
         markVaultEnvelopeDirty();
       }
     },
@@ -1108,6 +1109,7 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
       const quoteIds = paidEntries.map((entry) => entry.queueEntry.quote);
       await uiStore.lockMutex("background");
       try {
+        if (isVaultLockedState()) return;
         if (!this.claimMintQuotes(mintUrl, quoteIds)) return;
       } finally {
         uiStore.unlockMutex();
@@ -1156,6 +1158,9 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
               let preview: any;
               await uiStore.lockMutex("background");
               try {
+                if (isVaultLockedState()) {
+                  throw new Error("Wallet is locked; refusing to mint proofs");
+                }
                 preview = await mintWallet.prepareBatchMint(
                   method,
                   entriesToMint.map((entry) => ({
@@ -1170,6 +1175,9 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
                 );
               } finally {
                 uiStore.unlockMutex();
+              }
+              if (isVaultLockedState()) {
+                throw new Error("Wallet is locked; refusing to mint proofs");
               }
               return await mintWallet.completeBatchMint(preview);
             },
