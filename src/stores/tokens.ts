@@ -66,6 +66,9 @@ export const useTokensStore = defineStore("tokens", {
           cashuDb.ecashHistory.toArray()
         ).subscribe({
           next: (historyTokens) => {
+            if (isVaultLockedState()) {
+              return;
+            }
             this.historyTokens = sortHistoryTokens(
               historyTokens as HistoryToken[]
             );
@@ -75,10 +78,15 @@ export const useTokensStore = defineStore("tokens", {
       }
       await this.refreshEcashHistory();
     },
-    async refreshEcashHistory() {
-      this.historyTokens = sortHistoryTokens(
-        (await cashuDb.ecashHistory.toArray()) as HistoryToken[]
-      );
+    async refreshEcashHistory(options?: { allowWhileLocked?: boolean }) {
+      if (!options?.allowWhileLocked && isVaultLockedState()) {
+        return;
+      }
+      const rows = (await cashuDb.ecashHistory.toArray()) as HistoryToken[];
+      if (!options?.allowWhileLocked && isVaultLockedState()) {
+        return;
+      }
+      this.historyTokens = sortHistoryTokens(rows);
       this.hydrated = true;
     },
     async persistHistoryToken(historyToken: HistoryToken): Promise<void> {

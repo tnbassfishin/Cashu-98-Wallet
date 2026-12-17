@@ -105,7 +105,12 @@ import {
   validateMnemonic,
 } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
-import { isVaultLockedState, markVaultEnvelopeDirty } from "./vaultState";
+import {
+  beginCriticalWalletWrite,
+  endCriticalWalletWrite,
+  isVaultLockedState,
+  markVaultEnvelopeDirty,
+} from "./vaultState";
 import { useSettingsStore } from "./settings";
 import { usePriceStore } from "./price";
 import { usePaymentHistoryStore } from "./paymentHistory";
@@ -344,6 +349,9 @@ export const useWalletStore = defineStore("wallet", {
       if (!this.paymentHistoryUnsubscribe) {
         this.paymentHistoryUnsubscribe = paymentHistoryStore.$subscribe(
           (_mutation, state) => {
+            if (isVaultLockedState()) {
+              return;
+            }
             this.invoiceHistory = state.invoiceHistory as InvoiceHistory[];
           },
           { detached: true }
@@ -351,7 +359,10 @@ export const useWalletStore = defineStore("wallet", {
       }
       this.syncPaymentHistoryCache();
     },
-    syncPaymentHistoryCache() {
+    syncPaymentHistoryCache(options?: { allowWhileLocked?: boolean }) {
+      if (!options?.allowWhileLocked && isVaultLockedState()) {
+        return;
+      }
       const paymentHistoryStore = usePaymentHistoryStore();
       this.invoiceHistory =
         paymentHistoryStore.invoiceHistory as InvoiceHistory[];
@@ -360,9 +371,14 @@ export const useWalletStore = defineStore("wallet", {
       this.invoiceData = createIncomingInvoiceDraft(method);
     },
     async addPaymentHistory(invoice: InvoiceHistory) {
+      if (isVaultLockedState()) {
+        throw new Error("Wallet is locked; refusing to write payment history");
+      }
       const paymentHistoryStore = usePaymentHistoryStore();
-      this.invoiceHistory.push(invoice);
       await paymentHistoryStore.addPayment(invoice);
+      if (isVaultLockedState()) {
+        return;
+      }
       this.syncPaymentHistoryCache();
     },
     setMnemonicFromUser: function (mnemonic: string) {
@@ -788,7 +804,13 @@ export const useWalletStore = defineStore("wallet", {
       }
       const uiStore = useUiStore();
       await uiStore.lockMutex(mutexPriority);
+      let criticalWriteStarted = false;
       try {
+        if (isVaultLockedState()) {
+          throw new Error("Wallet is locked; refusing to send proofs");
+        }
+        beginCriticalWalletWrite();
+        criticalWriteStarted = true;
         const proofsStore = useProofsStore();
         const freshProofs =
           typeof proofsStore.filterUnreservedInDb === "function"
@@ -827,6 +849,9 @@ export const useWalletStore = defineStore("wallet", {
         await proofsStore.removeProofs(swappedProofs);
         return { keepProofs, sendProofs };
       } finally {
+        if (criticalWriteStarted) {
+          endCriticalWalletWrite();
+        }
         uiStore.unlockMutex();
       }
     },
@@ -841,7 +866,13 @@ export const useWalletStore = defineStore("wallet", {
       // Pass `amount` only for amountless requests; the caller owns sendProofs.
       const uiStore = useUiStore();
       await uiStore.lockMutex(mutexPriority);
+      let criticalWriteStarted = false;
       try {
+        if (isVaultLockedState()) {
+          throw new Error("Wallet is locked; refusing to send proofs");
+        }
+        beginCriticalWalletWrite();
+        criticalWriteStarted = true;
         const proofsStore = useProofsStore();
         const freshProofs =
           typeof proofsStore.filterUnreservedInDb === "function"
@@ -894,6 +925,9 @@ export const useWalletStore = defineStore("wallet", {
         );
         return { keepProofs, sendProofs: send };
       } finally {
+        if (criticalWriteStarted) {
+          endCriticalWalletWrite();
+        }
         uiStore.unlockMutex();
       }
     },
@@ -916,7 +950,13 @@ export const useWalletStore = defineStore("wallet", {
       if (!skipMutex) {
         await uIStore.lockMutex(mutexPriority);
       }
+      let criticalWriteStarted = false;
       try {
+        if (isVaultLockedState()) {
+          throw new Error("Wallet is locked; refusing to send proofs");
+        }
+        beginCriticalWalletWrite();
+        criticalWriteStarted = true;
         const freshProofs =
           typeof proofsStore.filterUnreservedInDb === "function"
             ? await proofsStore.filterUnreservedInDb(proofs)
@@ -996,6 +1036,9 @@ export const useWalletStore = defineStore("wallet", {
         notifyApiError(error);
         throw error;
       } finally {
+        if (criticalWriteStarted) {
+          endCriticalWalletWrite();
+        }
         if (!skipMutex) {
           uIStore.unlockMutex();
         }
@@ -1055,8 +1098,14 @@ export const useWalletStore = defineStore("wallet", {
         throw new Error("mint not found");
       }
       await uIStore.lockMutex();
+      let criticalWriteStarted = false;
       let outputAmount: number;
       try {
+        if (isVaultLockedState()) {
+          throw new Error("Wallet is locked; refusing to redeem token");
+        }
+        beginCriticalWalletWrite();
+        criticalWriteStarted = true;
         // redeem
         let proofs: Proof[];
         try {
@@ -1094,6 +1143,9 @@ export const useWalletStore = defineStore("wallet", {
         notifyApiError(error);
         throw error;
       } finally {
+        if (criticalWriteStarted) {
+          endCriticalWalletWrite();
+        }
         uIStore.unlockMutex();
       }
 

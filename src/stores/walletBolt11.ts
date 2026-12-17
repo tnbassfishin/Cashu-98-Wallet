@@ -29,6 +29,11 @@ import { ensurePaymentMethodMintActive } from "src/js/mint-payment-methods";
 import { type AppMeltQuote, normalizeMeltQuote } from "./walletMelt";
 import { usePaymentHistoryStore } from "./paymentHistory";
 import { usePriceStore } from "./price";
+import {
+  beginCriticalWalletWrite,
+  endCriticalWalletWrite,
+  isVaultLockedState,
+} from "./vaultState";
 
 // These actions are implemented as regular functions that rely on dynamic `this`
 // when attached to the Pinia store (wallet.ts assigns them to actions).
@@ -207,8 +212,13 @@ export async function requestMintBolt11(
       mintQuote: normalizeMintQuote(data),
       privKey: privkey,
     };
-    this.invoiceData = invoice;
+    if (isVaultLockedState()) {
+      throw new Error("Wallet is locked; refusing to create mint quote");
+    }
     await this.addPaymentHistory(invoice);
+    if (!isVaultLockedState()) {
+      this.invoiceData = invoice;
+    }
     return data;
   } catch (error: any) {
     console.error(error);
@@ -249,7 +259,13 @@ export async function mintBolt11(
     }
     uIStore.unlockMutex();
   }
+  let criticalWriteStarted = false;
   try {
+    if (isVaultLockedState()) {
+      throw new Error("Wallet is locked; refusing to mint proofs");
+    }
+    beginCriticalWalletWrite();
+    criticalWriteStarted = true;
     // first we check if the mint quote is paid
     const mintQuote = await mintWallet.checkMintQuoteBolt11(invoice.quote);
     invoice.mintQuote = normalizeMintQuote(mintQuote);
@@ -319,6 +335,9 @@ export async function mintBolt11(
     }
     throw error;
   } finally {
+    if (criticalWriteStarted) {
+      endCriticalWalletWrite();
+    }
     uIStore.unlockMutex();
   }
 }

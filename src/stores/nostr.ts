@@ -692,6 +692,9 @@ export const useNostrStore = defineStore("nostr", {
       });
     },
     parseMessageForEcash: async function (message: string) {
+      if (isVaultLockedState()) {
+        return;
+      }
       const MAX_DM_MESSAGE_LENGTH = 512 * 1024;
       const MAX_DM_TOKEN_LENGTH = 256 * 1024;
       const MAX_DM_TOKENS = 10;
@@ -746,6 +749,9 @@ export const useNostrStore = defineStore("nostr", {
             knowThisMint &&
             ours &&
             (await prStore.paymentSatisfiesRequest(payload));
+          if (isVaultLockedState()) {
+            return;
+          }
           if (ours && knowThisMint && !satisfied) {
             notifyWarning("Payment does not match the request");
           }
@@ -756,11 +762,17 @@ export const useNostrStore = defineStore("nostr", {
               false,
               payload.id
             );
+            if (isVaultLockedState()) {
+              return;
+            }
             // Pass tokenStr directly with requireKnownMint so a concurrent DM
             // mutating receiveData.tokensBase64 cannot hijack auto-receive.
             const success = await receiveStore.receiveIfDecodes(tokenStr, {
               requireKnownMint: true,
             });
+            if (isVaultLockedState()) {
+              return;
+            }
             if (success) {
               try {
                 if (historyId && registerOnRequest) {
@@ -784,6 +796,9 @@ export const useNostrStore = defineStore("nostr", {
               false,
               registerOnRequest ? payload.id : undefined
             );
+            if (isVaultLockedState()) {
+              return;
+            }
             try {
               if (historyId && registerOnRequest) {
                 prStore.registerIncomingPaymentForRequest(
@@ -820,6 +835,9 @@ export const useNostrStore = defineStore("nostr", {
       const tokensStore = useTokensStore();
       let unsavedToken: string | undefined;
       for (const tokenStr of tokens) {
+        if (isVaultLockedState()) {
+          return;
+        }
         let decodedMeta;
         try {
           decodedMeta = token.decodeMeta(tokenStr);
@@ -839,6 +857,9 @@ export const useNostrStore = defineStore("nostr", {
         } catch {
           continue;
         }
+        if (isVaultLockedState()) {
+          return;
+        }
         // A token whose save failed is not in history (it was rolled back).
         if (!unsavedToken && !tokensStore.tokenAlreadyInHistory(tokenStr)) {
           unsavedToken = tokenStr;
@@ -846,7 +867,7 @@ export const useNostrStore = defineStore("nostr", {
       }
       // A later token in the message may have replaced the view of one that
       // could not be saved; show that one again so it stays reachable.
-      if (unsavedToken) {
+      if (unsavedToken && !isVaultLockedState()) {
         receiveStore.receiveData.tokensBase64 = unsavedToken;
         receiveStore.showReceiveTokens = true;
       }

@@ -578,11 +578,11 @@ async function refreshDexieBackedStores(): Promise<void> {
     proofsStore.updateActiveProofs();
   } catch {}
   try {
-    await useTokensStore().refreshEcashHistory();
+    await useTokensStore().refreshEcashHistory({ allowWhileLocked: true });
   } catch {}
   try {
-    await usePaymentHistoryStore().refreshFromDexie();
-    useWalletStore().syncPaymentHistoryCache?.();
+    await usePaymentHistoryStore().refreshFromDexie({ allowWhileLocked: true });
+    useWalletStore().syncPaymentHistoryCache?.({ allowWhileLocked: true });
   } catch {}
 }
 
@@ -681,11 +681,15 @@ async function scrubDexieSecrets(
       useMintsStore().activeProofs = [];
     } catch {}
     try {
-      await useTokensStore().refreshEcashHistory();
+      useTokensStore().historyTokens = [];
     } catch {}
     try {
-      await usePaymentHistoryStore().refreshFromDexie();
-      useWalletStore().syncPaymentHistoryCache?.();
+      const paymentHistoryStore = usePaymentHistoryStore();
+      paymentHistoryStore.paymentHistory = [];
+      paymentHistoryStore.mintQuotes = [];
+      paymentHistoryStore.meltQuotes = [];
+      paymentHistoryStore.invoiceHistory = [];
+      useWalletStore().invoiceHistory = [];
     } catch {}
   };
   const next = scrubChain.then(run, run);
@@ -1319,9 +1323,22 @@ export const useVaultStore = defineStore("vault", {
           });
           if (cachedVaultKey === null) {
             const leaked = collectLiveLocalStorageSecrets(true);
-            const hasNonEmptySecret = Object.values(leaked).some(
+            let hasNonEmptySecret = Object.values(leaked).some(
               (v) => v !== "" && v !== "[]"
             );
+            if (!hasNonEmptySecret) {
+              try {
+                const walletStore = useWalletStore();
+                if (
+                  Boolean(walletStore.invoiceData?.privKey) ||
+                  walletStore.invoiceHistory.length > 0 ||
+                  useProofsStore().proofs.length > 0 ||
+                  useTokensStore().historyTokens.length > 0
+                ) {
+                  hasNonEmptySecret = true;
+                }
+              } catch {}
+            }
             if (hasNonEmptySecret) {
               clearInMemorySecrets();
             }

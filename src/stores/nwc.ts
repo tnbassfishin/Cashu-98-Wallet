@@ -20,7 +20,12 @@ import { MeltQuoteState } from "@cashu/cashu-ts";
 import { createVerifiedNdk, verifyNdkEventSignature } from "src/js/nostr-utils";
 import { filterSafeWssRelayUrls } from "src/js/url-validation";
 import { MAX_SWAP_FEE_RESERVE_RATIO, MIN_SWAP_FEE_RESERVE_FLOOR } from "./swap";
-import { isVaultLockedState, markVaultEnvelopeDirty } from "./vaultState";
+import {
+  beginCriticalWalletWrite,
+  endCriticalWalletWrite,
+  isVaultLockedState,
+  markVaultEnvelopeDirty,
+} from "./vaultState";
 
 type ProcessedNWCRequest = {
   id: string;
@@ -421,43 +426,6 @@ export const useNWCStore = defineStore("nwc", {
           error: { code: "QUOTA_EXCEEDED", message: "Your quota has exceeded" },
         } as NWCError;
       }
-      if (isVaultLockedState()) {
-        return {
-          result_type: nwcCommand.method,
-          error: { code: "INTERNAL", message: "Wallet is locked" },
-        } as NWCError;
-      }
-      // Reserve maximumAmount upfront so PENDING / timed-out hold-invoice melts
-      // cannot bypass the configured NWC spending allowance.
-      const expectedAfterReserve = Math.max(0, allowanceLeft - maximumAmount);
-      const connectionKey = activeConn.connectionPublicKey;
-      activeConn.allowanceLeft = expectedAfterReserve;
-      markVaultEnvelopeDirty();
-      this.connections = [...this.connections];
-      const restoreAllowanceSafely = (refundAmount: number) => {
-        if (!Number.isFinite(refundAmount) || refundAmount <= 0) return;
-        const liveConn = this.connections.find(
-          (c) => c.connectionPublicKey === connectionKey
-        );
-        if (!liveConn) return;
-        const current = Number(liveConn.allowanceLeft);
-        if (!Number.isFinite(current)) return;
-        // If the user explicitly reduced or revoked allowance while the melt
-        // was in flight, never resurrect the revoked quota.
-        if (current < expectedAfterReserve) {
-          if (current <= 0) return;
-          const userReduction = expectedAfterReserve - current;
-          const maxAllowed = Math.max(0, allowanceLeft - userReduction);
-          liveConn.allowanceLeft = Math.min(maxAllowed, current + refundAmount);
-        } else {
-          liveConn.allowanceLeft = Math.min(
-            allowanceLeft,
-            current + refundAmount
-          );
-        }
-        markVaultEnvelopeDirty();
-        this.connections = [...this.connections];
-      };
       const activeMintObj = mintStore.mints.find(
         (m) => m.url === mintStore.activeMintUrl
       );
@@ -479,67 +447,153 @@ export const useNWCStore = defineStore("nwc", {
         }
       };
       const balanceBeforeMelt = await readActiveMintTotalFromDb();
-      try {
-        const meltData = await walletStore.meltBolt11(
-          mintStore.activeProofs,
-          meltQuote,
-          mintWallet,
-          true
-        );
-        // Cap change credit to meltQuote.fee_reserve so a malicious mint cannot
-        // refund the principal payment against NWC allowance via inflated change proofs.
-        const rawChange = Math.max(
-          0,
-          proofsStore.sumProofs(meltData.change ?? [])
-        );
-        const boundedChange = Math.min(meltQuote.fee_reserve, rawChange);
-        const paidAmount = Math.max(
-          meltQuote.amount,
-          maximumAmount - boundedChange
-        );
-        const unusedReservation = Math.max(0, maximumAmount - paidAmount);
-        if (unusedReservation > 0) {
-          restoreAllowanceSafely(unusedReservation);
-        }
+      if (isVaultLockedState()) {
         return {
           result_type: nwcCommand.method,
-          result: {
-            preimage: meltData.quote?.payment_preimage ?? undefined,
-          },
-        };
-      } catch {
-        // Refund the allowance reservation ONLY if the mint confirms the quote is strictly UNPAID,
-        // minus any real swap input fees burned before the melt failed.
-        try {
-          const quoteStatus = await mintWallet.mint.checkMeltQuoteBolt11(
-            meltQuote.quote
+          error: { code: "INTERNAL", message: "Wallet is locked" },
+        } as NWCError;
+      }
+      // Re-resolve live connection & allowance after awaiting IndexedDB so a
+      // concurrent lock/revocation cannot be bypassed.
+      const liveConnBeforeReserve = this.connections.find(
+        (c) => c.connectionPublicKey === activeConn.connectionPublicKey
+      );
+      if (!liveConnBeforeReserve) {
+        return {
+          result_type: nwcCommand.method,
+          error: { code: "INTERNAL", message: "NWC connection unavailable" },
+        } as NWCError;
+      }
+      const liveAllowanceLeft = Number(liveConnBeforeReserve.allowanceLeft);
+      if (
+        !Number.isFinite(liveAllowanceLeft) ||
+        liveAllowanceLeft <= 0 ||
+        maximumAmount > liveAllowanceLeft
+      ) {
+        notifyWarning("NWC: Allowance exceeded");
+        return {
+          result_type: nwcCommand.method,
+          error: { code: "QUOTA_EXCEEDED", message: "Your quota has exceeded" },
+        } as NWCError;
+      }
+      // Hold the critical write barrier across allowance reservation, melt, and
+      // refund reconciliation so lockVault() cannot snapshot a mid-flight
+      // deducted allowance and clear this.connections before refund runs.
+      beginCriticalWalletWrite();
+      try {
+        // Reserve maximumAmount upfront so PENDING / timed-out hold-invoice melts
+        // cannot bypass the configured NWC spending allowance.
+        const expectedAfterReserve = Math.max(
+          0,
+          liveAllowanceLeft - maximumAmount
+        );
+        const connectionKey = liveConnBeforeReserve.connectionPublicKey;
+        liveConnBeforeReserve.allowanceLeft = expectedAfterReserve;
+        markVaultEnvelopeDirty();
+        this.connections = [...this.connections];
+        const restoreAllowanceSafely = (refundAmount: number) => {
+          if (isVaultLockedState()) return;
+          if (!Number.isFinite(refundAmount) || refundAmount <= 0) return;
+          const liveConn = this.connections.find(
+            (c) => c.connectionPublicKey === connectionKey
           );
-          if (quoteStatus?.state === MeltQuoteState.UNPAID) {
-            let burnedSwapFees = 0;
-            if (balanceBeforeMelt !== null) {
-              const balanceAfterMelt = await readActiveMintTotalFromDb();
-              if (balanceAfterMelt !== null) {
-                burnedSwapFees = Math.min(
-                  maximumAmount,
-                  Math.max(0, balanceBeforeMelt - balanceAfterMelt)
-                );
+          if (!liveConn) return;
+          const current = Number(liveConn.allowanceLeft);
+          if (!Number.isFinite(current)) return;
+          // If the user explicitly reduced or revoked allowance while the melt
+          // was in flight, never resurrect the revoked quota.
+          if (current < expectedAfterReserve) {
+            if (current <= 0) return;
+            const userReduction = expectedAfterReserve - current;
+            const maxAllowed = Math.max(0, liveAllowanceLeft - userReduction);
+            liveConn.allowanceLeft = Math.min(
+              maxAllowed,
+              current + refundAmount
+            );
+          } else {
+            liveConn.allowanceLeft = Math.min(
+              liveAllowanceLeft,
+              current + refundAmount
+            );
+          }
+          markVaultEnvelopeDirty();
+          this.connections = [...this.connections];
+        };
+        try {
+          const meltData = await walletStore.meltBolt11(
+            mintStore.activeProofs,
+            meltQuote,
+            mintWallet,
+            true
+          );
+          // Cap change credit to meltQuote.fee_reserve so a malicious mint cannot
+          // refund the principal payment against NWC allowance via inflated change proofs.
+          const rawChange = Math.max(
+            0,
+            proofsStore.sumProofs(meltData.change ?? [])
+          );
+          const boundedChange = Math.min(meltQuote.fee_reserve, rawChange);
+          const paidAmount = Math.max(
+            meltQuote.amount,
+            maximumAmount - boundedChange
+          );
+          const unusedReservation = Math.max(0, maximumAmount - paidAmount);
+          if (unusedReservation > 0) {
+            restoreAllowanceSafely(unusedReservation);
+          }
+          return {
+            result_type: nwcCommand.method,
+            result: {
+              preimage: meltData.quote?.payment_preimage ?? undefined,
+            },
+          };
+        } catch {
+          // Refund the allowance reservation ONLY if the mint confirms the quote is strictly UNPAID,
+          // minus any real swap input fees burned before the melt failed.
+          if (!isVaultLockedState()) {
+            try {
+              const quoteStatus = await mintWallet.mint.checkMeltQuoteBolt11(
+                meltQuote.quote
+              );
+              if (
+                !isVaultLockedState() &&
+                quoteStatus?.state === MeltQuoteState.UNPAID
+              ) {
+                let burnedSwapFees = 0;
+                if (balanceBeforeMelt !== null) {
+                  const balanceAfterMelt = await readActiveMintTotalFromDb();
+                  if (balanceAfterMelt !== null) {
+                    burnedSwapFees = Math.min(
+                      maximumAmount,
+                      Math.max(0, balanceBeforeMelt - balanceAfterMelt)
+                    );
+                  }
+                }
+                const refundable = Math.max(0, maximumAmount - burnedSwapFees);
+                if (refundable > 0) {
+                  restoreAllowanceSafely(refundable);
+                }
               }
-            }
-            const refundable = Math.max(0, maximumAmount - burnedSwapFees);
-            if (refundable > 0) {
-              restoreAllowanceSafely(refundable);
+            } catch {
+              // Status unknown or still pending: keep allowance reserved conservatively.
             }
           }
-        } catch {
-          // Status unknown or still pending: keep allowance reserved conservatively.
+          return {
+            result_type: nwcCommand.method,
+            error: { code: "INTERNAL", message: "Could not pay invoice" },
+          } as NWCError;
         }
-        return {
-          result_type: nwcCommand.method,
-          error: { code: "INTERNAL", message: "Could not pay invoice" },
-        } as NWCError;
+      } finally {
+        endCriticalWalletWrite();
       }
     },
     handleMakeInvoice: async function (nwcCommand: NWCCommand) {
+      if (isVaultLockedState()) {
+        return {
+          result_type: nwcCommand.method,
+          error: { code: "INTERNAL", message: "Wallet is locked" },
+        } as NWCError;
+      }
       const mintStore = useMintsStore();
       if (mintStore.activeUnit !== "sat") {
         notifyWarning("NWC: Active unit must be sats");
@@ -570,11 +624,17 @@ export const useNWCStore = defineStore("nwc", {
       let quote;
       try {
         const wallet = await walletStore.activeWallet();
+        if (isVaultLockedState()) {
+          return {
+            result_type: nwcCommand.method,
+            error: { code: "INTERNAL", message: "Wallet is locked" },
+          } as NWCError;
+        }
         quote = await walletStore.requestMintBolt11(amount / 1000, wallet);
       } catch {
         quote = null;
       }
-      if (!quote) {
+      if (!quote || isVaultLockedState()) {
         return {
           result_type: nwcCommand.method,
           error: {
@@ -756,6 +816,9 @@ export const useNWCStore = defineStore("nwc", {
       conn: NWCConnection,
       _encryption: "nip44_v2" = "nip44_v2"
     ) {
+      if (isVaultLockedState()) {
+        return;
+      }
       // reply to NWC with result (always authenticated NIP-44 v2)
       const replyEvent = new NDKEvent(event.ndk);
       replyEvent.kind = 23195;
@@ -829,6 +892,9 @@ export const useNWCStore = defineStore("nwc", {
           result_type: nwcCommand.method,
           error: { code: "NOT_IMPLEMENTED", message: "Method not supported" },
         } as NWCError;
+      }
+      if (isVaultLockedState()) {
+        return;
       }
       if (encryption === "nip44_v2") {
         await this.replyNWC(result, event, conn, encryption);

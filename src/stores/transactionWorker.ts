@@ -883,16 +883,25 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
       walletStore: any,
       now: number
     ) {
+      if (isVaultLockedState()) {
+        return;
+      }
       // Probe outside the wallet mutex so an offline reusable mint cannot hold
       // up minting work for another mint.
       const mintWallet = await walletStore.mintWallet(
         job.entry.invoice.mint,
         job.entry.invoice.unit
       );
+      if (isVaultLockedState()) {
+        return;
+      }
       const quote =
         job.method === PaymentMethod.Bolt12
           ? await mintWallet.checkMintQuoteBolt12(job.entry.queueEntry.quote)
           : await mintWallet.checkMintQuoteOnchain(job.entry.queueEntry.quote);
+      if (isVaultLockedState()) {
+        return;
+      }
       if (quote?.quote && quote.quote !== job.entry.queueEntry.quote) {
         throw new Error("Mismatched quote ID in reusable mint quote response");
       }
@@ -912,6 +921,9 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
         return;
       }
 
+      if (isVaultLockedState()) {
+        return;
+      }
       if (job.method === PaymentMethod.Bolt12) {
         await walletStore.checkOfferAndMintBolt12(
           job.entry.queueEntry.quote,

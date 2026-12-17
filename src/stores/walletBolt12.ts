@@ -26,6 +26,11 @@ import { usePaymentHistoryStore } from "./paymentHistory";
 import { useTransactionWorkerStore } from "src/stores/transactionWorker";
 import { decodeBolt12Offer } from "src/js/bolt12";
 import { verifyBolt11UnitAmountAgainstMsat } from "./walletBolt11";
+import {
+  beginCriticalWalletWrite,
+  endCriticalWalletWrite,
+  isVaultLockedState,
+} from "./vaultState";
 
 // BOLT12: reusable offers
 
@@ -131,12 +136,16 @@ export async function requestMintBolt12(
       mintQuote: normalizeMintQuote(data),
       privKey: privkey,
     };
-    this.invoiceData = invoice;
-
+    if (isVaultLockedState()) {
+      throw new Error("Wallet is locked; refusing to create mint quote");
+    }
     await this.addPaymentHistory({
       ...invoice,
       label: "Lightning Bolt12",
     });
+    if (!isVaultLockedState()) {
+      this.invoiceData = invoice;
+    }
 
     return data;
   } catch (error: any) {
@@ -196,7 +205,13 @@ export async function checkOfferAndMintBolt12(
     }
     uIStore.unlockMutex();
   }
+  let criticalWriteStarted = false;
   try {
+    if (isVaultLockedState()) {
+      throw new Error("Wallet is locked; refusing to mint proofs");
+    }
+    beginCriticalWalletWrite();
+    criticalWriteStarted = true;
     const updated = await mintWallet.checkMintQuoteBolt12(quoteId);
 
     const paid = cashuAmountToNumber(updated.amount_paid);
@@ -311,6 +326,9 @@ export async function checkOfferAndMintBolt12(
     if (verbose) notifyApiError(error);
     throw error;
   } finally {
+    if (criticalWriteStarted) {
+      endCriticalWalletWrite();
+    }
     uIStore.unlockMutex();
   }
 }

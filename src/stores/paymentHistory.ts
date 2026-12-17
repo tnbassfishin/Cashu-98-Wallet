@@ -358,6 +358,9 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
           return { payments, mintQuotes, meltQuotes };
         }).subscribe({
           next: ({ payments, mintQuotes, meltQuotes }) => {
+            if (isVaultLockedState()) {
+              return;
+            }
             this.setCache(payments, mintQuotes, meltQuotes);
           },
           error: (error) => console.error(error),
@@ -388,12 +391,18 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
         )
       );
     },
-    async refreshFromDexie() {
+    async refreshFromDexie(options?: { allowWhileLocked?: boolean }) {
+      if (!options?.allowWhileLocked && isVaultLockedState()) {
+        return;
+      }
       const [payments, mintQuotes, meltQuotes] = await Promise.all([
         cashuDb.paymentHistory.toArray(),
         cashuDb.mintQuotes.toArray(),
         cashuDb.meltQuotes.toArray(),
       ]);
+      if (!options?.allowWhileLocked && isVaultLockedState()) {
+        return;
+      }
       this.setCache(payments, mintQuotes, meltQuotes);
     },
     setInvoiceHistoryForTests(invoices: LegacyInvoiceHistory[]) {

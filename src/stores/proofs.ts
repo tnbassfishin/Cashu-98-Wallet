@@ -39,6 +39,9 @@ export const useProofsStore = defineStore("proofs", {
 
     liveQuery(() => cashuDb.proofs.toArray()).subscribe({
       next: (newProofs) => {
+        if (isVaultLockedState()) {
+          return;
+        }
         proofs.value = coerceWalletProofs(newProofs);
         updateActiveProofs();
       },

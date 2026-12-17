@@ -20,6 +20,7 @@ import { useTransactionWorkerStore } from "src/stores/transactionWorker";
 import {
   beginCriticalWalletWrite,
   endCriticalWalletWrite,
+  isVaultLockedState,
 } from "src/stores/vaultState";
 import { PaymentMethod } from "src/stores/walletTypes";
 import { useMintsStore, WalletProof } from "./mints";
@@ -184,6 +185,9 @@ export async function meltGeneric(
   let historyRowAdded = false;
   let meltAttemptStarted = false;
   try {
+    if (isVaultLockedState()) {
+      throw new Error("Wallet is locked; refusing to melt proofs");
+    }
     try {
       const { sendProofs: _sendProofs } = await this.send(
         proofs,
@@ -372,7 +376,13 @@ export async function checkOutgoingInvoiceGeneric(
     throw new Error("mint not found");
   }
   await uIStore.lockMutex("background");
+  let criticalWriteStarted = false;
   try {
+    if (isVaultLockedState()) {
+      throw new Error("Wallet is locked; refusing to check outgoing quote");
+    }
+    beginCriticalWalletWrite();
+    criticalWriteStarted = true;
     if (workerStore.isOutgoingMeltQuoteClaimed?.(quote)) {
       throw new Error("Payment in progress");
     }
@@ -422,6 +432,9 @@ export async function checkOutgoingInvoiceGeneric(
     console.log("Could not check quote", invoice.quote, error);
     throw error;
   } finally {
+    if (criticalWriteStarted) {
+      endCriticalWalletWrite();
+    }
     uIStore.unlockMutex();
   }
 }
