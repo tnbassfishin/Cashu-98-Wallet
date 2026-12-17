@@ -957,32 +957,44 @@ export const useVaultStore = defineStore("vault", {
         const key = cachedVaultKey;
         const salt = cachedVaultSalt;
         const iterations = cachedVaultIterations;
+        const isSnapshotStillValid = () =>
+          this.enabled &&
+          cachedVaultKey === key &&
+          activeScrubPromise === null &&
+          typeof localStorage !== "undefined" &&
+          localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY) !== "true";
         // Mark locked BEFORE taking the final snapshot so all guarded Dexie/history/proof
         // writers fail closed and cannot slip an unsynced mutation past our final sync.
         this.locked = true;
         await syncChain.catch(() => {});
-        if (
-          key &&
-          salt &&
-          typeof localStorage !== "undefined" &&
-          localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY) !== "true"
-        ) {
+        if (key && salt && isSnapshotStillValid()) {
           try {
             for (let attempt = 0; attempt < 2; attempt++) {
+              if (!isSnapshotStillValid()) {
+                break;
+              }
               const snapshotGeneration = getVaultMutationGeneration();
               const localStorageSecrets = collectLiveLocalStorageSecrets(true);
               const dexieSecrets = await collectDexieSecrets();
+              if (!isSnapshotStillValid()) {
+                break;
+              }
               const envelope = await encryptWithKey(key, salt, iterations, {
                 localStorageSecrets,
                 dexieSecrets,
               });
+              if (!isSnapshotStillValid()) {
+                break;
+              }
               await persistVaultEnvelope(envelope, snapshotGeneration);
               if (getVaultMutationGeneration() === snapshotGeneration) {
                 break;
               }
             }
           } catch (error) {
-            this.locked = false;
+            if (this.enabled && cachedVaultKey === key) {
+              this.locked = false;
+            }
             throw error;
           }
         }
@@ -1038,7 +1050,15 @@ export const useVaultStore = defineStore("vault", {
           this.locked = true;
           throw error;
         }
+        if (cachedVaultKey !== key) {
+          this.locked = true;
+          return;
+        }
         localStorage.removeItem(VAULT_DEXIE_SCRUBBED_KEY);
+      }
+      if (cachedVaultKey !== key) {
+        this.locked = true;
+        return;
       }
       this.enabled = true;
       this.locked = false;
@@ -1062,6 +1082,19 @@ export const useVaultStore = defineStore("vault", {
       // Verify passphrase by decrypting the envelope WITHOUT rolling back live unlocked secrets
       const { payload } = await decryptEnvelopePayload(rawEnvelope, passphrase);
 
+      // Re-drain any pagehide scrub or sync that started during the PBKDF2 await
+      if (activeScrubPromise) {
+        await activeScrubPromise.catch(() => {});
+      }
+      if (!this.enabled) return;
+
+      cachedVaultKey = null;
+      cachedVaultSalt = null;
+      await syncChain.catch(() => {});
+      if (activeScrubPromise) {
+        await activeScrubPromise.catch(() => {});
+      }
+
       const wasLocked = this.locked;
       const dexieWasScrubbed =
         typeof localStorage !== "undefined" &&
@@ -1069,12 +1102,6 @@ export const useVaultStore = defineStore("vault", {
       const secretsToPersist = wasLocked
         ? payload.localStorageSecrets
         : collectLiveLocalStorageSecrets(true);
-
-      // Stop any in-flight vault sync writers before restoring plaintext stores
-      // and ONLY delete persisted encrypted envelopes AFTER restore succeeds.
-      cachedVaultKey = null;
-      cachedVaultSalt = null;
-      await syncChain.catch(() => {});
 
       if (wasLocked && dexieWasScrubbed && payload.dexieSecrets) {
         await restoreDexieSecrets(payload.dexieSecrets, true);

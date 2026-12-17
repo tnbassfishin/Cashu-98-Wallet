@@ -64,6 +64,9 @@ describe("Multi-Model Security Hardening Round 6", () => {
         { amount: 1, token: "u" }
       )
     ).rejects.toThrow(/locked/i);
+    await expect(
+      tokensStore.migrateHistoryTokensFromLocalStorage()
+    ).rejects.toThrow(/locked/i);
 
     workerStore.startTransactionWorker(true);
     expect(workerStore.transactionWorkerRunning).toBe(false);

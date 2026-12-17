@@ -150,11 +150,13 @@ export const useTokensStore = defineStore("tokens", {
       return current;
     },
     async migrateHistoryTokensFromLocalStorage() {
+      assertVaultUnlockedForTokenWrite();
       const raw = localStorage.getItem("cashu.historyTokens");
       if (!raw) {
         await this.refreshEcashHistory();
         return;
       }
+      markVaultEnvelopeDirty();
       let parsed: unknown;
       try {
         parsed = JSON.parse(raw);
@@ -184,7 +186,10 @@ export const useTokensStore = defineStore("tokens", {
           ...historyToken,
           id: historyToken.id || uuidv4(),
         }));
-      await cashuDb.ecashHistory.bulkPut(historyTokens);
+      await cashuDb.transaction("rw", cashuDb.ecashHistory, async () => {
+        assertVaultUnlockedForTokenWrite();
+        await cashuDb.ecashHistory.bulkPut(historyTokens);
+      });
       localStorage.removeItem("cashu.historyTokens");
       await this.refreshEcashHistory();
     },
