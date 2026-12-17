@@ -1,9 +1,5 @@
 <template>
-  <q-dialog
-    :model-value="state.open"
-    persistent
-    @hide="onCancel"
-  >
+  <q-dialog :model-value="state.open" persistent @hide="onCancel">
     <q-card style="min-width: 320px; max-width: 420px; width: 100%">
       <q-card-section>
         <div class="text-h6">{{ state.title }}</div>
@@ -62,10 +58,7 @@
 
 <script lang="ts">
 import { defineComponent, ref, watch } from "vue";
-import {
-  finishSecretPrompt,
-  secretPromptState,
-} from "src/js/secret-prompt";
+import { finishSecretPrompt, secretPromptState } from "src/js/secret-prompt";
 
 export default defineComponent({
   name: "SecretPromptDialog",

@@ -12,10 +12,7 @@ import {
   assertSafeHttpsUrl,
   filterSafeWssRelayUrls,
 } from "src/js/url-validation";
-import {
-  createVerifiedNdk,
-  verifyNdkEventSignature,
-} from "src/js/nostr-utils";
+import { createVerifiedNdk, verifyNdkEventSignature } from "src/js/nostr-utils";
 import NDK, {
   NDKEvent,
   NDKFilter,
@@ -140,9 +137,10 @@ export const useNostrMintBackupStore = defineStore("nostrMintBackup", {
     },
 
     // Legacy v1 key derivation kept solely for recovering pre-v2 Nostr backups
-    initializeLegacyBackupKeysFromMnemonic(
-      mnemonic: string
-    ): { privateKeyHex: string; publicKeyHex: string } {
+    initializeLegacyBackupKeysFromMnemonic(mnemonic: string): {
+      privateKeyHex: string;
+      publicKeyHex: string;
+    } {
       const seed: Uint8Array = mnemonicToSeedSync(mnemonic);
       const domainSeparator = new TextEncoder().encode("cashu-mint-backup");
       const combinedData = new Uint8Array(seed.length + domainSeparator.length);
@@ -299,7 +297,8 @@ export const useNostrMintBackupStore = defineStore("nostrMintBackup", {
 
         // Derive v2 (HKDF) and legacy v1 keys so older backups remain recoverable
         const v2Keys = await this.initializeBackupKeysFromMnemonic(mnemonic);
-        const legacyKeys = this.initializeLegacyBackupKeysFromMnemonic(mnemonic);
+        const legacyKeys =
+          this.initializeLegacyBackupKeysFromMnemonic(mnemonic);
         const keyMap = new Map<string, string>([
           [v2Keys.publicKeyHex, v2Keys.privateKeyHex],
           [legacyKeys.publicKeyHex, legacyKeys.privateKeyHex],

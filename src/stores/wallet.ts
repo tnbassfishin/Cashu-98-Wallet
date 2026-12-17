@@ -1897,7 +1897,7 @@ export const useWalletStore = defineStore("wallet", {
     },
     lnurlPaySecond: async function () {
       const mintStore = useMintsStore();
-      let amount = this.payInvoiceData.input.amount;
+      const amount = this.payInvoiceData.input.amount;
       if (amount == null || !Number.isFinite(amount) || amount <= 0) {
         notifyError(
           this.t("wallet.notifications.no_amount"),
@@ -2046,9 +2046,7 @@ export const useWalletStore = defineStore("wallet", {
       const expectedHash = bytesToHex(
         sha256(new TextEncoder().encode(this.payInvoiceData.lnurlpay.metadata))
       );
-      if (
-        descHashSection.value.toLowerCase() !== expectedHash.toLowerCase()
-      ) {
+      if (descHashSection.value.toLowerCase() !== expectedHash.toLowerCase()) {
         notifyError(
           "LNURL invoice description hash mismatch",
           this.t("wallet.notifications.lnurl_error")

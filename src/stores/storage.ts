@@ -209,12 +209,9 @@ export async function decryptBackupPayload(
   if (salt.length !== BACKUP_SALT_BYTES || iv.length !== BACKUP_IV_BYTES) {
     throw new Error("Invalid encrypted backup cryptographic parameters");
   }
-  const key = await deriveBackupAesKey(
-    passphrase,
-    salt,
-    envelope.iterations,
-    ["decrypt"]
-  );
+  const key = await deriveBackupAesKey(passphrase, salt, envelope.iterations, [
+    "decrypt",
+  ]);
   const decrypted = await globalThis.crypto.subtle.decrypt(
     { name: "AES-GCM", iv },
     key,
@@ -227,7 +224,10 @@ export function validateRestoredLocalStorageEntry(
   key: string,
   value: unknown
 ): boolean {
-  if (!ALLOWED_RESTORE_LOCALSTORAGE_KEYS.has(key) || typeof value !== "string") {
+  if (
+    !ALLOWED_RESTORE_LOCALSTORAGE_KEYS.has(key) ||
+    typeof value !== "string"
+  ) {
     return false;
   }
   if (key === "cashu.mints") {
@@ -465,9 +465,9 @@ export const useStorageStore = defineStore("storage", {
       let validatedMintQuotes: any[] | null = null;
       let validatedMeltQuotes: any[] | null = null;
       let validatedEcashHistory: any[] | null = null;
-      let validatedLegacyInvoices: ReturnType<
-        typeof buildPaymentRowsFromLegacyInvoice
-      >[] | null = null;
+      let validatedLegacyInvoices:
+        | ReturnType<typeof buildPaymentRowsFromLegacyInvoice>[]
+        | null = null;
       let validatedLegacyHistoryTokens: any[] | null = null;
       const validatedLocalStorageEntries: Array<[string, string]> = [];
 
@@ -544,7 +544,10 @@ export const useStorageStore = defineStore("storage", {
           }
         }
       } catch (error) {
-        console.error("Backup validation failed; preserving existing wallet state:", error);
+        console.error(
+          "Backup validation failed; preserving existing wallet state:",
+          error
+        );
         notifyError("Invalid or corrupted backup file. Restore aborted.");
         return;
       }
@@ -577,10 +580,8 @@ export const useStorageStore = defineStore("storage", {
           cashuDb.meltQuotes,
           async () => {
             for (const row of validatedLegacyInvoices!) {
-              if (row.mintQuote)
-                await cashuDb.mintQuotes.put(row.mintQuote);
-              if (row.meltQuote)
-                await cashuDb.meltQuotes.put(row.meltQuote);
+              if (row.mintQuote) await cashuDb.mintQuotes.put(row.mintQuote);
+              if (row.meltQuote) await cashuDb.meltQuotes.put(row.meltQuote);
               await cashuDb.paymentHistory.put(row.payment);
             }
           }
@@ -629,7 +630,10 @@ export const useStorageStore = defineStore("storage", {
       try {
         const vaultSecrets = useVaultStore().getLiveProtectedSecrets();
         for (const [k, v] of Object.entries(vaultSecrets)) {
-          if (ALLOWED_RESTORE_LOCALSTORAGE_KEYS.has(k) && typeof v === "string") {
+          if (
+            ALLOWED_RESTORE_LOCALSTORAGE_KEYS.has(k) &&
+            typeof v === "string"
+          ) {
             jsonToSave[k] = v;
           }
         }

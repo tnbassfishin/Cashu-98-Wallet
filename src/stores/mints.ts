@@ -303,7 +303,9 @@ export const useMintsStore = defineStore("mints", {
       if (index === -1) {
         throw new Error("Mint not found");
       }
-      let cleanedUrl = String(newMint?.url ?? "").trim().replace(/\/+$/, "");
+      let cleanedUrl = String(newMint?.url ?? "")
+        .trim()
+        .replace(/\/+$/, "");
       if (!/^[a-z][a-z\d+.-]*:\/\//i.test(cleanedUrl)) {
         cleanedUrl = "https://" + cleanedUrl;
       }

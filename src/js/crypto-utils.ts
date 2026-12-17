@@ -123,7 +123,11 @@ export function deriveDomainSeparatedSecp256k1Key(
  * Cryptographically secure uniform random integer in [0, maxExclusive).
  */
 export function secureRandomInt(maxExclusive: number): number {
-  if (!Number.isInteger(maxExclusive) || maxExclusive <= 0 || maxExclusive > 0xffffffff) {
+  if (
+    !Number.isInteger(maxExclusive) ||
+    maxExclusive <= 0 ||
+    maxExclusive > 0xffffffff
+  ) {
     throw new Error("maxExclusive must be a positive 32-bit integer");
   }
   const limit = Math.floor(0x100000000 / maxExclusive) * maxExclusive;

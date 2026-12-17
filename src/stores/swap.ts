@@ -219,7 +219,8 @@ export const useSwapStore = defineStore("swap", {
           fromWallet,
           mintQuote.request
         );
-        const maxRequired = meltQuote.amount + meltQuote.fee_reserve + inputFees;
+        const maxRequired =
+          meltQuote.amount + meltQuote.fee_reserve + inputFees;
         if (
           !Number.isFinite(meltQuote.amount) ||
           meltQuote.amount <= 0 ||

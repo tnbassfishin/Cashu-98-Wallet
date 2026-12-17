@@ -5,10 +5,7 @@ import { useNostrStore } from "./nostr";
 import { useLocalStorage } from "@vueuse/core";
 import Dexie from "dexie";
 import { assertSafeHttpsUrl, safeHttpsImageUrl } from "src/js/url-validation";
-import {
-  createVerifiedNdk,
-  verifyNdkEventSignature,
-} from "src/js/nostr-utils";
+import { createVerifiedNdk, verifyNdkEventSignature } from "src/js/nostr-utils";
 
 function normalizePublicMintUrl(rawUrl: unknown): string | null {
   if (typeof rawUrl !== "string") return null;
@@ -265,7 +262,9 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
           }, ms);
           this.infoTimers.set(url, id);
         }
-        const rawInfo = await new (mod as any).MintClass(tempMint).api.getInfo();
+        const rawInfo = await new (mod as any).MintClass(
+          tempMint
+        ).api.getInfo();
         const info = rawInfo
           ? { ...rawInfo, icon_url: safeHttpsImageUrl(rawInfo.icon_url) }
           : rawInfo;

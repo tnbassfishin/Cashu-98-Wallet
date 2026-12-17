@@ -24,7 +24,11 @@ function mergeWotHops(
   const merged: Record<string, number> = {};
   let count = 0;
   for (const [k, v] of Object.entries(existing || {})) {
-    if (!isValidHexPubkey(k) || typeof v !== "number" || count >= MAX_WOT_ENTRIES)
+    if (
+      !isValidHexPubkey(k) ||
+      typeof v !== "number" ||
+      count >= MAX_WOT_ENTRIES
+    )
       continue;
     merged[k.toLowerCase()] = v;
     count++;

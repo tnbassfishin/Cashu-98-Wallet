@@ -165,7 +165,10 @@ export const useNWCStore = defineStore("nwc", {
       ) {
         return {
           result_type: nwcCommand.method,
-          error: { code: "INTERNAL", message: "Only BOLT11 invoices are supported" },
+          error: {
+            code: "INTERNAL",
+            message: "Only BOLT11 invoices are supported",
+          },
         } as NWCError;
       }
       let decodedInvoice: any;
@@ -433,7 +436,11 @@ export const useNWCStore = defineStore("nwc", {
       const invoiceHistory = walletStore.invoiceHistory;
       const transactionsHistory = invoiceHistory
         .filter((invoice) => {
-          if (invoice.unit && invoice.unit !== "sat" && invoice.unit !== "msat") {
+          if (
+            invoice.unit &&
+            invoice.unit !== "sat" &&
+            invoice.unit !== "msat"
+          ) {
             return false;
           }
           const date = new Date(invoice.date);
@@ -482,7 +489,9 @@ export const useNWCStore = defineStore("nwc", {
         try {
           const decoded = bolt11 ? decodeBolt11(bolt11) : null;
           // @ts-ignore
-          hash = decoded?.sections.find((s) => s.name === "payment_hash")?.value;
+          hash = decoded?.sections.find(
+            (s) => s.name === "payment_hash"
+          )?.value;
         } catch {
           hash = undefined;
         }
@@ -761,7 +770,8 @@ export const useNWCStore = defineStore("nwc", {
           conn.processedRequestIds = undefined;
         }
         conn.processedRequests = conn.processedRequests.filter(
-          (entry) => nowSeconds - entry.seenAt <= NWC_SUBSCRIPTION_WINDOW_SECONDS
+          (entry) =>
+            nowSeconds - entry.seenAt <= NWC_SUBSCRIPTION_WINDOW_SECONDS
         );
 
         // Synchronous in-flight + persisted replay check before any async decryption

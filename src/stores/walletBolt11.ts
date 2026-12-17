@@ -474,7 +474,9 @@ export async function handleBolt11InvoiceBolt11(this: any) {
     }
   });
   if (cleanInvoice.timestamp > 0) {
-    const expireDate = new Date((cleanInvoice.timestamp + expirySeconds) * 1000);
+    const expireDate = new Date(
+      (cleanInvoice.timestamp + expirySeconds) * 1000
+    );
     cleanInvoice.expireDate = date.formatDate(
       expireDate,
       "YYYY-MM-DDTHH:mm:ss.SSSZ"

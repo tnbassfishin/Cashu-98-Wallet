@@ -287,7 +287,10 @@ async function collectDexieSecrets(): Promise<VaultDexieSecrets> {
           typeof row.token === "string" &&
           row.token.length > 0
       )
-      .map((row: any) => ({ id: row.id as string, token: row.token as string }));
+      .map((row: any) => ({
+        id: row.id as string,
+        token: row.token as string,
+      }));
     const paymentSecrets = paymentHistory
       .filter(
         (row: any) =>
@@ -418,17 +421,6 @@ function scrubPlaintextSecretsFromStorage(): void {
   }
 }
 
-function writeSecretsToLocalStorage(secrets: Record<string, string>): void {
-  if (typeof localStorage === "undefined") return;
-  for (const key of VAULT_PROTECTED_KEYS) {
-    if (typeof secrets[key] === "string") {
-      localStorage.setItem(key, secrets[key]);
-    } else {
-      localStorage.removeItem(key);
-    }
-  }
-}
-
 function clearInMemorySecrets(): void {
   suppressReactiveSync = true;
   try {
@@ -463,7 +455,8 @@ function clearInMemorySecrets(): void {
       nostr.signer = {} as any;
       nostr.nip46signer = {} as any;
       try {
-        for (const relay of (nostr.ndk as any)?.pool?.relays?.values?.() ?? []) {
+        for (const relay of (nostr.ndk as any)?.pool?.relays?.values?.() ??
+          []) {
           relay.disconnect?.();
         }
       } catch {}
@@ -489,26 +482,49 @@ async function hydrateStoresFromSecrets(
 ): Promise<void> {
   suppressReactiveSync = true;
   try {
+    const wallet = useWalletStore();
+    const p2pk = useP2PKStore();
+    const nwc = useNWCStore();
+    const nostr = useNostrStore();
+
+    if (!keepPlaintextOutOfStorage) {
+      // Reset refs first and flush microtask so VueUse useLocalStorage watchers
+      // always see a change and persist unlocked state when vault is disabled.
+      try {
+        wallet.mnemonic = "";
+      } catch {}
+      try {
+        p2pk.p2pkKeys = [];
+      } catch {}
+      try {
+        nwc.connections = [];
+      } catch {}
+      try {
+        nostr.privateKeySignerPrivateKey = "";
+        nostr.nip46Token = "";
+      } catch {}
+      await Promise.resolve();
+    }
+
     try {
-      useWalletStore().mnemonic =
+      wallet.mnemonic =
         typeof secrets["cashu.mnemonic"] === "string"
           ? secrets["cashu.mnemonic"]
           : "";
     } catch {}
     try {
-      useP2PKStore().p2pkKeys =
+      p2pk.p2pkKeys =
         typeof secrets["cashu.P2PKKeys"] === "string"
           ? JSON.parse(secrets["cashu.P2PKKeys"])
           : [];
     } catch {}
     try {
-      useNWCStore().connections =
+      nwc.connections =
         typeof secrets["cashu.nwc.connections"] === "string"
           ? JSON.parse(secrets["cashu.nwc.connections"])
           : [];
     } catch {}
     try {
-      const nostr = useNostrStore();
       nostr.privateKeySignerPrivateKey =
         typeof secrets["cashu.ndk.privateKeySignerPrivateKey"] === "string"
           ? secrets["cashu.ndk.privateKeySignerPrivateKey"]
@@ -517,7 +533,7 @@ async function hydrateStoresFromSecrets(
         typeof secrets["cashu.ndk.nip46Token"] === "string"
           ? secrets["cashu.ndk.nip46Token"]
           : "";
-      if (useWalletStore().mnemonic) {
+      if (wallet.mnemonic) {
         void nostr.initSigner();
       }
     } catch {}
@@ -529,8 +545,6 @@ async function hydrateStoresFromSecrets(
   await Promise.resolve();
   if (keepPlaintextOutOfStorage) {
     scrubPlaintextSecretsFromStorage();
-  } else {
-    writeSecretsToLocalStorage(secrets);
   }
 }
 

@@ -641,7 +641,11 @@ export default {
           .toString()
           .replace(/\/+$/, "");
         await this.setTab("mints");
-        this.addMintData = { url: validated, nickname: "", skipAutoPreview: true };
+        this.addMintData = {
+          url: validated,
+          nickname: "",
+          skipAutoPreview: true,
+        };
         this.showAddMintDialog = true;
       } catch {
         console.warn("Ignored unsafe mint URL query parameter");

@@ -105,7 +105,8 @@ export const useMigrationsStore = defineStore("migrations", {
               typeof r === "string" ? r.trim() : r
             )
           : [];
-        if (!relays.includes(relayToAdd)) {
+        const hasPrimalRelay = relays.some((r) => r === relayToAdd);
+        if (!hasPrimalRelay) {
           relays.push(relayToAdd);
           settings.defaultNostrRelays = relays;
           console.log(`Added relay to defaultNostrRelays: ${relayToAdd}`);

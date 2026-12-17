@@ -535,7 +535,9 @@ export const useNpubCashStore = defineStore("npubCash", {
             console.warn("Skipping malformed npub.cash quote");
             continue;
           }
-          const normalizedQuoteMintUrl = quote.mintUrl.trim().replace(/\/+$/, "");
+          const normalizedQuoteMintUrl = quote.mintUrl
+            .trim()
+            .replace(/\/+$/, "");
           if (!trustedMintUrls.has(normalizedQuoteMintUrl)) {
             console.warn(
               "Skipping npub.cash quote for untrusted mint:",

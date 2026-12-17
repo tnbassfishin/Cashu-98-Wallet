@@ -845,7 +845,9 @@ export default defineComponent({
       const totalQuoteAmount = this.payInvoiceData.meltQuote.response.amount;
       const activeUnit = useMintsStore().activeUnit;
       if (activeUnit !== "sat") {
-        notifyError("Multinut payments are only supported when active unit is sat");
+        notifyError(
+          "Multinut payments are only supported when active unit is sat"
+        );
         return;
       }
       // update selected mints

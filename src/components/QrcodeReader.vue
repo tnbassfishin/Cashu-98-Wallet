@@ -114,10 +114,7 @@ export default {
             this.urDecoderProgress = 0;
           }
         } catch (err) {
-          console.warn(
-            "Invalid animated UR QR frame; resetting decoder:",
-            err
-          );
+          console.warn("Invalid animated UR QR frame; resetting decoder:", err);
           this.urDecoder = new URDecoder();
           this.urDecoderProgress = 0;
         }

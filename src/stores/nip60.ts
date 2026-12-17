@@ -60,12 +60,7 @@ export const useNip60Store = defineStore("nip60", {
         explicitRelayUrls: safeRelays,
         signer: walletSigner,
       });
-      const wallet = NDKCashuWallet.create(
-        ndk,
-        unit,
-        mintUrls,
-        safeRelays
-      );
+      const wallet = NDKCashuWallet.create(ndk, unit, mintUrls, safeRelays);
     },
   },
 });

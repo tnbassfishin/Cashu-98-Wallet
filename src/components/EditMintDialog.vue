@@ -50,11 +50,7 @@
             {{ $t("EditMintDialog.actions.cancel.label") }}
           </q-btn>
           <q-spacer></q-spacer>
-          <q-btn
-            color="primary"
-            class="update-btn"
-            @click="updateMintLocal"
-          >
+          <q-btn color="primary" class="update-btn" @click="updateMintLocal">
             {{ $t("EditMintDialog.actions.update.label") }}
           </q-btn>
         </div>
@@ -105,7 +101,10 @@ export default defineComponent({
     const updateMintLocal = () => {
       const mintStore = useMintsStore();
       try {
-        mintStore.updateMint(mintToEdit.value as any, editMintData.value as any);
+        mintStore.updateMint(
+          mintToEdit.value as any,
+          editMintData.value as any
+        );
         showEditMintDialogLocal.value = false;
       } catch (error: any) {
         notifyError(error?.message || "Invalid mint URL");

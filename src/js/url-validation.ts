@@ -80,10 +80,7 @@ export function assertSafeHttpsUrl(
   if (parsed.username || parsed.password) {
     throw new Error("URL must not contain embedded credentials");
   }
-  if (
-    options.disallowPrivateHosts &&
-    isPrivateOrLocalHost(parsed.hostname)
-  ) {
+  if (options.disallowPrivateHosts && isPrivateOrLocalHost(parsed.hostname)) {
     throw new Error("URL must not target a private or local host");
   }
   if (parsed.protocol === "https:") {
@@ -116,7 +113,9 @@ export function assertSafeWssRelayUrl(rawUrl: string): string {
     throw new Error("Invalid relay URL format");
   }
   if (parsed.protocol !== "wss:") {
-    throw new Error(`Insecure or unsupported relay protocol: ${parsed.protocol}`);
+    throw new Error(
+      `Insecure or unsupported relay protocol: ${parsed.protocol}`
+    );
   }
   if (parsed.username || parsed.password) {
     throw new Error("Relay URL must not contain embedded credentials");

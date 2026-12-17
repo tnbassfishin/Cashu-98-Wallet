@@ -21,10 +21,7 @@ import {
   assertSafeHttpsUrl,
   filterSafeWssRelayUrls,
 } from "src/js/url-validation";
-import {
-  createVerifiedNdk,
-  verifyNdkEventSignature,
-} from "src/js/nostr-utils";
+import { createVerifiedNdk, verifyNdkEventSignature } from "src/js/nostr-utils";
 import {
   deriveDomainSeparatedSecp256k1Key,
   isValidSecp256k1PrivateKey,
@@ -413,8 +410,7 @@ export const useNostrStore = defineStore("nostr", {
 
       const safeRelays = filterSafeWssRelayUrls(relays);
       const randomNdk = createVerifiedNdk({
-        explicitRelayUrls:
-          safeRelays.length > 0 ? safeRelays : safeOwnRelays,
+        explicitRelayUrls: safeRelays.length > 0 ? safeRelays : safeOwnRelays,
         signer: new NDKPrivateKeySigner(bytesToHex(randomPrivateKey)),
       });
       const wrapEvent = new NDKEvent(randomNdk);

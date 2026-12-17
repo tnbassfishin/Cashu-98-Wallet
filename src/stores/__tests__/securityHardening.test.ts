@@ -8,10 +8,7 @@ import {
   isPrivateOrLocalHost,
   safeHttpsImageUrl,
 } from "src/js/url-validation";
-import {
-  createVerifiedNdk,
-  verifyNdkEventSignature,
-} from "src/js/nostr-utils";
+import { createVerifiedNdk, verifyNdkEventSignature } from "src/js/nostr-utils";
 import {
   decryptBackupPayload,
   encryptBackupPayload,
@@ -29,7 +26,10 @@ import { MeltQuoteState } from "@cashu/cashu-ts";
 import { cashuDb, useDexieStore } from "src/stores/dexie";
 import { useMigrationsStore } from "src/stores/migrations";
 import { useNostrMintBackupStore } from "src/stores/nostrMintBackup";
-import { MAX_FOLLOWS_PER_AUTHOR, useNostrUserStore } from "src/stores/nostrUser";
+import {
+  MAX_FOLLOWS_PER_AUTHOR,
+  useNostrUserStore,
+} from "src/stores/nostrUser";
 import {
   extractCashuTokenFromNdefMessage,
   MAX_NFC_TOKEN_BYTES,
@@ -357,10 +357,12 @@ describe("Security hardening regressions", () => {
       expect(safeHttpsImageUrl("https://cdn.example.com/icon.png")).toBe(
         "https://cdn.example.com/icon.png"
       );
+      expect(safeHttpsImageUrl("data:image/png;base64,iVBORw0KGgo=")).toBe(
+        "data:image/png;base64,iVBORw0KGgo="
+      );
       expect(
-        safeHttpsImageUrl("data:image/png;base64,iVBORw0KGgo=")
-      ).toBe("data:image/png;base64,iVBORw0KGgo=");
-      expect(safeHttpsImageUrl("http://insecure.example/icon.png")).toBeUndefined();
+        safeHttpsImageUrl("http://insecure.example/icon.png")
+      ).toBeUndefined();
       expect(safeHttpsImageUrl("https://127.0.0.1/icon.png")).toBeUndefined();
       expect(safeHttpsImageUrl("javascript:alert(1)")).toBeUndefined();
       expect(
@@ -454,7 +456,9 @@ describe("Security hardening regressions", () => {
       expect(useWalletStore().mnemonic).toBe("");
       // IndexedDB bearer proofs, pending token, and NUT-20 privKey must be scrubbed while locked
       expect(await cashuDb.proofs.count()).toBe(0);
-      expect((await cashuDb.ecashHistory.get("ecash-1"))?.token).toBeUndefined();
+      expect(
+        (await cashuDb.ecashHistory.get("ecash-1"))?.token
+      ).toBeUndefined();
       expect(
         (await cashuDb.paymentHistory.get("mint:q1"))?.privKey
       ).toBeUndefined();
@@ -523,7 +527,10 @@ describe("Security hardening regressions", () => {
         fee_reserve: 0,
       });
       await wallet.meltQuoteInvoiceDataBolt12();
-      expect(createMeltQuoteBolt12).toHaveBeenCalledWith("lno1test", 10_000_000);
+      expect(createMeltQuoteBolt12).toHaveBeenCalledWith(
+        "lno1test",
+        10_000_000
+      );
     });
 
     it("enforces sat unit in NWC make_invoice and get_balance, and encodes relays in connection URI", async () => {
@@ -569,7 +576,10 @@ describe("Security hardening regressions", () => {
       ).toThrow();
       expect(() => normalizeNpubCashBaseHost("https://127.0.0.1")).toThrow();
       expect(
-        validateRestoredLocalStorageEntry("cashu.npubcash.baseHost", "127.0.0.1")
+        validateRestoredLocalStorageEntry(
+          "cashu.npubcash.baseHost",
+          "127.0.0.1"
+        )
       ).toBe(false);
       expect(
         validateRestoredLocalStorageEntry(
@@ -581,7 +591,12 @@ describe("Security hardening regressions", () => {
         filterValidRestoredPaymentRows([
           { id: "ok", quote: "q1", amount: 10, mint: "https://mint.example" },
           { id: "bad", quote: "q2", amount: 10, mint: "javascript:alert(1)" },
-          { id: "nan", quote: "q3", amount: Number.NaN, mint: "https://mint.example" },
+          {
+            id: "nan",
+            quote: "q3",
+            amount: Number.NaN,
+            mint: "https://mint.example",
+          },
         ]).map((r) => r.id)
       ).toEqual(["ok"]);
       expect(
@@ -606,7 +621,9 @@ describe("Security hardening regressions", () => {
       p2pk.p2pkKeys = [];
       p2pk.generateKeypair();
       const ourKey = p2pk.p2pkKeys[0].publicKey;
-      const otherKey = "02" + "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+      const otherKey =
+        "02" +
+        "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
       const secret = JSON.stringify([
         "P2PK",
         {
@@ -619,7 +636,9 @@ describe("Security hardening regressions", () => {
         },
       ]);
       expect(
-        p2pk.isLockedToUs([{ secret, id: "00", amount: 1, C: "02", reserved: false }])
+        p2pk.isLockedToUs([
+          { secret, id: "00", amount: 1, C: "02", reserved: false },
+        ])
       ).toBe(false);
 
       expect(utilSplitAmount(2 ** 33)).toEqual([2 ** 33]);
@@ -826,10 +845,20 @@ describe("Security hardening regressions", () => {
       const mintsStore = useMintsStore();
       mintsStore.activeUnit = "sat";
       mintsStore.mints = [
-        { url: "https://from.example", keys: [], keysets: [{ id: "00aa", unit: "sat", active: true }] as any },
-        { url: "https://to.example", keys: [], keysets: [{ id: "00bb", unit: "sat", active: true }] as any },
+        {
+          url: "https://from.example",
+          keys: [],
+          keysets: [{ id: "00aa", unit: "sat", active: true }] as any,
+        },
+        {
+          url: "https://to.example",
+          keys: [],
+          keysets: [{ id: "00bb", unit: "sat", active: true }] as any,
+        },
       ];
-      const meltSpy = vi.spyOn(walletStore, "melt").mockResolvedValue({} as any);
+      const meltSpy = vi
+        .spyOn(walletStore, "melt")
+        .mockResolvedValue({} as any);
 
       // 1) Self-swap rejected
       await swapStore.mintAmountSwap({
