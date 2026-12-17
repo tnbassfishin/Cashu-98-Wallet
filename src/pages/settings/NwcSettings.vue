@@ -36,7 +36,13 @@
               outlined
               rounded
               dense
-              v-model.number="connection.allowanceLeft"
+              :min="0"
+              :max="maxNwcAllowance"
+              :step="1"
+              :model-value="connection.allowanceLeft"
+              @update:model-value="
+                updateConnectionAllowance(connection, $event)
+              "
               :label="
                 $t('Settings.nostr_wallet_connect.connection.allowance_label')
               "
@@ -102,6 +108,11 @@ export default defineComponent({
     SettingsSection,
     NWCDialog,
   },
+  data: function () {
+    return {
+      maxNwcAllowance: 2100000000000000,
+    };
+  },
   computed: {
     ...mapWritableState(useNWCStore, [
       "nwcEnabled",
@@ -135,6 +146,20 @@ export default defineComponent({
       "resetNWCConnection",
       "getConnectionString",
     ]),
+    updateConnectionAllowance: function (
+      connection: { allowanceLeft: number },
+      rawValue: string | number | null
+    ) {
+      const parsed = Number(rawValue);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        connection.allowanceLeft = 0;
+        return;
+      }
+      connection.allowanceLeft = Math.min(
+        Math.floor(parsed),
+        this.maxNwcAllowance
+      );
+    },
     confirmRevokeNWC: async function () {
       if (
         typeof window !== "undefined" &&

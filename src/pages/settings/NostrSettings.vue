@@ -36,7 +36,7 @@
           >
             <q-badge
               class="cursor-pointer tap-target q-mt-xs"
-              @click.stop="copyText(seedSignerPrivateKeyNsec)"
+              @click.stop="confirmCopyNsec"
               outline
               color="grey"
             >
@@ -351,6 +351,18 @@ export default defineComponent({
       "cancelCrawl",
       "resetWebOfTrust",
     ]),
+    confirmCopyNsec: function () {
+      if (!this.seedSignerPrivateKeyNsec) return;
+      if (
+        typeof window !== "undefined" &&
+        !window.confirm(
+          "Copy your Nostr private key (nsec) to the system clipboard? Any app with clipboard access can read it."
+        )
+      ) {
+        return;
+      }
+      this.copyText(this.seedSignerPrivateKeyNsec);
+    },
     handleSeedClick: async function () {
       await this.initWalletSeedPrivateKeySigner();
       await this.refreshNpubCashConnection();

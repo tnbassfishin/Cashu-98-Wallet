@@ -964,9 +964,10 @@ export const useVaultStore = defineStore("vault", {
 
       cachedVaultKey = null;
       cachedVaultSalt = null;
-      await clearPersistedVaultEnvelopes();
       this.enabled = false;
       this.locked = false;
+      await syncChain.catch(() => {});
+      await clearPersistedVaultEnvelopes();
 
       if (wasLocked && dexieWasScrubbed && payload.dexieSecrets) {
         await restoreDexieSecrets(payload.dexieSecrets);
@@ -974,12 +975,13 @@ export const useVaultStore = defineStore("vault", {
       await hydrateStoresFromSecrets(secretsToPersist, false);
     },
 
-    resetVaultStateForRestore(): Promise<void> {
+    async resetVaultStateForRestore(): Promise<void> {
       cachedVaultKey = null;
       cachedVaultSalt = null;
       this.enabled = false;
       this.locked = false;
-      return clearPersistedVaultEnvelopes();
+      await syncChain.catch(() => {});
+      await clearPersistedVaultEnvelopes();
     },
   },
 });

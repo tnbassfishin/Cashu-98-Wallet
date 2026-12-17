@@ -35,7 +35,6 @@ test("editing a mint rejects a duplicate URL", async ({ page }) => {
   await wallet.addMint(MINT_B_URL);
   await wallet.editMint(MINT_B_URL, "Duplicate", MINT_A_URL);
   const mints = JSON.parse((await wallet.stored("cashu.mints"))!);
-  test.fail(true, "UI-002: mint URL edits accept duplicates");
   expect(new Set(mints.map((mint: { url: string }) => mint.url)).size).toBe(2);
 });
 

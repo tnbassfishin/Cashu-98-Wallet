@@ -34,7 +34,7 @@
                 icon="content_copy"
                 color="primary"
                 data-testid="copy-seed"
-                @click="copyText(mnemonic)"
+                @click="confirmCopyMnemonic"
               ></q-btn>
             </template>
           </q-input>
@@ -101,9 +101,44 @@ export default defineComponent({
       }
     },
   },
+  mounted: function () {
+    if (typeof document !== "undefined") {
+      document.addEventListener(
+        "visibilitychange",
+        this.handleVisibilityChange
+      );
+    }
+  },
+  beforeUnmount: function () {
+    this.hideMnemonic = true;
+    if (typeof document !== "undefined") {
+      document.removeEventListener(
+        "visibilitychange",
+        this.handleVisibilityChange
+      );
+    }
+  },
   methods: {
+    handleVisibilityChange: function () {
+      if (typeof document !== "undefined" && document.hidden) {
+        this.hideMnemonic = true;
+      }
+    },
     toggleMnemonicVisibility: function () {
       this.hideMnemonic = !this.hideMnemonic;
+    },
+    confirmCopyMnemonic: function () {
+      if (!this.mnemonic) return;
+      if (
+        this.hideMnemonic &&
+        typeof window !== "undefined" &&
+        !window.confirm(
+          "Your recovery seed phrase is currently hidden. Copy it to the system clipboard anyway? Any app with clipboard access can read it."
+        )
+      ) {
+        return;
+      }
+      this.copyText(this.mnemonic);
     },
   },
 });

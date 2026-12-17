@@ -170,6 +170,10 @@ export const useProofsStore = defineStore("proofs", {
       if (keysets.length === 0) {
         throw new Error("No keysets found for proofs");
       }
+      const matchedKeysetIds = new Set(keysets.map((k) => k.id));
+      if (uniqueIds.some((id) => !matchedKeysetIds.has(id))) {
+        throw new Error("Proofs contain unknown keyset IDs");
+      }
       // mints that have any of the keyset.id
       const mints = mintStore.mints.filter((m) =>
         m.keysets.some((k) => uniqueIds.includes(k.id))

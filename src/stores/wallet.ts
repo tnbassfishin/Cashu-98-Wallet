@@ -6,6 +6,7 @@ import {
   MintClass,
   StoredMint,
   isValidVerifiedMintKeys,
+  MAX_KEYSETS_PER_MINT,
 } from "./mints";
 import { useLocalStorage } from "@vueuse/core";
 import { useProofsStore } from "./proofs";
@@ -98,8 +99,13 @@ import { date } from "quasar";
 // bip39 requires Buffer
 // import { Buffer } from 'buffer';
 // window.Buffer = Buffer;
-import { generateMnemonic, mnemonicToSeedSync } from "@scure/bip39";
+import {
+  generateMnemonic,
+  mnemonicToSeedSync,
+  validateMnemonic,
+} from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
+import { useVaultStore } from "./vault";
 import { useSettingsStore } from "./settings";
 import { usePriceStore } from "./price";
 import { usePaymentHistoryStore } from "./paymentHistory";
@@ -128,6 +134,16 @@ type Invoice = {
   memo: string;
   type?: PaymentMethod;
 };
+
+const MAX_BIP32_COUNTER = 0x7fffffff;
+
+function isVaultCurrentlyLocked(): boolean {
+  try {
+    return useVaultStore().locked;
+  } catch {
+    return false;
+  }
+}
 
 const activeSentTokenSubscriptions = new Map<string, () => void>();
 
@@ -345,7 +361,22 @@ export const useWalletStore = defineStore("wallet", {
       this.syncPaymentHistoryCache();
     },
     setMnemonicFromUser: function (mnemonic: string) {
-      this.mnemonic = mnemonic.trim().toLowerCase(); // normalize
+      const normalized = mnemonic.trim().toLowerCase().replace(/\s+/g, " ");
+      if (!validateMnemonic(normalized, wordlist)) {
+        throw new Error("Invalid BIP-39 mnemonic");
+      }
+      if (this.mnemonic !== normalized) {
+        this.keysetCounters = [];
+        this.sharedCounterSource = null;
+        import("./nostrMintBackup")
+          .then(({ useNostrMintBackupStore }) => {
+            try {
+              useNostrMintBackupStore().clearBackupKeys();
+            } catch {}
+          })
+          .catch(() => {});
+      }
+      this.mnemonic = normalized;
     },
     /**
      * Returns a fully initialised Wallet for the active mint.
@@ -412,6 +443,11 @@ export const useWalletStore = defineStore("wallet", {
       return this.sharedCounterSource;
     },
     syncCounterToStorage(keysetId: string, next: number) {
+      if (!Number.isSafeInteger(next) || next < 0 || next > MAX_BIP32_COUNTER) {
+        throw new RangeError(
+          `Keyset counter out of BIP-32 bounds: ${String(next)}`
+        );
+      }
       const entry = this.keysetCounters.find((c) => c.id === keysetId);
       if (entry) {
         entry.counter = Math.max(entry.counter, next);
@@ -423,7 +459,15 @@ export const useWalletStore = defineStore("wallet", {
       return this.keysetCounters.find((c) => c.id === id)?.counter ?? 0;
     },
     async increaseKeysetCounter(id: string, by: number) {
+      if (!Number.isSafeInteger(by) || by <= 0) {
+        throw new RangeError(`Invalid keyset counter increment: ${String(by)}`);
+      }
       const next = this.keysetCounter(id) + by;
+      if (!Number.isSafeInteger(next) || next > MAX_BIP32_COUNTER) {
+        throw new RangeError(
+          `Keyset counter would exceed BIP-32 limit: ${String(next)}`
+        );
+      }
       const src = this.getOrCreateCounterSource();
       await src.advanceToAtLeast(id, next);
       this.syncCounterToStorage(id, next);
@@ -435,6 +479,11 @@ export const useWalletStore = defineStore("wallet", {
     ): Wallet {
       const mints = useMintsStore();
       if (this.mnemonic == "") {
+        if (isVaultCurrentlyLocked()) {
+          throw new Error(
+            "Wallet is locked; unlock vault before accessing keys"
+          );
+        }
         this.mnemonic = generateMnemonic(wordlist);
       }
       const bip39seed = mnemonicToSeedSync(this.mnemonic);
@@ -465,20 +514,27 @@ export const useWalletStore = defineStore("wallet", {
           );
           return;
         }
-        const keysetById = new Map(keysets.map((k) => [k.id, k]));
-        const verifiedKeys = keys.filter((entry) =>
-          isValidVerifiedMintKeys(
-            entry,
-            keysetById.get(entry.id) ??
-              mint.keysets.find((k) => k.id === entry.id)
-          )
-        );
-        mint.keysets = [
+        const nextKeysets = [
           ...mint.keysets.filter((existing) =>
             keysets.every((updated) => updated.id !== existing.id)
           ),
           ...keysets,
         ];
+        if (nextKeysets.length > MAX_KEYSETS_PER_MINT) {
+          console.warn(
+            "Rejected keychain update exceeding max keyset count from mint:",
+            url
+          );
+          return;
+        }
+        const keysetById = new Map(keysets.map((k) => [k.id, k]));
+        const verifiedKeys = keys.filter((entry) => {
+          const meta =
+            keysetById.get(entry.id) ??
+            mint.keysets.find((k) => k.id === entry.id);
+          return Boolean(meta) && isValidVerifiedMintKeys(entry, meta);
+        });
+        mint.keysets = nextKeysets;
         mint.keys = [
           ...mint.keys.filter((existing) =>
             verifiedKeys.every((updated) => updated.id !== existing.id)
@@ -2120,207 +2176,232 @@ export const useWalletStore = defineStore("wallet", {
       }
     },
     lnurlPaySecond: async function () {
-      const mintStore = useMintsStore();
-      const amount = this.payInvoiceData.input.amount;
-      if (amount == null || !Number.isFinite(amount) || amount <= 0) {
-        notifyError(
-          this.t("wallet.notifications.no_amount"),
-          this.t("wallet.notifications.lnurl_error")
-        );
+      if (this.payInvoiceData.blocking) {
         return;
       }
-      if (this.payInvoiceData.lnurlpay == null) {
-        notifyError(
-          this.t("wallet.notifications.no_lnurl_data"),
-          this.t("wallet.notifications.lnurl_error")
-        );
-        return;
-      }
-      if (this.payInvoiceData.lnurlpay.tag !== "payRequest") {
-        return;
-      }
-
-      const unit = mintStore.activeUnit;
-      let expectedAmountMsat: number;
-      if (
-        this.payInvoiceData.lnurlpay.minSendable > 0 &&
-        this.payInvoiceData.lnurlpay.minSendable ===
-          this.payInvoiceData.lnurlpay.maxSendable
-      ) {
-        expectedAmountMsat = Math.round(
-          this.payInvoiceData.lnurlpay.minSendable
-        );
-      } else if (unit === "msat") {
-        expectedAmountMsat = Math.round(amount);
-      } else if (unit === "sat") {
-        expectedAmountMsat = Math.round(amount * 1000);
-      } else if (unit === "usd" || unit === "eur") {
-        const prices = usePriceStore().bitcoinPrices;
-        const rate = Number(
-          prices[unit.toUpperCase()] ?? prices[unit.toLowerCase()]
-        );
-        if (!Number.isFinite(rate) || rate <= 0) {
+      this.payInvoiceData.blocking = true;
+      try {
+        const mintStore = useMintsStore();
+        const amount = this.payInvoiceData.input.amount;
+        if (amount == null || !Number.isFinite(amount) || amount <= 0) {
           notifyError(
-            this.t("wallet.notifications.no_price_data"),
+            this.t("wallet.notifications.no_amount"),
             this.t("wallet.notifications.lnurl_error")
           );
           return;
         }
-        const satPrice = 1 / (rate / 1e8);
-        expectedAmountMsat = Math.floor(amount * satPrice) * 1000;
-      } else {
-        notifyError(
-          this.t("wallet.notifications.invalid_lnurl"),
-          this.t("wallet.notifications.lnurl_error")
-        );
-        return;
-      }
-      if (
-        !Number.isFinite(expectedAmountMsat) ||
-        expectedAmountMsat <= 0 ||
-        this.payInvoiceData.lnurlpay.minSendable > expectedAmountMsat ||
-        this.payInvoiceData.lnurlpay.maxSendable < expectedAmountMsat
-      ) {
-        notifyError(
-          this.t("wallet.notifications.invalid_lnurl"),
-          this.t("wallet.notifications.lnurl_error")
-        );
-        return;
-      }
-
-      let callbackUrl: URL;
-      try {
-        callbackUrl = assertSafeHttpsUrl(
-          this.payInvoiceData.lnurlpay.callback,
-          { allowOnionHttp: true, disallowPrivateHosts: true }
-        );
-      } catch {
-        notifyError(
-          this.t("wallet.notifications.invalid_lnurl"),
-          this.t("wallet.notifications.lnurl_error")
-        );
-        return;
-      }
-      callbackUrl.searchParams.set("amount", String(expectedAmountMsat));
-
-      let data: any;
-      try {
-        const resp = await fetch(callbackUrl.toString(), {
-          headers: { Accept: "application/json" },
-          redirect: "error",
-        });
-        if (!resp.ok) {
-          throw new Error(`LNURL callback error: ${resp.status}`);
-        }
-        data = await resp.json();
-      } catch (error: any) {
-        notifyError(
-          error?.message || this.t("wallet.notifications.invalid_lnurl"),
-          this.t("wallet.notifications.lnurl_error")
-        );
-        return;
-      }
-      // check http error
-      if (data.status == "ERROR") {
-        notifyError(data.reason, this.t("wallet.notifications.lnurl_error"));
-        return;
-      }
-      const pr = typeof data?.pr === "string" ? data.pr.trim() : "";
-      const prLower = pr.toLowerCase();
-      if (
-        !pr ||
-        !(
-          prLower.startsWith("lnbc") ||
-          prLower.startsWith("lntb") ||
-          prLower.startsWith("lntbs") ||
-          prLower.startsWith("lnbcrt")
-        )
-      ) {
-        notifyError(
-          "LNURL server did not return a valid BOLT11 invoice",
-          this.t("wallet.notifications.lnurl_error")
-        );
-        return;
-      }
-
-      // LUD-06 verification: verify decoded BOLT11 amount & description_hash
-      let decodedInvoice: any;
-      try {
-        decodedInvoice = bolt11Decoder.decode(pr);
-      } catch {
-        notifyError(
-          "LNURL server returned a malformed BOLT11 invoice",
-          this.t("wallet.notifications.lnurl_error")
-        );
-        return;
-      }
-      const amountSection = decodedInvoice.sections?.find(
-        (s: any) => s.name === "amount"
-      );
-      const invoiceAmountMsat = amountSection
-        ? parseInt(amountSection.value, 10)
-        : NaN;
-      if (invoiceAmountMsat !== expectedAmountMsat) {
-        notifyError(
-          "LNURL invoice amount does not match requested amount",
-          this.t("wallet.notifications.lnurl_error")
-        );
-        return;
-      }
-      // LUD-06 verification: description_hash is mandatory and MUST equal sha256(metadata)
-      const descHashSection = decodedInvoice.sections?.find(
-        (s: any) => s.name === "description_hash"
-      );
-      if (
-        typeof this.payInvoiceData.lnurlpay.metadata !== "string" ||
-        !this.payInvoiceData.lnurlpay.metadata.length ||
-        !descHashSection ||
-        typeof descHashSection.value !== "string"
-      ) {
-        notifyError(
-          "LNURL invoice is missing required description hash",
-          this.t("wallet.notifications.lnurl_error")
-        );
-        return;
-      }
-      const expectedHash = bytesToHex(
-        sha256(new TextEncoder().encode(this.payInvoiceData.lnurlpay.metadata))
-      );
-      if (descHashSection.value.toLowerCase() !== expectedHash.toLowerCase()) {
-        notifyError(
-          "LNURL invoice description hash mismatch",
-          this.t("wallet.notifications.lnurl_error")
-        );
-        return;
-      }
-      // Reject already-expired BOLT11 invoices from LNURL servers
-      const timestampSection = decodedInvoice.sections?.find(
-        (s: any) => s.name === "timestamp"
-      );
-      const expirySection = decodedInvoice.sections?.find(
-        (s: any) => s.name === "expiry"
-      );
-      if (timestampSection && Number.isFinite(Number(timestampSection.value))) {
-        const ts = Number(timestampSection.value);
-        const parsedExpiry = Number(expirySection?.value);
-        const expiry =
-          expirySection && Number.isFinite(parsedExpiry) && parsedExpiry >= 0
-            ? parsedExpiry
-            : 3600;
-        if (Math.floor(Date.now() / 1000) > ts + expiry) {
+        if (this.payInvoiceData.lnurlpay == null) {
           notifyError(
-            "LNURL server returned an expired invoice",
+            this.t("wallet.notifications.no_lnurl_data"),
             this.t("wallet.notifications.lnurl_error")
           );
           return;
         }
-      }
+        if (this.payInvoiceData.lnurlpay.tag !== "payRequest") {
+          return;
+        }
 
-      this.payInvoiceData.input.request = pr;
-      await this.handleBolt11InvoiceBolt11();
+        const unit = mintStore.activeUnit;
+        let expectedAmountMsat: number;
+        if (
+          this.payInvoiceData.lnurlpay.minSendable > 0 &&
+          this.payInvoiceData.lnurlpay.minSendable ===
+            this.payInvoiceData.lnurlpay.maxSendable
+        ) {
+          expectedAmountMsat = Math.round(
+            this.payInvoiceData.lnurlpay.minSendable
+          );
+        } else if (unit === "msat") {
+          expectedAmountMsat = Math.round(amount);
+        } else if (unit === "sat") {
+          expectedAmountMsat = Math.round(amount * 1000);
+        } else if (unit === "usd" || unit === "eur") {
+          const prices = usePriceStore().bitcoinPrices;
+          const rate = Number(
+            prices[unit.toUpperCase()] ?? prices[unit.toLowerCase()]
+          );
+          if (!Number.isFinite(rate) || rate <= 0) {
+            notifyError(
+              this.t("wallet.notifications.no_price_data"),
+              this.t("wallet.notifications.lnurl_error")
+            );
+            return;
+          }
+          const satPrice = 1 / (rate / 1e8);
+          expectedAmountMsat = Math.floor(amount * satPrice) * 1000;
+        } else {
+          notifyError(
+            this.t("wallet.notifications.invalid_lnurl"),
+            this.t("wallet.notifications.lnurl_error")
+          );
+          return;
+        }
+        if (
+          !Number.isSafeInteger(expectedAmountMsat) ||
+          expectedAmountMsat <= 0 ||
+          this.payInvoiceData.lnurlpay.minSendable > expectedAmountMsat ||
+          this.payInvoiceData.lnurlpay.maxSendable < expectedAmountMsat
+        ) {
+          notifyError(
+            this.t("wallet.notifications.invalid_lnurl"),
+            this.t("wallet.notifications.lnurl_error")
+          );
+          return;
+        }
+
+        let callbackUrl: URL;
+        try {
+          callbackUrl = assertSafeHttpsUrl(
+            this.payInvoiceData.lnurlpay.callback,
+            { allowOnionHttp: true, disallowPrivateHosts: true }
+          );
+        } catch {
+          notifyError(
+            this.t("wallet.notifications.invalid_lnurl"),
+            this.t("wallet.notifications.lnurl_error")
+          );
+          return;
+        }
+        callbackUrl.searchParams.set("amount", String(expectedAmountMsat));
+
+        let data: any;
+        try {
+          const resp = await fetch(callbackUrl.toString(), {
+            headers: { Accept: "application/json" },
+            redirect: "error",
+          });
+          if (!resp.ok) {
+            throw new Error(`LNURL callback error: ${resp.status}`);
+          }
+          data = await resp.json();
+        } catch (error: any) {
+          notifyError(
+            error?.message || this.t("wallet.notifications.invalid_lnurl"),
+            this.t("wallet.notifications.lnurl_error")
+          );
+          return;
+        }
+        if (!data || typeof data !== "object") {
+          notifyError(
+            this.t("wallet.notifications.invalid_lnurl"),
+            this.t("wallet.notifications.lnurl_error")
+          );
+          return;
+        }
+        // check http error
+        if (data.status == "ERROR") {
+          notifyError(data.reason, this.t("wallet.notifications.lnurl_error"));
+          return;
+        }
+        const pr = typeof data?.pr === "string" ? data.pr.trim() : "";
+        const prLower = pr.toLowerCase();
+        if (
+          !pr ||
+          !(
+            prLower.startsWith("lnbc") ||
+            prLower.startsWith("lntb") ||
+            prLower.startsWith("lntbs") ||
+            prLower.startsWith("lnbcrt")
+          )
+        ) {
+          notifyError(
+            "LNURL server did not return a valid BOLT11 invoice",
+            this.t("wallet.notifications.lnurl_error")
+          );
+          return;
+        }
+
+        // LUD-06 verification: verify decoded BOLT11 amount & description_hash
+        let decodedInvoice: any;
+        try {
+          decodedInvoice = bolt11Decoder.decode(pr);
+        } catch {
+          notifyError(
+            "LNURL server returned a malformed BOLT11 invoice",
+            this.t("wallet.notifications.lnurl_error")
+          );
+          return;
+        }
+        const amountSection = decodedInvoice.sections?.find(
+          (s: any) => s.name === "amount"
+        );
+        const invoiceAmountMsat = amountSection
+          ? parseInt(amountSection.value, 10)
+          : NaN;
+        if (invoiceAmountMsat !== expectedAmountMsat) {
+          notifyError(
+            "LNURL invoice amount does not match requested amount",
+            this.t("wallet.notifications.lnurl_error")
+          );
+          return;
+        }
+        // LUD-06 verification: description_hash is mandatory and MUST equal sha256(metadata)
+        const descHashSection = decodedInvoice.sections?.find(
+          (s: any) => s.name === "description_hash"
+        );
+        if (
+          typeof this.payInvoiceData.lnurlpay.metadata !== "string" ||
+          !this.payInvoiceData.lnurlpay.metadata.length ||
+          !descHashSection ||
+          typeof descHashSection.value !== "string"
+        ) {
+          notifyError(
+            "LNURL invoice is missing required description hash",
+            this.t("wallet.notifications.lnurl_error")
+          );
+          return;
+        }
+        const expectedHash = bytesToHex(
+          sha256(
+            new TextEncoder().encode(this.payInvoiceData.lnurlpay.metadata)
+          )
+        );
+        if (
+          descHashSection.value.toLowerCase() !== expectedHash.toLowerCase()
+        ) {
+          notifyError(
+            "LNURL invoice description hash mismatch",
+            this.t("wallet.notifications.lnurl_error")
+          );
+          return;
+        }
+        // Reject already-expired BOLT11 invoices from LNURL servers
+        const timestampSection = decodedInvoice.sections?.find(
+          (s: any) => s.name === "timestamp"
+        );
+        const expirySection = decodedInvoice.sections?.find(
+          (s: any) => s.name === "expiry"
+        );
+        if (
+          timestampSection &&
+          Number.isFinite(Number(timestampSection.value))
+        ) {
+          const ts = Number(timestampSection.value);
+          const parsedExpiry = Number(expirySection?.value);
+          const expiry =
+            expirySection && Number.isFinite(parsedExpiry) && parsedExpiry >= 0
+              ? parsedExpiry
+              : 3600;
+          if (Math.floor(Date.now() / 1000) > ts + expiry) {
+            notifyError(
+              "LNURL server returned an expired invoice",
+              this.t("wallet.notifications.lnurl_error")
+            );
+            return;
+          }
+        }
+
+        this.payInvoiceData.input.request = pr;
+        await this.handleBolt11InvoiceBolt11();
+      } finally {
+        this.payInvoiceData.blocking = false;
+      }
     },
     initializeMnemonic: function () {
       if (this.mnemonic == "") {
+        if (isVaultCurrentlyLocked()) {
+          return "";
+        }
         this.mnemonic = generateMnemonic(wordlist);
       }
       return this.mnemonic;
@@ -2331,12 +2412,15 @@ export const useWalletStore = defineStore("wallet", {
       notifyUser = true
     ) {
       if (error?.message?.includes("outputs have already been signed")) {
+        const next = this.keysetCounter(keysetId) + 10;
+        if (!Number.isSafeInteger(next) || next > MAX_BIP32_COUNTER) {
+          return false;
+        }
         if (notifyUser) {
           console.warn(
             `[wallet] outputs already signed for keyset ${keysetId}, advancing counter and trying again`
           );
         }
-        const next = this.keysetCounter(keysetId) + 10;
         await this.getOrCreateCounterSource().advanceToAtLeast(keysetId, next);
         this.syncCounterToStorage(keysetId, next);
         if (notifyUser) {
