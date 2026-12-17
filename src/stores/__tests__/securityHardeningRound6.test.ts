@@ -576,4 +576,74 @@ describe("Multi-Model Security Hardening Round 6", () => {
     expect(vault.enabled).toBe(false);
     expect(localStorage.getItem(VAULT_ENABLED_KEY)).toBeNull();
   });
+
+  it("skips startup Dexie scrub in a locked tab when another unlocked tab holds the Web Lock", async () => {
+    localStorage.setItem(
+      "cashu.mnemonic",
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    );
+    await cashuDb.proofs.put({
+      id: "00ee",
+      amount: 42,
+      secret: "cross-tab-proof",
+      C: "02" + "55".repeat(32),
+      reserved: false,
+    } as any);
+
+    const vault = useVaultStore();
+    await vault.enableVault("round13-cross-tab");
+    await vault.lockVault();
+    // Simulate Tab 1 currently unlocked (Dexie populated, envelope fresh, not scrubbed)
+    await vault.unlockVault("round13-cross-tab");
+    expect(await cashuDb.proofs.count()).toBe(1);
+    expect(localStorage.getItem(VAULT_ENVELOPE_FRESH_KEY)).toBe("true");
+    expect(localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY)).toBeNull();
+
+    // Simulate Tab 2 booting locked (no cachedVaultKey in its realm -> simulate by
+    // mocking navigator.locks where another tab holds the shared lock, so exclusive
+    // ifAvailable returns null).
+    const origLocks = (navigator as any).locks;
+    const mockRequest = vi.fn(
+      async (_name: string, options: any, cb: (lock: any) => Promise<void>) => {
+        if (options?.ifAvailable) {
+          return cb(null);
+        }
+        return cb({ name: _name, mode: options?.mode });
+      }
+    );
+    Object.defineProperty(navigator, "locks", {
+      value: { request: mockRequest },
+      configurable: true,
+    });
+    try {
+      // Lock Tab 1's key locally without scrubbing to simulate Tab 2's fresh realm
+      await vault.lockVault();
+      // Re-populate proof and clear scrubbed flag as if Tab 1 is still unlocked
+      await cashuDb.proofs.put({
+        id: "00ee",
+        amount: 42,
+        secret: "cross-tab-proof",
+        C: "02" + "55".repeat(32),
+        reserved: false,
+      } as any);
+      localStorage.removeItem(VAULT_DEXIE_SCRUBBED_KEY);
+      await cashuDb.vault.put({ id: "meta", dexieScrubbed: false });
+
+      // Mount fresh Pinia store (simulating Tab 2 startup)
+      setActivePinia(createPinia());
+      const tab2Vault = useVaultStore();
+      expect(tab2Vault.enabled).toBe(true);
+      expect(tab2Vault.locked).toBe(true);
+      await new Promise((r) => setTimeout(r, 25));
+
+      expect(mockRequest).toHaveBeenCalled();
+      expect(await cashuDb.proofs.count()).toBe(1);
+      expect(localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY)).toBeNull();
+    } finally {
+      Object.defineProperty(navigator, "locks", {
+        value: origLocks,
+        configurable: true,
+      });
+    }
+  });
 });

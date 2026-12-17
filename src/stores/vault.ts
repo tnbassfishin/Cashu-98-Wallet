@@ -37,6 +37,7 @@ export const VAULT_DEXIE_RESTORING_KEY = "cashu.vault.dexieRestoring";
 
 const VAULT_FORMAT = "cashu-encrypted-vault";
 const VAULT_VERSION = 3;
+const VAULT_SESSION_LOCK_NAME = "cashu-vault-unlocked-session";
 const MAX_LOCALSTORAGE_ENVELOPE_CHARS = 2_000_000;
 const VAULT_PBKDF2_ITERATIONS = 600_000;
 const MIN_VAULT_PBKDF2_ITERATIONS = 100_000;
@@ -110,14 +111,99 @@ let lifecycleChain: Promise<void> = Promise.resolve();
 let vaultLifecycleEpoch = 0;
 let pagehideEpoch = 0;
 let activeScrubPromise: Promise<void> | null = null;
+let activeStartupScrubProbe: Promise<void> | null = null;
+let sessionLockGeneration = 0;
+let releaseSessionLock: (() => void) | null = null;
 let lastObservedProtectedSecretsJson = "";
 let lastKnownVaultRevision = 0;
 
+function acquireUnlockedSessionLock(): void {
+  if (releaseSessionLock) return;
+  if (
+    typeof navigator === "undefined" ||
+    typeof navigator.locks?.request !== "function"
+  ) {
+    return;
+  }
+  const gen = ++sessionLockGeneration;
+  void navigator.locks
+    .request(
+      VAULT_SESSION_LOCK_NAME,
+      { mode: "shared" },
+      () =>
+        new Promise<void>((resolve) => {
+          if (gen !== sessionLockGeneration) {
+            resolve();
+            return;
+          }
+          releaseSessionLock = () => {
+            releaseSessionLock = null;
+            resolve();
+          };
+        })
+    )
+    .catch(() => {});
+}
+
+function releaseUnlockedSessionLock(): void {
+  sessionLockGeneration += 1;
+  if (releaseSessionLock) {
+    const release = releaseSessionLock;
+    releaseSessionLock = null;
+    release();
+  }
+}
+
+function scheduleStartupDexieScrub(): void {
+  if (
+    typeof navigator === "undefined" ||
+    typeof navigator.locks?.request !== "function"
+  ) {
+    void scrubDexieSecrets(true);
+    return;
+  }
+  const probe = navigator.locks
+    .request(
+      VAULT_SESSION_LOCK_NAME,
+      { mode: "exclusive", ifAvailable: true },
+      async (lock) => {
+        if (!lock) {
+          // Another active tab currently holds the unlocked vault session lock;
+          // do not scrub shared IndexedDB proofs out from under that tab.
+          return;
+        }
+        if (
+          !cachedVaultKey &&
+          typeof localStorage !== "undefined" &&
+          localStorage.getItem(VAULT_ENABLED_KEY) === "true" &&
+          localStorage.getItem(VAULT_ENVELOPE_FRESH_KEY) === "true" &&
+          (localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY) !== "true" ||
+            localStorage.getItem(VAULT_DEXIE_RESTORING_KEY) === "true")
+        ) {
+          await scrubDexieSecrets(true);
+        }
+      }
+    )
+    .catch(() => {})
+    .finally(() => {
+      if (activeStartupScrubProbe === probe) {
+        activeStartupScrubProbe = null;
+      }
+    });
+  activeStartupScrubProbe = probe;
+}
+
 async function drainActiveScrubs(): Promise<void> {
-  while (activeScrubPromise) {
+  while (activeStartupScrubProbe || activeScrubPromise) {
+    const probe = activeStartupScrubProbe;
+    if (probe) {
+      await probe.catch(() => {});
+    }
     const current = activeScrubPromise;
-    await current.catch(() => {});
-    if (activeScrubPromise === current) {
+    if (current) {
+      await current.catch(() => {});
+    }
+    if (activeStartupScrubProbe === probe && activeScrubPromise === current) {
       break;
     }
   }
@@ -888,6 +974,7 @@ export async function prepareForWalletWipe(): Promise<void> {
   vaultLifecycleEpoch += 1;
   pagehideEpoch += 1;
   suppressReactiveSync = true;
+  releaseUnlockedSessionLock();
   cachedVaultKey = null;
   cachedVaultSalt = null;
   try {
@@ -899,6 +986,7 @@ export async function prepareForWalletWipe(): Promise<void> {
   try {
     await drainActiveScrubs();
   } catch {}
+  releaseUnlockedSessionLock();
   cachedVaultKey = null;
   cachedVaultSalt = null;
   try {
@@ -1003,7 +1091,7 @@ export const useVaultStore = defineStore("vault", {
         (localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY) !== "true" ||
           localStorage.getItem(VAULT_DEXIE_RESTORING_KEY) === "true")
       ) {
-        void scrubDexieSecrets(true);
+        scheduleStartupDexieScrub();
       }
     }
     return {
@@ -1039,6 +1127,16 @@ export const useVaultStore = defineStore("vault", {
         if (currentJson === lastObservedProtectedSecretsJson) return;
         lastObservedProtectedSecretsJson = currentJson;
         markVaultEnvelopeDirty();
+        // Scrub VueUse-flushed plaintext on the immediate next microtask even if
+        // syncChain is currently busy awaiting IndexedDB or WebCrypto.
+        void Promise.resolve().then(() => {
+          if (
+            typeof localStorage !== "undefined" &&
+            localStorage.getItem(VAULT_ENABLED_KEY) === "true"
+          ) {
+            scrubPlaintextSecretsFromStorage();
+          }
+        });
         // Re-encrypt immediately and scrub any plaintext flushed by VueUse watchers
         void this.syncVault().catch(() => {});
       };
@@ -1118,6 +1216,7 @@ export const useVaultStore = defineStore("vault", {
           })();
         if (isVaultEnabled) {
           vaultLifecycleEpoch += 1;
+          releaseUnlockedSessionLock();
           cachedVaultKey = null;
           cachedVaultSalt = null;
           try {
@@ -1236,8 +1335,6 @@ export const useVaultStore = defineStore("vault", {
             return;
           }
           bindActiveVaultStore(this);
-          vaultLifecycleEpoch += 1;
-          const enableEpoch = vaultLifecycleEpoch;
           try {
             localStorage.setItem(VAULT_ENABLED_KEY, "true");
           } catch (quotaError) {
@@ -1249,6 +1346,13 @@ export const useVaultStore = defineStore("vault", {
                 (await cashuDb.vault.get("primary"))?.envelope
               );
             } catch {}
+            if (
+              pagehideEpoch !== startPagehideEpoch ||
+              vaultLifecycleEpoch !== startLifecycleEpoch
+            ) {
+              await clearPersistedVaultEnvelopes();
+              return;
+            }
             if (dexieBackedUp) {
               try {
                 localStorage.removeItem(VAULT_ENVELOPE_KEY);
@@ -1263,11 +1367,14 @@ export const useVaultStore = defineStore("vault", {
               throw quotaError;
             }
           }
+          vaultLifecycleEpoch += 1;
+          const enableEpoch = vaultLifecycleEpoch;
           cachedVaultKey = key;
           cachedVaultSalt = saltB64;
           cachedVaultIterations = VAULT_PBKDF2_ITERATIONS;
           this.enabled = true;
           this.locked = false;
+          acquireUnlockedSessionLock();
           // Merge any live Pinia updates that occurred during async crypto/IDB so
           // we never roll back live state, then scrub plaintext localStorage.
           const mergedSecrets = {
@@ -1284,11 +1391,16 @@ export const useVaultStore = defineStore("vault", {
             markVaultEnvelopeDirty();
           }
           await hydrateStoresFromSecrets(mergedSecrets, true);
-          if (cachedVaultKey !== key || vaultLifecycleEpoch !== enableEpoch) {
+          if (
+            cachedVaultKey !== key ||
+            pagehideEpoch !== startPagehideEpoch ||
+            vaultLifecycleEpoch !== enableEpoch
+          ) {
             if (cachedVaultKey === key) {
               cachedVaultKey = null;
               cachedVaultSalt = null;
             }
+            releaseUnlockedSessionLock();
             clearInMemorySecrets();
             await Promise.resolve();
             scrubPlaintextSecretsFromStorage();
@@ -1311,6 +1423,16 @@ export const useVaultStore = defineStore("vault", {
     },
 
     async syncVault(): Promise<void> {
+      // Scrub VueUse-flushed plaintext immediately on the next microtask even if
+      // this sync queues behind an in-flight syncChain operation.
+      void Promise.resolve().then(() => {
+        if (
+          typeof localStorage !== "undefined" &&
+          localStorage.getItem(VAULT_ENABLED_KEY) === "true"
+        ) {
+          scrubPlaintextSecretsFromStorage();
+        }
+      });
       const run = async () => {
         const key = cachedVaultKey;
         const salt = cachedVaultSalt;
@@ -1453,6 +1575,7 @@ export const useVaultStore = defineStore("vault", {
           ) {
             return;
           }
+          releaseUnlockedSessionLock();
           cachedVaultKey = null;
           cachedVaultSalt = null;
           clearInMemorySecrets();
@@ -1624,6 +1747,7 @@ export const useVaultStore = defineStore("vault", {
         }
         this.enabled = true;
         this.locked = false;
+        acquireUnlockedSessionLock();
         lastObservedProtectedSecretsJson = JSON.stringify(
           collectLiveLocalStorageSecrets(true)
         );
@@ -1871,6 +1995,7 @@ export const useVaultStore = defineStore("vault", {
           // Synchronously commit vault disablement before hydrating plaintext stores
           // or deleting envelopes so a late pagehide cannot start a new Dexie scrub.
           vaultLifecycleEpoch += 1;
+          releaseUnlockedSessionLock();
           cachedVaultKey = null;
           cachedVaultSalt = null;
           this.enabled = false;
@@ -1906,6 +2031,7 @@ export const useVaultStore = defineStore("vault", {
     async resetVaultStateForRestore(): Promise<void> {
       return runSerializedLifecycle(async () => {
         vaultLifecycleEpoch += 1;
+        releaseUnlockedSessionLock();
         cachedVaultKey = null;
         cachedVaultSalt = null;
         this.enabled = false;
