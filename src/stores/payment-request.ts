@@ -350,10 +350,8 @@ export const usePRStore = defineStore("payment-request", {
         .filter((t): t is HistoryToken => !!t);
     },
     async decodePaymentRequest(pr: string) {
-      console.log("decodePaymentRequest", pr);
       const request: PaymentRequest = decodePaymentRequest(pr);
       this.getPaymentRequestTransport(request);
-      console.log("decodePaymentRequest", request);
       const mintsStore = useMintsStore();
       // switch to a listed mint unless the active one is listed already
       if (

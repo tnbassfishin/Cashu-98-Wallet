@@ -8,6 +8,5 @@
     "default_icon": "32.png",
     "default_popup": "embedder.html",
     "default_title": "Cashu.me"
-  },
-  "permissions": ["unlimitedStorage", "storage"]
+  }
 }

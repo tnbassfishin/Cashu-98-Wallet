@@ -34,6 +34,7 @@
         v-ripple
         tag="a"
         target="_blank"
+        rel="noopener noreferrer"
         :href="link.link"
         class="settings-menu-item"
       >

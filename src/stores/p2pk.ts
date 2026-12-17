@@ -82,25 +82,39 @@ export const useP2PKStore = defineStore("p2pk", {
       }
       return isValidCompressedSecp256k1Pubkey(key);
     },
-    setPrivateKeyUsed: function (key: string) {
-      const thisKeys = this.p2pkKeys.filter((k) => k.privateKey == key);
-      if (thisKeys.length) {
-        thisKeys[0].used = true;
-        thisKeys[0].usedCount += 1;
+    setPrivateKeyUsed: function (key: string | string[]) {
+      const keysToMark = Array.isArray(key) ? key : [key];
+      for (const candidate of keysToMark) {
+        if (!candidate) continue;
+        const thisKeys = this.p2pkKeys.filter((k) => k.privateKey == candidate);
+        if (thisKeys.length) {
+          thisKeys[0].used = true;
+          thisKeys[0].usedCount += 1;
+        }
       }
     },
     showKeyDetails: function (key: string) {
       const thisKeys = this.p2pkKeys.filter((k) => k.publicKey == key);
       if (thisKeys.length) {
-        this.showP2PKData = JSON.parse(JSON.stringify(thisKeys[0]));
+        // Never expose privateKey in dialog UI state (P2PKDialog only renders publicKey/used)
+        this.showP2PKData = {
+          publicKey: thisKeys[0].publicKey,
+          privateKey: "",
+          used: thisKeys[0].used,
+          usedCount: thisKeys[0].usedCount,
+        };
         this.showP2PKDialog = true;
       }
     },
     showLastKey: function () {
       if (this.p2pkKeys.length) {
-        this.showP2PKData = JSON.parse(
-          JSON.stringify(this.p2pkKeys[this.p2pkKeys.length - 1])
-        );
+        const last = this.p2pkKeys[this.p2pkKeys.length - 1];
+        this.showP2PKData = {
+          publicKey: last.publicKey,
+          privateKey: "",
+          used: last.used,
+          usedCount: last.usedCount,
+        };
         this.showP2PKDialog = true;
       }
     },
@@ -280,7 +294,29 @@ export const useP2PKStore = defineStore("p2pk", {
                 locktime <= now &&
                 refundKeys.some((rk: unknown) => sameXOnlyKey(rk, pubkey));
 
-              if (!spendingViaExpiredRefund) {
+              if (spendingViaExpiredRefund) {
+                const nSigsRefundTag =
+                  Array.isArray(tags) &&
+                  tags.find(
+                    (t: any) => Array.isArray(t) && t[0] === "n_sigs_refund"
+                  );
+                const nSigsRefund =
+                  nSigsRefundTag &&
+                  /^\d+$/.test(String(nSigsRefundTag[1] ?? "").trim())
+                    ? parseInt(String(nSigsRefundTag[1]).trim(), 10)
+                    : 1;
+                if (nSigsRefund > 1) {
+                  const ownedRefundX = new Set<string>();
+                  for (const rk of refundKeys) {
+                    if (this.haveThisKey(rk)) {
+                      ownedRefundX.add(xOnly(rk));
+                    }
+                  }
+                  if (ownedRefundX.size < nSigsRefund) {
+                    return false;
+                  }
+                }
+              } else {
                 const nSigsTag =
                   Array.isArray(tags) &&
                   tags.find((t: any) => Array.isArray(t) && t[0] === "n_sigs");
@@ -317,26 +353,65 @@ export const useP2PKStore = defineStore("p2pk", {
       }
       return sawLockedProof;
     },
+    getPrivateKeysForP2PKEncodedToken: async function (
+      encodedToken: string,
+      options: { allowUntrustedMintFetch?: boolean } = {}
+    ): Promise<string[]> {
+      const decodedToken = await token.decodeFull(encodedToken, options);
+      if (!decodedToken) {
+        return [];
+      }
+      const proofs = token.getProofs(decodedToken);
+      if (!this.isLocked(proofs) || !this.isLockedToUs(proofs)) {
+        return [];
+      }
+
+      const privkeys = new Set<string>();
+      for (const proof of proofs) {
+        const pubkey = this.getSecretP2PKPubkey(proof.secret, proof.witness);
+        const primaryKey = pubkey ? this.findKey(pubkey) : undefined;
+        if (primaryKey) privkeys.add(primaryKey.privateKey);
+
+        try {
+          const secretObject = JSON.parse(proof.secret);
+          if (
+            Array.isArray(secretObject) &&
+            secretObject[0] === "P2PK" &&
+            secretObject[1]
+          ) {
+            const { data, tags } = secretObject[1];
+            const candidates: unknown[] = [data];
+            if (Array.isArray(tags)) {
+              for (const tag of tags) {
+                if (
+                  Array.isArray(tag) &&
+                  (tag[0] === "pubkeys" || tag[0] === "refund") &&
+                  tag.length > 1
+                ) {
+                  candidates.push(...tag.slice(1));
+                }
+              }
+            }
+            for (const candidate of candidates) {
+              if (typeof candidate === "string") {
+                const owned = this.findKey(candidate);
+                if (owned) privkeys.add(owned.privateKey);
+              }
+            }
+          }
+        } catch {}
+      }
+      return Array.from(privkeys);
+    },
     getPrivateKeyForP2PKEncodedToken: async function (
       encodedToken: string,
       options: { allowUntrustedMintFetch?: boolean } = {}
     ): Promise<string> {
-      const decodedToken = await token.decodeFull(encodedToken, options);
-      if (!decodedToken) {
-        return "";
-      }
-      const proofs = token.getProofs(decodedToken);
-      if (!this.isLocked(proofs) || !this.isLockedToUs(proofs)) {
-        return "";
-      }
-
-      for (const proof of proofs) {
-        const pubkey = this.getSecretP2PKPubkey(proof.secret, proof.witness);
-        const key = pubkey ? this.findKey(pubkey) : undefined;
-        // NOTE: we assume all tokens are locked to the same key here!
-        if (key) return key.privateKey;
-      }
-      return "";
+      const keys = await this.getPrivateKeysForP2PKEncodedToken(
+        encodedToken,
+        options
+      );
+      return keys[0] ?? "";
     },
   },
 });

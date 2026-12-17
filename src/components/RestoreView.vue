@@ -418,7 +418,7 @@ export default defineComponent({
               length: selectedMintUrls.length,
             }
           );
-          await this.restoreMint(mintUrl);
+          await this.restoreMint(mintUrl, { keepMnemonic: true });
         }
         notifySuccess(
           this.$t("RestoreView.actions.restore_selected_mints.success", {
@@ -497,7 +497,7 @@ export default defineComponent({
               length: this.mints.length,
             }
           );
-          await this.restoreMint(mint.url);
+          await this.restoreMint(mint.url, { keepMnemonic: true });
         }
         notifySuccess(this.$t("RestoreView.actions.restore_all_mints.success"));
       } catch (error) {

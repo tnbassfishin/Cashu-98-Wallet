@@ -571,10 +571,27 @@ export const useNostrStore = defineStore("nostr", {
       });
     },
     parseMessageForEcash: async function (message: string) {
+      const MAX_DM_MESSAGE_LENGTH = 512 * 1024;
+      const MAX_DM_TOKEN_LENGTH = 256 * 1024;
+      const MAX_DM_TOKENS = 10;
+      if (typeof message !== "string" || !message.length) {
+        return;
+      }
+      if (message.length > MAX_DM_MESSAGE_LENGTH) {
+        console.warn("Ignored oversized NIP-17 message");
+        return;
+      }
       // first check if the message is a NUT-18 payment payload
       try {
         const payload = PaymentRequest.decodePayload(message);
         if (payload) {
+          assertSafeHttpsUrl(payload.mint, {
+            allowLocalHttp: true,
+            allowOnionHttp: true,
+          });
+          if (!Array.isArray(payload.proofs) || payload.proofs.length === 0) {
+            return;
+          }
           const receiveStore = useReceiveTokensStore();
           const prStore = usePRStore();
           const sendTokensStore = useSendTokensStore();
@@ -589,6 +606,9 @@ export const useNostrStore = defineStore("nostr", {
           } as Token;
 
           const tokenStr = getEncodedToken(token);
+          if (tokenStr.length > MAX_DM_TOKEN_LENGTH) {
+            return;
+          }
 
           const tokenInHistory = tokensStore.tokenAlreadyInHistory(tokenStr);
           if (tokenInHistory && tokenInHistory.amount > 0) {
@@ -644,16 +664,37 @@ export const useNostrStore = defineStore("nostr", {
       }
 
       const receiveStore = useReceiveTokensStore();
-      const words = message.split(" ");
-      const tokens = words.filter((word) => {
-        return word.startsWith("cashuA") || word.startsWith("cashuB");
-      });
+      const words = message.split(/\s+/);
+      const tokens = words
+        .filter((word) => {
+          return (
+            (word.startsWith("cashuA") || word.startsWith("cashuB")) &&
+            word.length <= MAX_DM_TOKEN_LENGTH
+          );
+        })
+        .slice(0, MAX_DM_TOKENS);
       const tokensStore = useTokensStore();
       let unsavedToken: string | undefined;
       for (const tokenStr of tokens) {
+        let decodedMeta;
+        try {
+          decodedMeta = token.decodeMeta(tokenStr);
+          if (!decodedMeta) continue;
+          const tokenMint = token.getMint(decodedMeta);
+          assertSafeHttpsUrl(tokenMint, {
+            allowLocalHttp: true,
+            allowOnionHttp: true,
+          });
+        } catch {
+          continue;
+        }
         receiveStore.receiveData.tokensBase64 = tokenStr;
         receiveStore.showReceiveTokens = true;
-        await this.addPendingTokenToHistory(tokenStr);
+        try {
+          await this.addPendingTokenToHistory(tokenStr);
+        } catch {
+          continue;
+        }
         // A token whose save failed is not in history (it was rolled back).
         if (!unsavedToken && !tokensStore.tokenAlreadyInHistory(tokenStr)) {
           unsavedToken = tokenStr;
@@ -682,12 +723,17 @@ export const useNostrStore = defineStore("nostr", {
       if (decodedToken == undefined) {
         throw Error("could not decode token");
       }
+      const mintUrl = token.getMint(decodedToken);
+      assertSafeHttpsUrl(mintUrl, {
+        allowLocalHttp: true,
+        allowOnionHttp: true,
+      });
       let id: string;
       try {
         id = await tokensStore.addPendingToken({
           amount: decodedToken.amount,
           token: tokenStr,
-          mint: token.getMint(decodedToken),
+          mint: mintUrl,
           unit: token.getUnit(decodedToken),
           paymentRequestId,
         });

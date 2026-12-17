@@ -121,6 +121,7 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
     maxInterval: 24 * 60 * 60 * 1_000,
     keepIntervalConstantForNChecks: 5,
     maxLength: 50,
+    maxBatchQueueLength: 500,
     maxAge: 14 * 24 * 60 * 60 * 1_000,
     maxBatchQuoteAge: 7 * 24 * 60 * 60 * 1_000,
     oneHour: 60 * 60 * 1_000,
@@ -231,6 +232,16 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
         const singleEntries = queue.filter((entry) => !entry.usesBatchPath);
         if (singleEntries.length >= this.maxLength) {
           const oldest = singleEntries.reduce((left, right) =>
+            left.addedAt <= right.addedAt ? left : right
+          );
+          this.removeMintQuoteFromChecker(method, oldest.quote);
+        }
+      } else {
+        const batchEntries = queue.filter((entry) =>
+          Boolean(entry.usesBatchPath)
+        );
+        if (batchEntries.length >= this.maxBatchQueueLength) {
+          const oldest = batchEntries.reduce((left, right) =>
             left.addedAt <= right.addedAt ? left : right
           );
           this.removeMintQuoteFromChecker(method, oldest.quote);

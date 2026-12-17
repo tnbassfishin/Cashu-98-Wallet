@@ -16,7 +16,6 @@ export const EventBus = reactive({
   },
 
   emit(event, payload) {
-    console.log("eventBus emit", event, payload);
     if (!this.events[event]) return;
     this.events[event].forEach((callback) => callback(payload));
   },

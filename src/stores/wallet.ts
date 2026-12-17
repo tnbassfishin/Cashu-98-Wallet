@@ -122,7 +122,17 @@ type Invoice = {
   type?: PaymentMethod;
 };
 
-const activeSentTokenSubscriptions = new Set<string>();
+const activeSentTokenSubscriptions = new Map<string, () => void>();
+
+export function clearAllSentTokenSubscriptions(): void {
+  const cleanups = Array.from(activeSentTokenSubscriptions.values());
+  activeSentTokenSubscriptions.clear();
+  for (const cleanup of cleanups) {
+    try {
+      cleanup();
+    } catch {}
+  }
+}
 
 // The app uses number-typed amounts (strategy b). These types represent
 // cashu-ts quote responses with top-level Amount fields converted to number.
@@ -852,7 +862,10 @@ export const useWalletStore = defineStore("wallet", {
         uIStore.unlockMutex();
       }
     },
-    redeem: async function (encodedToken?: string, p2pkPrivateKey?: string) {
+    redeem: async function (
+      encodedToken?: string,
+      p2pkPrivateKey?: string | string[]
+    ) {
       /*
       Receives a token that is prepared in the receiveToken – it is not yet in the history
       */
@@ -1310,12 +1323,13 @@ export const useWalletStore = defineStore("wallet", {
         return;
       }
 
-      const subscriptionKey = historyToken.token;
+      const subscriptionKey = bytesToHex(
+        sha256(new TextEncoder().encode(historyToken.token))
+      );
       if (activeSentTokenSubscriptions.has(subscriptionKey)) {
         console.log("Proof-state listener already active for sent token.");
         return;
       }
-      activeSentTokenSubscriptions.add(subscriptionKey);
 
       let unsubscribe: (() => void) | undefined;
       let cleanupRequested = false;
@@ -1327,6 +1341,7 @@ export const useWalletStore = defineStore("wallet", {
         }
         activeSentTokenSubscriptions.delete(subscriptionKey);
       };
+      activeSentTokenSubscriptions.set(subscriptionKey, cleanup);
 
       try {
         console.log("onTokenPaid kicking off websocket");

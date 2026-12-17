@@ -585,7 +585,7 @@ export default defineComponent({
                       records = [
                         {
                           recordType: "url",
-                          data: `${window.location}#token=${this.sendData.tokensBase64}`,
+                          data: `${window.location.origin}${window.location.pathname}#token=${this.sendData.tokensBase64}`,
                         },
                       ];
                       break;

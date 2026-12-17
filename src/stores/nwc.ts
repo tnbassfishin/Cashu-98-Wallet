@@ -27,6 +27,7 @@ import { filterSafeWssRelayUrls } from "src/js/url-validation";
 type ProcessedNWCRequest = {
   id: string;
   seenAt: number;
+  createdAt?: number;
 };
 
 type NWCConnection = {
@@ -79,6 +80,7 @@ const NWCKind = {
 };
 
 const NWC_SUBSCRIPTION_WINDOW_SECONDS = 86400; // 24 hours
+const NWC_MAX_FUTURE_SKEW_SECONDS = 300; // 5 minutes
 const NWC_MAX_TRACKED_REQUEST_IDS = 1000;
 
 export const useNWCStore = defineStore("nwc", {
@@ -145,6 +147,12 @@ export const useNWCStore = defineStore("nwc", {
       conn?: NWCConnection
     ) {
       const activeConn = conn ?? this.connections[0];
+      if (!activeConn) {
+        return {
+          result_type: nwcCommand.method,
+          error: { code: "UNAUTHORIZED", message: "No active NWC connection" },
+        } as NWCError;
+      }
       const invoice = nwcCommand.params?.invoice;
       const amountMsat = nwcCommand.params?.amount;
       if (typeof invoice !== "string" || !invoice.trim()) {
@@ -205,6 +213,26 @@ export const useNWCStore = defineStore("nwc", {
           error: { code: "INTERNAL", message: "Invoice amount mismatch" },
         } as NWCError;
       }
+      // Reject already-expired BOLT11 invoices upfront
+      const timestampSection = decodedInvoice.sections?.find(
+        (s: any) => s.name === "timestamp"
+      );
+      const expirySection = decodedInvoice.sections?.find(
+        (s: any) => s.name === "expiry"
+      );
+      if (timestampSection && Number.isFinite(Number(timestampSection.value))) {
+        const ts = Number(timestampSection.value);
+        const expiry =
+          expirySection && Number.isFinite(Number(expirySection.value))
+            ? Number(expirySection.value)
+            : 3600;
+        if (Math.floor(Date.now() / 1000) > ts + expiry) {
+          return {
+            result_type: nwcCommand.method,
+            error: { code: "INTERNAL", message: "Invoice has expired" },
+          } as NWCError;
+        }
+      }
 
       const walletStore = useWalletStore();
       const proofsStore = useProofsStore();
@@ -221,7 +249,13 @@ export const useNWCStore = defineStore("nwc", {
       )?.value;
       if (
         walletStore.invoiceHistory.find((i: InvoiceHistory) => {
-          if (i.amount >= 0 || i.status !== "paid" || !i.request) return false;
+          if (
+            i.amount >= 0 ||
+            (i.status !== "paid" && i.status !== "pending") ||
+            !i.request
+          ) {
+            return false;
+          }
           if (i.request.trim().toLowerCase() === lowerInvoice) return true;
           if (!decodedPaymentHash) return false;
           try {
@@ -237,7 +271,10 @@ export const useNWCStore = defineStore("nwc", {
       ) {
         return {
           result_type: nwcCommand.method,
-          error: { code: "INTERNAL", message: "Invoice already paid" },
+          error: {
+            code: "INTERNAL",
+            message: "Invoice already paid or pending",
+          },
         } as NWCError;
       }
 
@@ -284,7 +321,35 @@ export const useNWCStore = defineStore("nwc", {
           },
         } as NWCError;
       }
-      const maximumAmount = meltQuote.amount + meltQuote.fee_reserve;
+      let estimatedInputFees = 0;
+      try {
+        if (typeof mintWallet?.getFeesForProofs === "function") {
+          const selectedProofs =
+            typeof mintWallet.selectProofsToSend === "function"
+              ? mintWallet.selectProofsToSend(
+                  mintStore.activeProofs,
+                  meltQuote.amount + meltQuote.fee_reserve,
+                  true
+                )?.send
+              : mintStore.activeProofs;
+          if (Array.isArray(selectedProofs) && selectedProofs.length > 0) {
+            const rawFee = mintWallet.getFeesForProofs(selectedProofs);
+            const numericFee =
+              typeof rawFee === "number"
+                ? rawFee
+                : typeof rawFee?.toNumber === "function"
+                ? rawFee.toNumber()
+                : 0;
+            if (Number.isFinite(numericFee) && numericFee > 0) {
+              estimatedInputFees = numericFee;
+            }
+          }
+        }
+      } catch {
+        estimatedInputFees = 0;
+      }
+      const maximumAmount =
+        meltQuote.amount + meltQuote.fee_reserve + estimatedInputFees;
       const allowanceLeft = Number(activeConn.allowanceLeft);
       if (
         !Number.isFinite(maximumAmount) ||
@@ -757,22 +822,29 @@ export const useNWCStore = defineStore("nwc", {
         const nowSeconds = Math.floor(Date.now() / 1000);
         if (
           !event.created_at ||
-          event.created_at < nowSeconds - NWC_SUBSCRIPTION_WINDOW_SECONDS
+          event.created_at < nowSeconds - NWC_SUBSCRIPTION_WINDOW_SECONDS ||
+          event.created_at > nowSeconds + NWC_MAX_FUTURE_SKEW_SECONDS
         ) {
-          return; // ignore events older than 24 hours
+          return; // ignore stale (>24h) or future-dated (>5m) events
         }
 
-        // Prune replay-tracking records strictly by the 24-hour window (never evict active entries)
+        // Prune replay-tracking records only once both receipt time and event timestamp
+        // are outside the replay acceptance window (prevents future-dated replay attacks).
+        const retentionWindow =
+          NWC_SUBSCRIPTION_WINDOW_SECONDS + NWC_MAX_FUTURE_SKEW_SECONDS;
         if (!conn.processedRequests) {
           conn.processedRequests = (conn.processedRequestIds ?? []).map(
-            (id) => ({ id, seenAt: nowSeconds })
+            (id) => ({ id, seenAt: nowSeconds, createdAt: nowSeconds })
           );
           conn.processedRequestIds = undefined;
         }
-        conn.processedRequests = conn.processedRequests.filter(
-          (entry) =>
-            nowSeconds - entry.seenAt <= NWC_SUBSCRIPTION_WINDOW_SECONDS
-        );
+        conn.processedRequests = conn.processedRequests.filter((entry) => {
+          const anchor = Math.max(
+            entry.seenAt,
+            entry.createdAt ?? entry.seenAt
+          );
+          return nowSeconds - anchor <= retentionWindow;
+        });
 
         // Synchronous in-flight + persisted replay check before any async decryption
         if (
@@ -813,7 +885,11 @@ export const useNWCStore = defineStore("nwc", {
 
         try {
           // Track the authenticated processed request ID
-          conn.processedRequests.push({ id: event.id, seenAt: nowSeconds });
+          conn.processedRequests.push({
+            id: event.id,
+            seenAt: nowSeconds,
+            createdAt: event.created_at,
+          });
           // Re-assign to trigger Vue/Pinia LocalStorage watch
           this.connections = [...this.connections];
 

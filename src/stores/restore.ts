@@ -13,6 +13,7 @@ import { i18n } from "../boot/i18n";
 
 const BATCH_SIZE = 200;
 const MAX_GAP = 2;
+const MAX_RESTORE_BATCHES_PER_KEYSET = 500;
 
 export const useRestoreStore = defineStore("restore", {
   state: () => {
@@ -36,7 +37,10 @@ export const useRestoreStore = defineStore("restore", {
   },
   getters: {},
   actions: {
-    restoreMint: async function (url: string) {
+    restoreMint: async function (
+      url: string,
+      options: { keepMnemonic?: boolean } = {}
+    ) {
       this.restoringState = true;
       this.restoringMint = url;
       this.restoreProgress = 0;
@@ -49,7 +53,9 @@ export const useRestoreStore = defineStore("restore", {
           i18n.global.t("restore.restore_mint_error_text", { error })
         );
       } finally {
-        this.mnemonicToRestore = "";
+        if (!options.keepMnemonic) {
+          this.mnemonicToRestore = "";
+        }
         this.restoringState = false;
         this.restoringMint = "";
         this.restoreProgress = 0;
@@ -96,7 +102,12 @@ export const useRestoreStore = defineStore("restore", {
         let maxLastCounterWithSignature = -1;
         let restoreProofs: Proof[] = [];
 
-        while (emptyBatchCount < MAX_GAP) {
+        let batchIterations = 0;
+        while (
+          emptyBatchCount < MAX_GAP &&
+          batchIterations < MAX_RESTORE_BATCHES_PER_KEYSET
+        ) {
+          batchIterations += 1;
           console.log(`Restoring proofs ${start} to ${start + BATCH_SIZE}`);
           let proofs: Proof[] = [];
           let lastCounterWithSignature: number | undefined;

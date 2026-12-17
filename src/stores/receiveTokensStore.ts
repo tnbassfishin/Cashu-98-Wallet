@@ -138,12 +138,14 @@ export const useReceiveTokensStore = defineStore("receiveTokensStore", {
         throw new Error("no tokens provided.");
       }
 
-      // Resolve P2PK private key locally instead of storing it in shared mutable state
-      // across async operations (prevents TOCTOU races and lingering secret retention).
-      const p2pkPrivateKey =
-        await useP2PKStore().getPrivateKeyForP2PKEncodedToken(tokenStr, {
+      // Resolve P2PK private key(s) locally instead of storing them in shared mutable state
+      // across async operations (prevents TOCTOU races and supports multisig P2PK tokens).
+      const p2pkPrivateKeys =
+        await useP2PKStore().getPrivateKeysForP2PKEncodedToken(tokenStr, {
           allowUntrustedMintFetch: true,
         });
+      const p2pkPrivateKey: string | string[] =
+        p2pkPrivateKeys.length > 1 ? p2pkPrivateKeys : p2pkPrivateKeys[0] ?? "";
       receiveStore.receiveData.p2pkPrivateKey = "";
 
       const tokenJson = await token.decodeFull(tokenStr, {

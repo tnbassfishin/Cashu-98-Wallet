@@ -83,6 +83,16 @@ const mintOnPaidConfigs: Record<IncomingMintMethod, MintOnPaidConfig> = {
 
 const activeMintQuoteSubscriptions = new Map<string, () => void>();
 
+export function clearAllMintQuoteSubscriptions(): void {
+  const cleanups = Array.from(activeMintQuoteSubscriptions.values());
+  activeMintQuoteSubscriptions.clear();
+  for (const cleanup of cleanups) {
+    try {
+      cleanup();
+    } catch {}
+  }
+}
+
 function nut17Supported(mint: any, method: IncomingMintMethod, unit: string) {
   const supported =
     mint.info?.nuts?.[17]?.supported || mint.info?.nuts?.["17"]?.supported;

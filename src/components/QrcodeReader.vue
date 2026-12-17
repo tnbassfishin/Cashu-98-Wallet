@@ -124,9 +124,17 @@ export default {
       }
     },
     pasteToParseDialog: async function () {
-      const text = await useUiStore().pasteFromClipboard();
-      if (text) {
-        this.$emit("decode", text);
+      try {
+        const text = await useUiStore().pasteFromClipboard();
+        if (
+          typeof text === "string" &&
+          text.length > 0 &&
+          text.length <= MAX_QR_TEXT_BYTES
+        ) {
+          this.$emit("decode", text);
+        }
+      } catch (error) {
+        console.error("Failed to paste from clipboard:", error);
       }
     },
   },

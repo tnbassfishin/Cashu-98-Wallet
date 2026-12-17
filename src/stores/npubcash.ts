@@ -545,8 +545,13 @@ export const useNpubCashStore = defineStore("npubCash", {
             );
             continue;
           }
-          const paidAt = quote.paidAt || quote.createdAt;
-          if (!latestQuoteTime || latestQuoteTime < paidAt) {
+          const rawPaidAt = Number(quote.paidAt || quote.createdAt);
+          const maxAllowedTimestamp = Math.floor(Date.now() / 1000) + 60;
+          const paidAt =
+            Number.isFinite(rawPaidAt) && rawPaidAt > 0
+              ? Math.min(rawPaidAt, maxAllowedTimestamp)
+              : undefined;
+          if (paidAt && (!latestQuoteTime || latestQuoteTime < paidAt)) {
             latestQuoteTime = paidAt;
           }
           if (
@@ -566,7 +571,15 @@ export const useNpubCashStore = defineStore("npubCash", {
             amount: quote.amount,
             quote: quote.quoteId,
             date: date.formatDate(
-              new Date(quote.createdAt * 1000),
+              new Date(
+                (Number.isFinite(Number(quote.createdAt)) &&
+                Number(quote.createdAt) > 0
+                  ? Math.min(
+                      Number(quote.createdAt),
+                      Math.floor(Date.now() / 1000) + 60
+                    )
+                  : Math.floor(Date.now() / 1000)) * 1000
+              ),
               "YYYY-MM-DD HH:mm:ss"
             ),
             status: "pending" as const,
@@ -825,6 +838,7 @@ export const useNpubCashStore = defineStore("npubCash", {
       );
       return fetch(url, {
         ...options,
+        redirect: "error",
         headers: {
           ...options?.headers,
           authorization: `Nostr ${authHeader}`,

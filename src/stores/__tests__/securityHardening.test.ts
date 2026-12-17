@@ -1,6 +1,8 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { finalizeEvent, generateSecretKey } from "nostr-tools";
+import { bech32 } from "bech32";
+import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
+import { useSendTokensStore } from "src/stores/sendTokensStore";
 import {
   assertSafeHttpsUrl,
   assertSafeWssRelayUrl,
@@ -85,7 +87,7 @@ describe("Security hardening regressions", () => {
     try {
       const vault = useVaultStore();
       await vault.syncVault();
-      vault.resetVaultStateForRestore();
+      await vault.resetVaultStateForRestore();
     } catch {}
   });
 
@@ -847,9 +849,28 @@ describe("Security hardening regressions", () => {
   });
 
   describe("Fourth-pass hardening regressions", () => {
-    // Valid mainnet BOLT11 invoice for 1000 sats (10u = 1000 sats = 1_000_000 msat)
-    const SAMPLE_1000_SAT_INVOICE =
+    const makeTestBolt11Invoice = (
+      timestampSec = Math.floor(Date.now() / 1000),
+      paymentHashHex = "11".repeat(32)
+    ) => {
+      const words: number[] = [];
+      for (let i = 6; i >= 0; i--) {
+        words.push(Math.floor(timestampSec / 32 ** i) & 31);
+      }
+      // tag 'p' (1), data_length = 52 (1*32 + 20)
+      words.push(1, 1, 20);
+      const hashBytes: number[] = [];
+      for (let i = 0; i < paymentHashHex.length; i += 2) {
+        hashBytes.push(parseInt(paymentHashHex.slice(i, i + 2), 16));
+      }
+      words.push(...bech32.toWords(hashBytes));
+      for (let i = 0; i < 104; i++) words.push(0);
+      return bech32.encode("lnbc10u", words, 1023);
+    };
+    // Valid mainnet BOLT11 invoice for 1000 sats (10u = 1000 sats = 1_000_000 msat), expired (1971)
+    const SAMPLE_EXPIRED_1000_SAT_INVOICE =
       "lnbc10u1qp529zppp5qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqnjxr43";
+    const SAMPLE_1000_SAT_INVOICE = makeTestBolt11Invoice();
 
     it("blocks cross-mint swaps with mismatched destination invoice amount or excessive fee reserve", async () => {
       const swapStore = useSwapStore();
@@ -1360,6 +1381,409 @@ describe("Security hardening regressions", () => {
       await expect(walletStore.meltQuoteInvoiceDataOnchain()).rejects.toThrow(
         /does not match/i
       );
+    });
+  });
+
+  describe("Sixth-pass hardening regressions", () => {
+    const makeTestBolt11Invoice = (
+      timestampSec = Math.floor(Date.now() / 1000),
+      paymentHashHex = "22".repeat(32)
+    ) => {
+      const words: number[] = [];
+      for (let i = 6; i >= 0; i--) {
+        words.push(Math.floor(timestampSec / 32 ** i) & 31);
+      }
+      words.push(1, 1, 20);
+      const hashBytes: number[] = [];
+      for (let i = 0; i < paymentHashHex.length; i += 2) {
+        hashBytes.push(parseInt(paymentHashHex.slice(i, i + 2), 16));
+      }
+      words.push(...bech32.toWords(hashBytes));
+      for (let i = 0; i < 104; i++) words.push(0);
+      return bech32.encode("lnbc10u", words, 1023);
+    };
+
+    it("protects outgoing bearer token queue in encrypted vault and clears transient UI/RAM secrets on lock", async () => {
+      expect(VAULT_PROTECTED_KEYS).toContain("cashu.worker.outgoing.queue");
+      localStorage.setItem(
+        "cashu.mnemonic",
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+      );
+      localStorage.setItem(
+        "cashu.worker.outgoing.queue",
+        JSON.stringify([
+          {
+            id: "out-1",
+            kind: "ecash",
+            token: "cashuAsecretBearerToken",
+            mint: "https://mint.example",
+            addedAt: Date.now(),
+            lastChecked: 0,
+            checkCount: 0,
+            nextCheckAt: 0,
+          },
+        ])
+      );
+
+      const vault = useVaultStore();
+      await vault.enableVault("passphrase-sixth-pass");
+
+      // Plaintext outgoing queue must be scrubbed from localStorage while unlocked
+      expect(localStorage.getItem("cashu.worker.outgoing.queue")).toBeNull();
+      const workerStore = useTransactionWorkerStore();
+      expect(workerStore.outgoingPayments).toHaveLength(1);
+      expect((workerStore.outgoingPayments[0] as any).token).toBe(
+        "cashuAsecretBearerToken"
+      );
+
+      // Populate transient UI secrets in RAM
+      const p2pkStore = useP2PKStore();
+      const nwcStore = useNWCStore();
+      const sendStore = useSendTokensStore();
+      const receiveStore = useReceiveTokensStore();
+      const walletStore = useWalletStore();
+      p2pkStore.showP2PKData = {
+        publicKey: "02" + "aa".repeat(32),
+        privateKey: "should-clear",
+        used: false,
+      };
+      p2pkStore.showP2PKDialog = true;
+      nwcStore.showNWCData = {
+        connection: { connectionSecret: "secret" } as any,
+        connectionString: "nostr+walletconnect://secret",
+      };
+      nwcStore.showNWCDialog = true;
+      sendStore.sendData.tokensBase64 = "cashuAsendBearer";
+      sendStore.showSendTokens = true;
+      receiveStore.receiveData.tokensBase64 = "cashuAreceiveBearer";
+      receiveStore.receiveData.p2pkPrivateKey = "deadbeef";
+      receiveStore.showReceiveTokens = true;
+      walletStore.invoiceData = { bolt11: "lnbc1secret" } as any;
+
+      await vault.lockVault();
+
+      expect(workerStore.outgoingPayments).toEqual([]);
+      expect(localStorage.getItem("cashu.worker.outgoing.queue")).toBeNull();
+      expect(p2pkStore.showP2PKDialog).toBe(false);
+      expect(p2pkStore.showP2PKData).toEqual({});
+      expect(nwcStore.showNWCDialog).toBe(false);
+      expect(nwcStore.showNWCData.connectionString).toBe("");
+      expect(sendStore.showSendTokens).toBe(false);
+      expect(sendStore.sendData.tokensBase64).toBe("");
+      expect(receiveStore.showReceiveTokens).toBe(false);
+      expect(receiveStore.receiveData.tokensBase64).toBe("");
+      expect(receiveStore.receiveData.p2pkPrivateKey).toBe("");
+      expect(walletStore.invoiceData).toEqual({});
+
+      // Unlock restores outgoing bearer payment queue into RAM while keeping localStorage scrubbed
+      await vault.unlockVault("passphrase-sixth-pass");
+      expect(workerStore.outgoingPayments).toHaveLength(1);
+      expect((workerStore.outgoingPayments[0] as any).token).toBe(
+        "cashuAsecretBearerToken"
+      );
+      expect(localStorage.getItem("cashu.worker.outgoing.queue")).toBeNull();
+      await vault.disableVault("passphrase-sixth-pass");
+    });
+
+    it("strips privateKey from P2PK dialog state, enforces n_sigs_refund threshold, and collects all multisig keys", async () => {
+      const p2pkStore = useP2PKStore();
+      const sk1 = generateSecretKey();
+      const sk2 = generateSecretKey();
+      const pk1 = "02" + getPublicKey(sk1);
+      const pk2 = "02" + getPublicKey(sk2);
+      const sk1Hex = Buffer.from(sk1).toString("hex");
+      const sk2Hex = Buffer.from(sk2).toString("hex");
+      const externalPk = "02" + "cc".repeat(32);
+
+      p2pkStore.p2pkKeys = [
+        { publicKey: pk1, privateKey: sk1Hex, used: false },
+        { publicKey: pk2, privateKey: sk2Hex, used: false },
+      ];
+
+      // Dialog helpers must never expose privateKey in reactive showP2PKData
+      p2pkStore.showKeyDetails(pk1);
+      expect(p2pkStore.showP2PKData.publicKey).toBe(pk1);
+      expect(p2pkStore.showP2PKData.privateKey).toBe("");
+      p2pkStore.showLastKey();
+      expect(p2pkStore.showP2PKData.publicKey).toBe(pk2);
+      expect(p2pkStore.showP2PKData.privateKey).toBe("");
+
+      // Expired P2PK token requiring 2-of-2 refund signatures must reject when only 1 refund key is owned
+      const expiredRefund2of2Proof = {
+        id: "00aa",
+        amount: 16,
+        secret: JSON.stringify([
+          "P2PK",
+          {
+            nonce: "11223344",
+            data: externalPk,
+            tags: [
+              ["locktime", String(Math.floor(Date.now() / 1000) - 3600)],
+              ["refund", pk1, "02" + "dd".repeat(32)],
+              ["n_sigs_refund", "2"],
+            ],
+          },
+        ]),
+        C: "02" + "11".repeat(32),
+      } as any;
+      expect(p2pkStore.isLockedToUs([expiredRefund2of2Proof])).toBe(false);
+
+      // Expired P2PK token requiring 2-of-2 refund signatures succeeds when both refund keys are owned
+      const expiredRefundOwnedProof = {
+        id: "00aa",
+        amount: 16,
+        secret: JSON.stringify([
+          "P2PK",
+          {
+            nonce: "55667788",
+            data: externalPk,
+            tags: [
+              ["locktime", String(Math.floor(Date.now() / 1000) - 3600)],
+              ["refund", pk1, pk2],
+              ["n_sigs_refund", "2"],
+            ],
+          },
+        ]),
+        C: "02" + "11".repeat(32),
+      } as any;
+      const expiredRefundOwned = getEncodedToken({
+        mint: "https://mint.example",
+        proofs: [expiredRefundOwnedProof],
+        unit: "sat",
+      });
+      expect(p2pkStore.isLockedToUs([expiredRefundOwnedProof])).toBe(true);
+      expect(
+        await p2pkStore.getPrivateKeysForP2PKEncodedToken(expiredRefundOwned)
+      ).toEqual([sk1Hex, sk2Hex]);
+
+      // setPrivateKeyUsed marks all signing keys used
+      p2pkStore.setPrivateKeyUsed([sk1Hex, sk2Hex]);
+      expect(p2pkStore.p2pkKeys.every((k) => k.used)).toBe(true);
+    });
+
+    it("rejects expired BOLT11 invoices, duplicate pending payment hashes, missing NWC connections, and includes NUT-02 input fees in NWC quota", async () => {
+      const nwc = useNWCStore();
+      const walletStore = useWalletStore();
+      const mintsStore = useMintsStore();
+      mintsStore.activeUnit = "sat";
+      mintsStore.activeMintUrl = "https://mint.example";
+      mintsStore.activeProofs = [
+        { id: "00aa", amount: 1500, secret: "s1", C: "02" + "11".repeat(32) },
+      ] as any;
+
+      const conn = {
+        walletPublicKey: "pub",
+        walletPrivateKey: "priv",
+        connectionSecret: "sec",
+        connectionPublicKey: "cpub",
+        allowanceLeft: 1020,
+      };
+
+      // 1) Missing connection returns UNAUTHORIZED without crashing
+      nwc.connections = [];
+      const noConnRes: any = await nwc.handlePayInvoice({
+        method: "pay_invoice",
+        params: { invoice: makeTestBolt11Invoice() },
+      });
+      expect(noConnRes.error?.code).toBe("UNAUTHORIZED");
+
+      // 2) Expired BOLT11 invoice is rejected before requesting a melt quote
+      nwc.connections = [conn];
+      const meltQuoteSpy = vi.spyOn(walletStore, "meltQuoteBolt11");
+      const expiredInvoice = makeTestBolt11Invoice(
+        Math.floor(Date.now() / 1000) - 7200,
+        "aa".repeat(32)
+      );
+      const expiredRes: any = await nwc.handlePayInvoice(
+        { method: "pay_invoice", params: { invoice: expiredInvoice } },
+        conn
+      );
+      expect(expiredRes.error?.code).toBe("INTERNAL");
+      expect(expiredRes.error?.message).toMatch(/expired/i);
+      expect(meltQuoteSpy).not.toHaveBeenCalled();
+
+      // 3) Duplicate pending outgoing payment_hash is rejected
+      const freshInvoice = makeTestBolt11Invoice(
+        Math.floor(Date.now() / 1000),
+        "bb".repeat(32)
+      );
+      walletStore.invoiceHistory = [
+        {
+          amount: -1000,
+          status: "pending",
+          request: freshInvoice,
+          quote: "q-pending",
+          mint: "https://mint.example",
+          date: new Date().toISOString(),
+          unit: "sat",
+          memo: "",
+        } as any,
+      ];
+      const dupPendingRes: any = await nwc.handlePayInvoice(
+        { method: "pay_invoice", params: { invoice: freshInvoice } },
+        conn
+      );
+      expect(dupPendingRes.error?.code).toBe("INTERNAL");
+      expect(dupPendingRes.error?.message).toMatch(/pending/i);
+      expect(meltQuoteSpy).not.toHaveBeenCalled();
+
+      // 4) NUT-02 input fees are included in maximumAmount quota check
+      walletStore.invoiceHistory = [];
+      mintsStore.activeProofs = [
+        { id: "00aa", amount: 1500, secret: "s1", C: "02" + "11".repeat(32) },
+      ] as any;
+      const feeInvoice = makeTestBolt11Invoice(
+        Math.floor(Date.now() / 1000),
+        "cc".repeat(32)
+      );
+      vi.spyOn(walletStore, "mintWallet").mockResolvedValue({
+        mint: { mintUrl: "https://mint.example" },
+        unit: "sat",
+        getFeesForProofs: vi.fn(() => 25),
+      } as any);
+      meltQuoteSpy.mockResolvedValue({
+        quote: "q-fee",
+        amount: 1000,
+        fee_reserve: 10,
+      } as any);
+      // 1000 + 10 + 25 = 1035 > 1020 allowanceLeft
+      const quotaRes: any = await nwc.handlePayInvoice(
+        { method: "pay_invoice", params: { invoice: feeInvoice } },
+        conn
+      );
+      expect(quotaRes.error?.code).toBe("QUOTA_EXCEEDED");
+    });
+
+    it("bounds Nostr DM parsing, rejects unsafe mint URLs in DMs, and ignores malformed cashu words safely", async () => {
+      const nostrStore = useNostrStore();
+      const receiveStore = useReceiveTokensStore();
+      const addHistorySpy = vi.spyOn(nostrStore, "addPendingTokenToHistory");
+
+      // 1) Oversized message is ignored
+      await nostrStore.parseMessageForEcash("a".repeat(600 * 1024));
+      expect(receiveStore.showReceiveTokens).toBe(false);
+      expect(addHistorySpy).not.toHaveBeenCalled();
+
+      // 2) Plain text containing cashuA/cashuB words does not throw or open dialog
+      await nostrStore.parseMessageForEcash(
+        "I heard about cashuA and cashuBinvalidToken123 today"
+      );
+      expect(receiveStore.showReceiveTokens).toBe(false);
+      expect(receiveStore.receiveData.tokensBase64).toBe("");
+      expect(addHistorySpy).not.toHaveBeenCalled();
+
+      // 3) Token with unsafe http:// non-local mint URL is rejected
+      const unsafeToken = getEncodedToken({
+        mint: "http://evil.example",
+        proofs: [
+          {
+            id: "00aa",
+            amount: 4,
+            secret: "dm-unsafe-mint",
+            C: "02" + "22".repeat(32),
+          },
+        ],
+        unit: "sat",
+      });
+      await nostrStore.parseMessageForEcash(`here you go ${unsafeToken}`);
+      expect(receiveStore.showReceiveTokens).toBe(false);
+      expect(addHistorySpy).not.toHaveBeenCalled();
+
+      // 4) Multiple tokens in a single DM are capped at 10
+      const validTokens = Array.from({ length: 14 }, (_, idx) =>
+        getEncodedToken({
+          mint: "https://mint.example",
+          proofs: [
+            {
+              id: "00aa",
+              amount: 1,
+              secret: `dm-cap-${idx}`,
+              C: "02" + "33".repeat(32),
+            },
+          ],
+          unit: "sat",
+        })
+      );
+      addHistorySpy.mockResolvedValue("hist-id");
+      await nostrStore.parseMessageForEcash(validTokens.join(" "));
+      expect(addHistorySpy).toHaveBeenCalledTimes(10);
+    });
+
+    it("enforces redirect:error on npub.cash requests and clamps future paidAt timestamps", async () => {
+      const npubCash = useNpubCashStore();
+      const mintsStore = useMintsStore();
+      const walletStore = useWalletStore();
+      mintsStore.mints = [
+        { url: "https://mint.example", keys: [], keysets: [] } as any,
+      ];
+      npubCash.enabled = true;
+      npubCash.claimAutomatically = false;
+      vi.spyOn(npubCash, "generateNip98Event").mockResolvedValue("nip98-token");
+      vi.spyOn(walletStore, "addPaymentHistory").mockResolvedValue(undefined);
+
+      const farFuture = Math.floor(Date.now() / 1000) + 10 * 365 * 24 * 3600;
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          error: false,
+          metadata: { total: 1 },
+          data: {
+            quotes: [
+              {
+                quoteId: "q-future",
+                mintUrl: "https://mint.example",
+                request: "lnbc10u1test",
+                amount: 100,
+                state: "PAID",
+                paidAt: farFuture,
+                createdAt: farFuture,
+                expiresAt: farFuture,
+              },
+            ],
+          },
+        }),
+      } as any);
+
+      try {
+        await npubCash.fetchAndQueueQuotes();
+        expect(fetchSpy).toHaveBeenCalledWith(
+          expect.any(String),
+          expect.objectContaining({ redirect: "error" })
+        );
+        const nowSec = Math.floor(Date.now() / 1000);
+        expect(npubCash.lastCheck).not.toBeNull();
+        expect(npubCash.lastCheck!).toBeLessThanOrEqual(nowSec + 65);
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+
+    it("caps transaction worker batch queue length and preserves mnemonic during multi-mint restore", async () => {
+      const workerStore = useTransactionWorkerStore();
+      workerStore.quotes = [];
+      workerStore.maxBatchQueueLength = 5;
+      for (let i = 0; i < 8; i++) {
+        workerStore.addBatchMintQuoteToChecker("bolt11" as any, `batch-q-${i}`);
+      }
+      expect(workerStore.quotes.length).toBeLessThanOrEqual(5);
+      expect(workerStore.quotes.some((q) => q.quote === "batch-q-7")).toBe(
+        true
+      );
+      expect(workerStore.quotes.some((q) => q.quote === "batch-q-0")).toBe(
+        false
+      );
+
+      const restoreStore = useRestoreStore();
+      vi.spyOn(restoreStore, "_restoreMint").mockResolvedValue(undefined);
+      restoreStore.mnemonicToRestore = "keep me across mints";
+      await restoreStore.restoreMint("https://mint1.example", {
+        keepMnemonic: true,
+      });
+      expect(restoreStore.mnemonicToRestore).toBe("keep me across mints");
+
+      await restoreStore.restoreMint("https://mint2.example");
+      expect(restoreStore.mnemonicToRestore).toBe("");
     });
   });
 });
