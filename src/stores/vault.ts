@@ -20,6 +20,7 @@ import { useTransactionWorkerStore } from "./transactionWorker";
 import { useWorkersStore } from "./workers";
 import { useUiStore } from "./ui";
 import { createVerifiedNdk } from "src/js/nostr-utils";
+import { finishSecretPrompt } from "src/js/secret-prompt";
 import { cashuDb } from "./dexie";
 import {
   getVaultMutationGeneration,
@@ -1067,6 +1068,9 @@ function clearInMemorySecrets(): void {
       paymentHistory.invoiceHistory = [];
       useWalletStore().invoiceHistory = [];
     } catch {}
+    try {
+      finishSecretPrompt(null);
+    } catch {}
     lastObservedProtectedSecretsFingerprint = "";
   } finally {
     suppressReactiveSync = false;
@@ -1120,28 +1124,6 @@ async function hydrateStoresFromSecrets(
     const nwc = useNWCStore();
     const nostr = useNostrStore();
     const worker = useTransactionWorkerStore();
-
-    if (!keepPlaintextOutOfStorage) {
-      // Reset refs first and flush microtask so VueUse useLocalStorage watchers
-      // always see a change and persist unlocked state when vault is disabled.
-      try {
-        wallet.mnemonic = "";
-      } catch {}
-      try {
-        p2pk.p2pkKeys = [];
-      } catch {}
-      try {
-        nwc.connections = [];
-      } catch {}
-      try {
-        nostr.privateKeySignerPrivateKey = "";
-        nostr.nip46Token = "";
-      } catch {}
-      try {
-        worker.outgoingPayments = [];
-      } catch {}
-      await Promise.resolve();
-    }
 
     try {
       wallet.mnemonic =
@@ -1294,9 +1276,31 @@ export const useVaultStore = defineStore("vault", {
         if (
           suppressReactiveSync ||
           !this.enabled ||
-          this.locked ||
           !isVaultActiveInStorage()
         ) {
+          return;
+        }
+        if (this.locked) {
+          // Defense-in-depth: if a late async callback writes a protected secret
+          // while truly locked (key already cleared), immediately re-clear RAM and
+          // scrub any VueUse-flushed plaintext from localStorage.
+          if (cachedVaultKey === null) {
+            const leaked = collectLiveLocalStorageSecrets(true);
+            const hasNonEmptySecret = Object.values(leaked).some(
+              (v) => v !== "" && v !== "[]"
+            );
+            if (hasNonEmptySecret) {
+              clearInMemorySecrets();
+              void Promise.resolve().then(() => {
+                if (
+                  typeof localStorage !== "undefined" &&
+                  localStorage.getItem(VAULT_ENABLED_KEY) === "true"
+                ) {
+                  scrubPlaintextSecretsFromStorage();
+                }
+              });
+            }
+          }
           return;
         }
         const currentFingerprint = fingerprintProtectedSecrets(
@@ -2402,6 +2406,9 @@ export const useVaultStore = defineStore("vault", {
             lastObservedProtectedSecretsFingerprint = "";
             if (typeof localStorage !== "undefined") {
               localStorage.removeItem(VAULT_ENABLED_KEY);
+              localStorage.removeItem(VAULT_ENVELOPE_KEY);
+              localStorage.removeItem(VAULT_STORAGE_KEY);
+              localStorage.removeItem(VAULT_REVISION_KEY);
               localStorage.removeItem(VAULT_ENVELOPE_FRESH_KEY);
               localStorage.removeItem(VAULT_DEXIE_SCRUBBED_KEY);
               localStorage.removeItem(VAULT_DEXIE_RESTORING_KEY);
@@ -2443,6 +2450,9 @@ export const useVaultStore = defineStore("vault", {
         this.locked = false;
         if (typeof localStorage !== "undefined") {
           localStorage.removeItem(VAULT_ENABLED_KEY);
+          localStorage.removeItem(VAULT_ENVELOPE_KEY);
+          localStorage.removeItem(VAULT_STORAGE_KEY);
+          localStorage.removeItem(VAULT_REVISION_KEY);
           localStorage.removeItem(VAULT_ENVELOPE_FRESH_KEY);
           localStorage.removeItem(VAULT_DEXIE_SCRUBBED_KEY);
           localStorage.removeItem(VAULT_DEXIE_RESTORING_KEY);

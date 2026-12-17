@@ -217,6 +217,9 @@ export const useNostrStore = defineStore("nostr", {
     initNip07Signer: async function () {
       const signer = new NDKNip07Signer();
       const user = await signer.blockUntilReady();
+      if (isVaultLockedState()) {
+        return;
+      }
       this.signerType = SignerType.NIP07;
       this.setSigner(signer);
       this.setPubkey(user.pubkey);
@@ -234,7 +237,7 @@ export const useNostrStore = defineStore("nostr", {
           label: "NIP-46 Connection String",
           minLength: 1,
         });
-        if (!enteredToken) {
+        if (!enteredToken || isVaultLockedState()) {
           return;
         }
         candidateToken = enteredToken.trim();
@@ -299,6 +302,14 @@ export const useNostrStore = defineStore("nostr", {
       });
       // wait until the signer is ready before persisting token or switching signerType
       const loggedinUser = await signer.blockUntilReady();
+      if (isVaultLockedState()) {
+        try {
+          for (const relay of (ndk as any)?.pool?.relays?.values?.() ?? []) {
+            relay.disconnect?.();
+          }
+        } catch {}
+        return;
+      }
       markVaultEnvelopeDirty();
       this.nip46Token = normalizedBunkerToken;
       this.signerType = SignerType.NIP46;
@@ -335,7 +346,7 @@ export const useNostrStore = defineStore("nostr", {
           label: "nsec1...",
           minLength: 1,
         });
-        if (!entered) {
+        if (!entered || isVaultLockedState()) {
           return;
         }
         const decoded = decodeNsec(entered);
@@ -364,6 +375,9 @@ export const useNostrStore = defineStore("nostr", {
             return;
           }
         }
+      }
+      if (isVaultLockedState()) {
+        return;
       }
       markVaultEnvelopeDirty();
       this.privateKeySignerPrivateKey = bytesToHex(privateKeyBytes);

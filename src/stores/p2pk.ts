@@ -9,7 +9,7 @@ import {
   isValidSecp256k1PrivateKey,
 } from "src/js/crypto-utils";
 import { promptSecret } from "src/js/secret-prompt";
-import { markVaultEnvelopeDirty } from "./vaultState";
+import { isVaultLockedState, markVaultEnvelopeDirty } from "./vaultState";
 import {
   Amount,
   verifyP2PKSpendingConditions,
@@ -133,7 +133,7 @@ export const useP2PKStore = defineStore("p2pk", {
               label: "nsec1...",
               minLength: 1,
             });
-      if (!nsec || !nsec.trim().startsWith("nsec1")) {
+      if (!nsec || isVaultLockedState() || !nsec.trim().startsWith("nsec1")) {
         console.log("input was not an nsec");
         return;
       }
