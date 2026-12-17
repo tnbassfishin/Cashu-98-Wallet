@@ -1,5 +1,16 @@
 <template>
   <div class="q-pa-xs" style="max-width: 500px; margin: 0 auto">
+    <div
+      v-if="paginatedTransactions.length > 0"
+      class="win98-listview-header"
+      aria-hidden="true"
+    >
+      <span class="win98-listview-col win98-listview-col--type">Type</span>
+      <span class="win98-listview-col win98-listview-col--activity"
+        >Activity</span
+      >
+      <span class="win98-listview-col win98-listview-col--amount">Amount</span>
+    </div>
     <q-list>
       <q-item
         v-for="transaction in paginatedTransactions"
@@ -68,7 +79,11 @@
 
             <!-- Status or empty space for consistent height -->
             <div class="text-grey-6 text-caption">
-              <span v-if="transaction.status === 'pending'">Pending</span>
+              <span
+                v-if="transaction.status === 'pending'"
+                class="history-pending-badge"
+                >Pending</span
+              >
               <span v-else>&nbsp;</span>
             </div>
           </q-item-label>
@@ -547,6 +562,10 @@ export default defineComponent({
 </script>
 
 <style scoped>
+.win98-listview-header {
+  display: none;
+}
+
 .transaction-label {
   border-radius: 4px;
   font-size: 1rem;

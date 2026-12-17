@@ -7,19 +7,28 @@
     transition-hide="slide-down"
   >
     <q-card class="drawer-card text-white full-width-card q-pb-lg">
-      <q-card-section class="row items-center q-pb-sm">
-        <q-btn flat round dense @click="goBack" class="q-ml-sm" color="primary">
+      <q-card-section class="row items-center q-pb-sm drawer-titlebar">
+        <q-btn
+          flat
+          round
+          dense
+          aria-label="Back"
+          @click="goBack"
+          class="q-ml-sm drawer-back-btn"
+          color="primary"
+        >
           <ChevronLeftIcon />
         </q-btn>
-        <div class="col text-center">
+        <div class="col text-center drawer-title-wrap">
           <span class="text-h6">{{ $t("ReceiveEcashDrawer.title") }}</span>
         </div>
         <q-btn
           flat
           round
           dense
+          aria-label="Scan QR Code"
           @click="showCamera"
-          class="q-mr-sm"
+          class="q-mr-sm drawer-scan-btn"
           color="primary"
         >
           <ScanIcon />
@@ -49,7 +58,14 @@
             </div>
           </div>
 
-          <div class="action-row" @click="showCamera">
+          <div
+            class="action-row"
+            role="button"
+            tabindex="0"
+            @click="showCamera"
+            @keydown.enter.prevent="showCamera"
+            @keydown.space.prevent="showCamera"
+          >
             <div class="row items-center no-wrap">
               <div class="icon-circle">
                 <ScanIcon :size="24" />
@@ -65,7 +81,11 @@
           <div
             v-if="enablePaymentRequest"
             class="action-row"
+            role="button"
+            tabindex="0"
             @click="handlePaymentRequestBtn"
+            @keydown.enter.prevent="handlePaymentRequestBtn"
+            @keydown.space.prevent="handlePaymentRequestBtn"
           >
             <div class="row items-center no-wrap">
               <div class="icon-circle">
@@ -82,7 +102,11 @@
           <div
             v-if="showP2PkButtonInDrawer"
             class="action-row"
+            role="button"
+            tabindex="0"
             @click="handleLockBtn"
+            @keydown.enter.prevent="handleLockBtn"
+            @keydown.space.prevent="handleLockBtn"
           >
             <div class="row items-center no-wrap">
               <div class="icon-circle">
@@ -99,7 +123,11 @@
           <div
             v-if="ndefSupported && showNfcButtonInDrawer"
             class="action-row"
+            role="button"
+            tabindex="0"
             @click="handleNFCBtn"
+            @keydown.enter.prevent="handleNFCBtn"
+            @keydown.space.prevent="handleNFCBtn"
           >
             <div class="row items-center no-wrap">
               <div class="icon-circle">

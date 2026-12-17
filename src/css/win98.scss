@@ -4,6 +4,38 @@
 // working seamlessly when switched in Settings -> Appearance.
 // ============================================================================
 
+@font-face {
+  font-family: "Pixelated MS Sans Serif";
+  src: url("../fonts/ms_sans_serif.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Pixelated MS Sans Serif";
+  src: url("../fonts/ms_sans_serif_bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("../fonts/ibm-plex-mono-regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("../fonts/ibm-plex-mono-bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 $w98-desktop: #008080;
 $w98-face: #c0c0c0;
 $w98-face-alt: #d4d0c8;
@@ -13,13 +45,16 @@ $w98-shadow: #808080;
 $w98-dark: #000000;
 $w98-navy: #000080;
 $w98-navy-end: #1084d0;
+$w98-inactive-start: #808080;
+$w98-inactive-end: #b5b5b5;
 $w98-field: #ffffff;
 $w98-tooltip: #ffffe1;
-$w98-green: #008000;
-$w98-red: #b00000;
+$w98-green: #006b00;
+$w98-red: #990000;
 
-$w98-font: "MS Sans Serif", "Tahoma", "Geneva", "Segoe UI", Arial, sans-serif;
-$w98-mono: "Fixedsys", "Lucida Console", "Courier New", monospace;
+$w98-font: "Pixelated MS Sans Serif", "Tahoma", "Geneva", "Segoe UI", system-ui,
+  sans-serif;
+$w98-mono: "IBM Plex Mono", "Lucida Console", ui-monospace, monospace;
 
 @mixin w98-outset {
   border: none !important;
@@ -64,6 +99,28 @@ $w98-mono: "Fixedsys", "Lucida Console", "Courier New", monospace;
 // Root Body & Global Typography / Color Tokens
 // ============================================================================
 body[data-theme="win98"] {
+  // Semantic Win98 Design Tokens
+  --w98-desktop: #{$w98-desktop};
+  --w98-face: #{$w98-face};
+  --w98-highlight: #{$w98-highlight};
+  --w98-light: #{$w98-light};
+  --w98-shadow: #{$w98-shadow};
+  --w98-dark: #{$w98-dark};
+  --w98-field: #{$w98-field};
+  --w98-ink: #{$w98-dark};
+  --w98-ink-muted: #383838;
+  --w98-title-active-a: #{$w98-navy};
+  --w98-title-active-b: #{$w98-navy-end};
+  --w98-title-inactive-a: #{$w98-inactive-start};
+  --w98-title-inactive-b: #{$w98-inactive-end};
+  --w98-selection: #{$w98-navy};
+  --w98-selection-ink: #{$w98-light};
+  --w98-tooltip-bg: #{$w98-tooltip};
+  --w98-positive: #{$w98-green};
+  --w98-negative: #{$w98-red};
+  --w98-font-ui: #{$w98-font};
+  --w98-font-mono: #{$w98-mono};
+
   --q-primary: #{$w98-navy};
   --q-primary-rgb: 0, 0, 128;
   --q-secondary: #{$w98-navy-end};
@@ -76,12 +133,40 @@ body[data-theme="win98"] {
   --q-warning: #806000;
   --primary-color: #{$w98-navy};
 
-  background: $w98-desktop !important;
-  color: $w98-dark !important;
-  font-family: $w98-font !important;
+  background: var(--w98-desktop) !important;
+  color: var(--w98-ink) !important;
+  font-family: var(--w98-font-ui) !important;
   font-size: 13px;
-  -webkit-font-smoothing: none;
-  -moz-osx-font-smoothing: auto;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+
+  // Authentic 1998 GDI physics: snap state changes cleanly without modern bounce/slide/blur
+  .animated,
+  .q-transition--slide-up-enter-active,
+  .q-transition--slide-up-leave-active,
+  .q-transition--slide-down-enter-active,
+  .q-transition--slide-down-leave-active,
+  .page-slide-left-enter-active,
+  .page-slide-left-leave-active,
+  .page-slide-right-enter-active,
+  .page-slide-right-leave-active,
+  .page-fade-enter-active,
+  .page-fade-leave-active {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  // Universal Win98 dotted keyboard focus indicator
+  button:focus-visible,
+  a:focus-visible,
+  [role="button"]:focus-visible,
+  [role="menuitem"]:focus-visible,
+  .q-btn:focus-visible,
+  .q-tab:focus-visible,
+  .q-item:focus-visible {
+    outline: 1px dotted var(--w98-dark) !important;
+    outline-offset: -3px;
+  }
 
   // Classic Win98 Scrollbars
   ::-webkit-scrollbar {
@@ -136,11 +221,27 @@ body[data-theme="win98"] {
   }
 
   .text-white {
-    color: $w98-dark !important;
+    color: var(--w98-ink) !important;
+  }
+
+  // Preserve crisp WCAG AA+ white ink inside dark / semantic surfaces
+  .bg-primary,
+  .bg-primary .text-white,
+  .bg-primary.text-white,
+  .bg-negative,
+  .bg-negative .text-white,
+  .bg-negative.text-white,
+  .bg-positive,
+  .bg-positive .text-white,
+  .bg-positive.text-white,
+  .win98-titlebar .text-white,
+  .win98-vault-titlebar .text-white,
+  .drawer-titlebar .text-white {
+    color: var(--w98-light) !important;
   }
 
   .text-primary {
-    color: $w98-navy !important;
+    color: var(--w98-selection) !important;
   }
 
   .text-secondary {
@@ -151,12 +252,17 @@ body[data-theme="win98"] {
   .text-grey-5,
   .text-grey-6,
   .text-grey-7 {
-    color: #404040 !important;
+    color: var(--w98-ink-muted) !important;
   }
 
   .bg-primary {
-    background: $w98-navy !important;
-    color: $w98-light !important;
+    background: var(--w98-selection) !important;
+    color: var(--w98-selection-ink) !important;
+  }
+
+  .bg-negative {
+    background: var(--w98-negative) !important;
+    color: var(--w98-light) !important;
   }
 
   .text-amount-positive,
@@ -340,13 +446,30 @@ body[data-theme="win98"] {
   .win98-titlebar {
     height: 24px;
     flex-shrink: 0;
-    background: linear-gradient(90deg, $w98-navy 0%, $w98-navy-end 100%);
-    color: $w98-light !important;
+    background: linear-gradient(
+      90deg,
+      var(--w98-title-active-a) 0%,
+      var(--w98-title-active-b) 100%
+    );
+    color: var(--w98-light) !important;
     display: flex;
     align-items: center;
     justify-content: space-between;
     padding: 2px 3px 2px 5px;
     user-select: none;
+  }
+
+  // Authentic GDI inactive window dimming when a modal dialog is open on top
+  &.q-body--dialog .win98-window > .win98-titlebar {
+    background: linear-gradient(
+      90deg,
+      var(--w98-title-inactive-a) 0%,
+      var(--w98-title-inactive-b) 100%
+    );
+
+    .win98-titlebar-text {
+      color: var(--w98-highlight) !important;
+    }
   }
 
   .win98-titlebar-left {
@@ -401,6 +524,16 @@ body[data-theme="win98"] {
 
     &--close {
       margin-left: 2px;
+    }
+
+    &--mobile-back,
+    &--mobile-refresh {
+      display: none;
+    }
+
+    &:disabled {
+      opacity: 0.6;
+      cursor: default;
     }
   }
 
@@ -545,15 +678,7 @@ body[data-theme="win98"] {
     }
 
     .q-header {
-      position: relative !important;
-      top: auto !important;
-      left: auto !important;
-      right: auto !important;
-      z-index: 2 !important;
-      margin-top: 0 !important;
-      background: $w98-face !important;
-      border-bottom: 1px solid $w98-shadow;
-      box-shadow: 0 1px 0 $w98-light;
+      display: none !important;
     }
 
     .q-page-container {
@@ -603,9 +728,17 @@ body[data-theme="win98"] {
       }
     }
 
+    &--warn {
+      background: var(--w98-tooltip-bg);
+      color: var(--w98-negative);
+      font-weight: 700;
+      padding: 1px 6px;
+    }
+
     &--unit {
       font-weight: 700;
-      font-family: $w98-mono;
+      font-family: var(--w98-font-mono);
+      font-variant-numeric: tabular-nums;
       padding: 1px 8px;
     }
 
@@ -770,8 +903,11 @@ body[data-theme="win98"] {
 
   .win98-start-item-icon {
     width: 18px;
-    text-align: center;
-    font-size: 13px;
+    height: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
   }
 
   // Classic Win98 Taskbar (Flex child so window always fits cleanly above it)
@@ -936,13 +1072,18 @@ body[data-theme="win98"] {
       }
     }
 
-    // Primary buttons get the classic Win98 default-button outer black ring
+    // Primary buttons get the classic Win98 default-button outer black ring + navy emphasis
     &.bg-primary:not(.q-btn--flat):not(.q-btn--outline) {
-      background: $w98-face !important;
-      color: $w98-dark !important;
+      background: var(--w98-face) !important;
+      color: var(--w98-selection) !important;
       box-shadow: inset -1px -1px 0 $w98-dark, inset 1px 1px 0 $w98-dark,
         inset -2px -2px 0 $w98-dark, inset 2px 2px 0 $w98-light,
         inset -3px -3px 0 $w98-shadow, inset 3px 3px 0 $w98-highlight !important;
+
+      .q-icon,
+      svg {
+        color: var(--w98-selection) !important;
+      }
 
       &:active:not(.disabled) {
         box-shadow: inset 1px 1px 0 $w98-dark, inset -1px -1px 0 $w98-dark,
@@ -1162,34 +1303,54 @@ body[data-theme="win98"] {
 // Wallet Main Page (BalanceView, Action Buttons, Property Sheet Tabs, History, Mints)
 // ============================================================================
 body[data-theme="win98"] {
-  // Balance Vault Panel
+  // Balance Vault Panel (Recessed Ledger Well)
   .balance-carousel-shell {
     margin: 6px auto 12px auto !important;
     padding: 14px 12px 10px 12px !important;
     max-width: 480px;
-    background: $w98-field !important;
+    background: var(--w98-field) !important;
     @include w98-inset;
 
     .balance-amount {
-      font-family: $w98-mono !important;
-      color: $w98-navy !important;
-      letter-spacing: -0.02em;
+      font-family: var(--w98-font-mono) !important;
+      font-variant-numeric: tabular-nums;
+      color: var(--w98-selection) !important;
+      letter-spacing: 0;
     }
 
     .balance-secondary-line {
-      font-family: $w98-font !important;
-      color: #404040 !important;
+      font-family: var(--w98-font-ui) !important;
+      font-variant-numeric: tabular-nums;
+      color: var(--w98-ink-muted) !important;
+    }
+
+    .balance-unit-dots {
+      gap: 4px;
+      height: 24px;
+      min-height: 24px;
     }
 
     .balance-unit-dot {
-      border-radius: 0 !important;
-      width: 10px !important;
-      height: 10px !important;
-      background: $w98-face !important;
-      border: 1px solid $w98-dark !important;
+      width: 28px !important;
+      height: 24px !important;
+      background: transparent !important;
+      border: none !important;
+      opacity: 1 !important;
+      transform: none !important;
 
-      &--active {
-        background: $w98-navy !important;
+      &::after {
+        border-radius: 0 !important;
+        width: 10px !important;
+        height: 10px !important;
+        background: var(--w98-face) !important;
+        border: 1px solid var(--w98-dark) !important;
+        box-shadow: inset 1px 1px 0 var(--w98-light),
+          inset -1px -1px 0 var(--w98-shadow);
+      }
+
+      &--active::after {
+        background: var(--w98-selection) !important;
+        box-shadow: none;
       }
     }
   }
@@ -1276,23 +1437,82 @@ body[data-theme="win98"] {
     padding: 12px !important;
   }
 
-  // History Table — Windows Explorer ListView
+  // History Table — Windows Explorer Details ListView
+  .win98-listview-header {
+    display: flex !important;
+    align-items: center;
+    background: var(--w98-face);
+    color: var(--w98-ink);
+    font-family: var(--w98-font-ui);
+    font-size: 11px;
+    font-weight: 700;
+    user-select: none;
+    border-top: 1px solid var(--w98-shadow);
+    border-left: 1px solid var(--w98-shadow);
+    border-right: 1px solid var(--w98-light);
+    margin-bottom: -2px;
+  }
+
+  .win98-listview-col {
+    padding: 3px 8px;
+    text-align: left;
+    box-shadow: inset -1px -1px 0 var(--w98-dark),
+      inset 1px 1px 0 var(--w98-light),
+      inset -2px -2px 0 var(--w98-shadow);
+
+    &--type {
+      width: 56px;
+      flex-shrink: 0;
+    }
+
+    &--activity {
+      flex: 1;
+    }
+
+    &--amount {
+      width: 116px;
+      flex-shrink: 0;
+      text-align: right;
+    }
+  }
+
+  .history-pending-badge {
+    display: inline-block;
+    padding: 0 4px;
+    background: var(--w98-tooltip-bg);
+    color: var(--w98-ink);
+    border: 1px solid var(--w98-dark);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.4;
+  }
+
   [data-testid="history-row"] {
-    background: $w98-field !important;
-    color: $w98-dark !important;
+    background: var(--w98-field) !important;
+    color: var(--w98-ink) !important;
     border-bottom: 1px solid #dfdfdf;
     padding: 8px 10px !important;
 
+    .amount-text {
+      font-family: var(--w98-font-mono) !important;
+      font-variant-numeric: tabular-nums;
+    }
+
     &:hover {
-      background: $w98-navy !important;
-      color: $w98-light !important;
+      background: var(--w98-selection) !important;
+      color: var(--w98-selection-ink) !important;
 
       .text-grey-6,
       .transaction-label,
       .amount-text,
       .transaction-icon,
       .q-icon {
-        color: $w98-light !important;
+        color: var(--w98-selection-ink) !important;
+      }
+
+      .history-pending-badge {
+        background: var(--w98-tooltip-bg);
+        color: var(--w98-ink) !important;
       }
     }
   }
@@ -1351,8 +1571,61 @@ body[data-theme="win98"] {
 // ============================================================================
 body[data-theme="win98"] {
   .q-dialog__backdrop {
-    background: rgba(0, 0, 0, 0.35) !important;
     backdrop-filter: none !important;
+    background-color: transparent !important;
+    background-image: repeating-conic-gradient(
+      rgba(0, 0, 0, 0.45) 0% 25%,
+      transparent 0% 50%
+    ) !important;
+    background-size: 2px 2px !important;
+  }
+
+  // VaultLockScreen -> Authentic Windows 98 Security Logon Dialog
+  .vault-lock-overlay {
+    backdrop-filter: none !important;
+    background-color: var(--w98-desktop) !important;
+    background-image: repeating-conic-gradient(
+      rgba(0, 0, 0, 0.28) 0% 25%,
+      transparent 0% 50%
+    ) !important;
+    background-size: 2px 2px !important;
+  }
+
+  .vault-lock-card {
+    padding: 3px !important;
+    background: var(--w98-face) !important;
+    color: var(--w98-ink) !important;
+    @include w98-outset-window;
+    box-shadow: inset -1px -1px 0 $w98-dark, inset 1px 1px 0 $w98-highlight,
+      inset -2px -2px 0 $w98-shadow, inset 2px 2px 0 $w98-light,
+      4px 4px 0 rgba(0, 0, 0, 0.4) !important;
+
+    .win98-vault-titlebar {
+      display: flex !important;
+      align-items: center;
+      gap: 6px;
+      height: 24px;
+      padding: 2px 6px;
+      background: linear-gradient(
+        90deg,
+        var(--w98-title-active-a) 0%,
+        var(--w98-title-active-b) 100%
+      );
+      color: var(--w98-light);
+      font-family: var(--w98-font-ui);
+      font-size: 12px;
+      font-weight: 700;
+      user-select: none;
+    }
+
+    .win98-vault-titlebar-icon {
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .vault-lock-body {
+      padding: 16px;
+    }
   }
 
   .q-dialog__inner > div,
@@ -1379,15 +1652,34 @@ body[data-theme="win98"] {
     > .q-card__section:first-child {
       background: linear-gradient(
         90deg,
-        $w98-navy 0%,
-        $w98-navy-end 100%
+        var(--w98-title-active-a) 0%,
+        var(--w98-title-active-b) 100%
       ) !important;
-      color: $w98-light !important;
+      color: var(--w98-light) !important;
       padding: 4px 6px !important;
       min-height: 28px;
+      gap: 4px;
+
+      // Authentic Win98 dialog titlebar order: Title left, actions + Close far-right
+      .drawer-title-wrap {
+        order: 1;
+        text-align: left !important;
+        padding-left: 4px;
+      }
+
+      .drawer-scan-btn {
+        order: 2;
+        margin: 0 !important;
+      }
+
+      .drawer-close-btn,
+      .drawer-back-btn {
+        order: 3;
+        margin: 0 !important;
+      }
 
       .text-h6 {
-        color: $w98-light !important;
+        color: var(--w98-light) !important;
         font-size: 13px !important;
         font-weight: 700 !important;
         line-height: 1.2 !important;
@@ -1586,9 +1878,16 @@ body[data-theme="win98"] {
         transform: translate(1px, 1px);
       }
 
-      &:nth-child(12),
-      &:nth-child(13) {
-        color: $w98-red !important;
+      &.calc-key--backspace,
+      &.calc-key--close {
+        color: var(--w98-negative) !important;
+      }
+
+      &.calc-key--enter {
+        color: var(--w98-selection) !important;
+        box-shadow: inset -1px -1px 0 $w98-dark, inset 1px 1px 0 $w98-dark,
+          inset -2px -2px 0 $w98-dark, inset 2px 2px 0 $w98-light,
+          inset -3px -3px 0 $w98-shadow, inset 3px 3px 0 $w98-highlight !important;
       }
     }
   }
@@ -1782,11 +2081,25 @@ body[data-theme="win98"] {
       @include w98-outset;
     }
 
+    .language-menu-overlay,
+    .terms-menu-overlay {
+      backdrop-filter: none !important;
+      animation: none !important;
+      background-color: transparent !important;
+      background-image: repeating-conic-gradient(
+        rgba(0, 0, 0, 0.45) 0% 25%,
+        transparent 0% 50%
+      ) !important;
+      background-size: 2px 2px !important;
+    }
+
     .language-menu,
     .terms-menu {
       border-radius: 0 !important;
       background: $w98-face !important;
       color: $w98-dark !important;
+      backdrop-filter: none !important;
+      animation: none !important;
       @include w98-outset-window;
 
       .language-menu-header,
@@ -1796,11 +2109,22 @@ body[data-theme="win98"] {
           $w98-navy 0%,
           $w98-navy-end 100%
         ) !important;
-        padding: 6px 10px !important;
+        padding: 4px 6px !important;
 
         h3 {
           color: $w98-light !important;
           font-size: 13px !important;
+        }
+
+        .close-btn {
+          width: 22px !important;
+          height: 20px !important;
+          min-width: 22px !important;
+          min-height: 20px !important;
+          padding: 0 !important;
+          background: $w98-face !important;
+          color: $w98-dark !important;
+          @include w98-outset;
         }
       }
 
@@ -1922,38 +2246,35 @@ body[data-theme="win98"] {
     }
   }
 
-  // Compact mobile / Home Screen PWA proportions
+  // Pocket Workstation 98 — Mobile / Home Screen PWA Proportions
   @media (max-width: 639px) {
     .win98-titlebar {
-      height: 26px;
-      padding: 2px 4px 2px 6px;
+      height: 32px;
+      padding: 3px 4px 3px 6px;
+    }
+
+    .win98-titlebar-text {
+      font-size: 13px;
+    }
+
+    .win98-winbtn--desktop-only {
+      display: none !important;
+    }
+
+    .win98-winbtn--mobile-back,
+    .win98-winbtn--mobile-refresh {
+      display: flex !important;
+      width: 28px;
+      height: 24px;
+    }
+
+    .win98-winbtn--close {
+      width: 28px;
+      height: 24px;
     }
 
     .win98-menubar {
-      height: 24px;
-      padding: 1px 2px;
-      overflow: visible;
-    }
-
-    .win98-menu-trigger {
-      padding: 2px 5px;
-      font-size: 11px;
-      white-space: nowrap;
-    }
-
-    .win98-menu-wrap:nth-child(n + 4) .win98-dropdown {
-      left: auto;
-      right: 0;
-    }
-
-    .win98-dropdown {
-      min-width: 196px;
-      max-width: calc(100vw - 12px);
-    }
-
-    .win98-window-body .q-toolbar {
-      min-height: 32px !important;
-      padding: 2px 6px !important;
+      display: none !important;
     }
 
     // Tighten WalletPage top spacing so Balance / Join-a-mint, Receive/Scan/Send,
@@ -1973,27 +2294,27 @@ body[data-theme="win98"] {
 
     .wallet-action-btn {
       min-width: 104px !important;
-      height: 36px !important;
+      height: 40px !important;
       font-size: 13px !important;
       padding-left: 10px !important;
       padding-right: 10px !important;
     }
 
     .scan-button-container .q-btn {
-      width: 42px !important;
-      height: 36px !important;
+      width: 44px !important;
+      height: 40px !important;
     }
 
     .win98-statusbar {
-      height: 22px;
-      font-size: 10px;
+      height: 24px;
+      font-size: 11px;
       gap: 2px;
       padding: 2px 2px 1px 2px;
     }
 
     .win98-status-pane {
-      font-size: 10px;
-      padding: 1px 5px;
+      font-size: 11px;
+      padding: 1px 6px;
     }
 
     .win98-status-grip {
@@ -2001,23 +2322,24 @@ body[data-theme="win98"] {
     }
 
     .win98-taskbar {
-      gap: 3px;
-      padding: 3px 4px calc(3px + env(safe-area-inset-bottom, 0px)) 4px;
+      min-height: 44px;
+      gap: 4px;
+      padding: 4px 6px calc(4px + env(safe-area-inset-bottom, 0px)) 6px;
     }
 
     .win98-start-btn {
-      height: 26px;
-      padding: 0 7px 0 5px;
-      font-size: 12px;
+      height: 36px;
+      padding: 0 10px 0 8px;
+      font-size: 13px;
     }
 
     .win98-task-item {
-      height: 26px;
+      height: 36px;
       flex: 1 1 0;
       min-width: 0;
       max-width: none;
-      padding: 0 6px;
-      font-size: 11px;
+      padding: 0 8px;
+      font-size: 12px;
     }
 
     .win98-taskbar-spacer {
@@ -2025,10 +2347,20 @@ body[data-theme="win98"] {
     }
 
     .win98-tray {
-      height: 24px;
-      padding: 0 6px;
-      gap: 4px;
-      font-size: 11px;
+      height: 32px;
+      padding: 0 8px;
+      gap: 5px;
+      font-size: 12px;
+    }
+
+    .win98-start-menu {
+      bottom: calc(44px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .win98-start-item {
+      min-height: 40px;
+      padding: 8px 10px;
+      font-size: 13px;
     }
 
     // Compact Welcome Setup Wizard slides for mobile Home Screen fit

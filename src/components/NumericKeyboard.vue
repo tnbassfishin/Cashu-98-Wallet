@@ -20,18 +20,31 @@
         <q-btn flat class="text-h5" @click="addDigit('8')">8</q-btn>
         <q-btn flat class="text-h5" @click="addDigit('9')">9</q-btn>
 
-        <q-btn flat class="text-h5 invisible" disable>•</q-btn>
+        <q-btn flat class="text-h5 invisible calc-key--spacer" disable>•</q-btn>
         <q-btn flat class="text-h5" @click="addDigit('0')">0</q-btn>
-        <q-btn flat class="text-h5" @click="backspace">
+        <q-btn
+          flat
+          class="text-h5 calc-key--backspace"
+          aria-label="Backspace"
+          @click="backspace"
+        >
           <q-icon name="chevron_left" size="md" />
         </q-btn>
-        <q-btn v-if="!hideClose" flat @click="closeKeyboard">{{
-          $t("NumericKeyboard.actions.close.label")
-        }}</q-btn>
+        <q-btn
+          v-if="!hideClose"
+          flat
+          class="calc-key--close"
+          @click="closeKeyboard"
+          >{{ $t("NumericKeyboard.actions.close.label") }}</q-btn
+        >
         <br v-if="!hideClose || !hideEnter" />
-        <q-btn v-if="!hideEnter" flat @click="emitDone">{{
-          $t("NumericKeyboard.actions.enter.label")
-        }}</q-btn>
+        <q-btn
+          v-if="!hideEnter"
+          flat
+          class="calc-key--enter"
+          @click="emitDone"
+          >{{ $t("NumericKeyboard.actions.enter.label") }}</q-btn
+        >
       </div>
     </div>
   </transition>

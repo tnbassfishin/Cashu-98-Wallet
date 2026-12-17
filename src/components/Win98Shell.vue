@@ -53,8 +53,54 @@
             </div>
             <div class="win98-titlebar-controls">
               <button
+                v-if="isSubpage"
                 type="button"
-                class="win98-winbtn"
+                class="win98-winbtn win98-winbtn--mobile-back"
+                aria-label="Back"
+                title="Back"
+                @click.stop="goBack"
+              >
+                <svg
+                  width="9"
+                  height="9"
+                  viewBox="0 0 9 9"
+                  shape-rendering="crispEdges"
+                  aria-hidden="true"
+                >
+                  <path d="M6 1H5v1H4v1H3v1H2v1h1v1h1v1h1v1h1V1z" fill="#000" />
+                </svg>
+              </button>
+              <button
+                v-else
+                type="button"
+                class="win98-winbtn win98-winbtn--mobile-refresh"
+                aria-label="Refresh Wallet"
+                title="Refresh Wallet"
+                :disabled="uiStore.globalMutexLock"
+                @click.stop="refreshWallet"
+              >
+                <svg
+                  width="11"
+                  height="11"
+                  viewBox="0 0 11 11"
+                  shape-rendering="crispEdges"
+                  aria-hidden="true"
+                >
+                  <rect x="3" y="1" width="5" height="1" fill="#000" />
+                  <rect x="2" y="2" width="1" height="2" fill="#000" />
+                  <rect x="8" y="2" width="1" height="2" fill="#000" />
+                  <rect x="7" y="4" width="3" height="1" fill="#000" />
+                  <rect x="8" y="5" width="1" height="1" fill="#000" />
+                  <rect x="3" y="9" width="5" height="1" fill="#000" />
+                  <rect x="2" y="7" width="1" height="2" fill="#000" />
+                  <rect x="8" y="7" width="1" height="2" fill="#000" />
+                  <rect x="1" y="6" width="3" height="1" fill="#000" />
+                  <rect x="2" y="5" width="1" height="1" fill="#000" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                class="win98-winbtn win98-winbtn--desktop-only"
                 aria-label="Minimize"
                 title="Minimize"
                 @click.stop="isMinimized = true"
@@ -64,13 +110,14 @@
                   height="9"
                   viewBox="0 0 9 9"
                   shape-rendering="crispEdges"
+                  aria-hidden="true"
                 >
                   <rect x="1" y="7" width="6" height="2" fill="#000000" />
                 </svg>
               </button>
               <button
                 type="button"
-                class="win98-winbtn"
+                class="win98-winbtn win98-winbtn--desktop-only"
                 :aria-label="isMaximized ? 'Restore' : 'Maximize'"
                 :title="isMaximized ? 'Restore' : 'Maximize'"
                 @click.stop="toggleMaximize"
@@ -81,6 +128,7 @@
                   height="9"
                   viewBox="0 0 9 9"
                   shape-rendering="crispEdges"
+                  aria-hidden="true"
                 >
                   <rect x="0" y="0" width="9" height="2" fill="#000000" />
                   <rect x="0" y="0" width="1" height="9" fill="#000000" />
@@ -93,6 +141,7 @@
                   height="9"
                   viewBox="0 0 9 9"
                   shape-rendering="crispEdges"
+                  aria-hidden="true"
                 >
                   <rect x="2" y="0" width="7" height="2" fill="#000000" />
                   <rect x="8" y="0" width="1" height="6" fill="#000000" />
@@ -106,6 +155,7 @@
               <button
                 type="button"
                 class="win98-winbtn win98-winbtn--close"
+                :class="{ 'win98-winbtn--desktop-only': !isSubpage }"
                 :aria-label="isSubpage ? 'Back to Wallet' : 'Minimize Window'"
                 :title="isSubpage ? 'Close Window' : 'Minimize'"
                 @click.stop="handleCloseButton"
@@ -115,6 +165,7 @@
                   height="9"
                   viewBox="0 0 9 9"
                   shape-rendering="crispEdges"
+                  aria-hidden="true"
                 >
                   <path
                     d="M1 1h2v1h1v1h1V2h1V1h2v1H7v1H6v1H5v1h1v1h1v1h1v1H6V7H5V6H4v1H3v1H1V7h1V6h1V5h1V4H3V3H2V2H1V1z"
@@ -126,10 +177,13 @@
           </div>
 
           <!-- Classic Windows 98 Menu Bar -->
-          <div class="win98-menubar" role="menubar">
+          <div class="win98-menubar" role="menubar" aria-label="Wallet Menu">
             <div v-for="menu in menus" :key="menu.id" class="win98-menu-wrap">
               <button
                 type="button"
+                role="menuitem"
+                aria-haspopup="menu"
+                :aria-expanded="openMenu === menu.id"
                 class="win98-menu-trigger"
                 :class="{ 'win98-menu-trigger--open': openMenu === menu.id }"
                 @click.stop="toggleMenu(menu.id)"
@@ -142,10 +196,15 @@
                 v-if="openMenu === menu.id"
                 class="win98-dropdown"
                 role="menu"
+                :aria-label="menu.label"
                 @click.stop
               >
                 <template v-for="(item, idx) in menu.items" :key="idx">
-                  <div v-if="item.separator" class="win98-dropdown-sep"></div>
+                  <div
+                    v-if="item.separator"
+                    class="win98-dropdown-sep"
+                    role="separator"
+                  ></div>
                   <button
                     v-else
                     type="button"
@@ -153,7 +212,7 @@
                     role="menuitem"
                     @click="runMenuItem(item)"
                   >
-                    <span class="win98-dropdown-check">{{
+                    <span class="win98-dropdown-check" aria-hidden="true">{{
                       item.checked ? "✓" : ""
                     }}</span>
                     <span class="win98-dropdown-label">{{ item.label }}</span>
@@ -169,7 +228,7 @@
 
             <div class="win98-menubar-spacer"></div>
 
-            <!-- Quick Win98 Toolbar Navigation on Subpages -->
+            <!-- Quick Win98 Toolbar Actions -->
             <button
               v-if="isSubpage"
               type="button"
@@ -177,6 +236,17 @@
               @click.stop="goBack"
             >
               ◀ Back
+            </button>
+            <button
+              v-else
+              type="button"
+              class="win98-menubar-back"
+              title="Refresh Wallet (F5)"
+              aria-label="Refresh Wallet"
+              :disabled="uiStore.globalMutexLock"
+              @click.stop="refreshWallet"
+            >
+              Refresh
             </button>
           </div>
 
@@ -198,6 +268,12 @@
                 {{ activeMintDisplay }}
               </span>
             </button>
+            <div
+              v-if="isStaging"
+              class="win98-status-pane win98-status-pane--warn"
+            >
+              STAGING
+            </div>
             <div class="win98-status-pane win98-status-pane--unit">
               {{ (activeUnit || "sat").toUpperCase() }}
             </div>
@@ -254,96 +330,27 @@
           ><span class="win98-start-banner-light">98</span>
         </div>
         <div class="win98-start-items">
-          <button
-            type="button"
-            class="win98-start-item"
-            @click="startAction('receive')"
-          >
-            <span class="win98-start-item-icon">📥</span>
-            <span><u>R</u>eceive Ecash / Lightning...</span>
-          </button>
-          <button
-            type="button"
-            class="win98-start-item"
-            @click="startAction('send')"
-          >
-            <span class="win98-start-item-icon">📤</span>
-            <span><u>S</u>end Ecash / Lightning...</span>
-          </button>
-          <button
-            type="button"
-            class="win98-start-item"
-            @click="startAction('scan')"
-          >
-            <span class="win98-start-item-icon">📷</span>
-            <span>Scan <u>Q</u>R Code</span>
-          </button>
-          <div class="win98-dropdown-sep"></div>
-          <button
-            type="button"
-            class="win98-start-item"
-            @click="startAction('mints')"
-          >
-            <span class="win98-start-item-icon">🏦</span>
-            <span><u>M</u>ints Explorer</span>
-          </button>
-          <button
-            type="button"
-            class="win98-start-item"
-            @click="startAction('discover')"
-          >
-            <span class="win98-start-item-icon">🌐</span>
-            <span><u>D</u>iscover Mints (Nostr)</span>
-          </button>
-          <button
-            type="button"
-            class="win98-start-item"
-            @click="startAction('backup')"
-          >
-            <span class="win98-start-item-icon">💾</span>
-            <span><u>B</u>ackup &amp; Seed Phrase</span>
-          </button>
-          <button
-            type="button"
-            class="win98-start-item"
-            @click="startAction('nwc')"
-          >
-            <span class="win98-start-item-icon">🔌</span>
-            <span>Nostr <u>W</u>allet Connect</span>
-          </button>
-          <button
-            type="button"
-            class="win98-start-item"
-            @click="startAction('settings')"
-          >
-            <span class="win98-start-item-icon">⚙️</span>
-            <span><u>C</u>ontrol Panel (Settings)</span>
-          </button>
-          <button
-            type="button"
-            class="win98-start-item"
-            @click="startAction('appearance')"
-          >
-            <span class="win98-start-item-icon">🎨</span>
-            <span><u>A</u>ppearance &amp; Themes</span>
-          </button>
-          <div class="win98-dropdown-sep"></div>
-          <button
-            type="button"
-            class="win98-start-item"
-            @click="startAction('about')"
-          >
-            <span class="win98-start-item-icon">ℹ️</span>
-            <span>About Cashu 98...</span>
-          </button>
-          <button
-            type="button"
-            class="win98-start-item"
-            @click="startAction('reload')"
-          >
-            <span class="win98-start-item-icon">🔄</span>
-            <span><u>R</u>estart Wallet...</span>
-          </button>
+          <template v-for="(item, idx) in startMenuItems" :key="idx">
+            <div
+              v-if="item.separator"
+              class="win98-dropdown-sep"
+              role="separator"
+            ></div>
+            <button
+              v-else
+              type="button"
+              role="menuitem"
+              class="win98-start-item"
+              @click="startAction(item.action!)"
+            >
+              <span
+                class="win98-start-item-icon"
+                aria-hidden="true"
+                v-html="item.svg"
+              ></span>
+              <span>{{ item.label }}</span>
+            </button>
+          </template>
         </div>
       </div>
 
@@ -353,6 +360,8 @@
           type="button"
           class="win98-start-btn"
           :class="{ 'win98-start-btn--pressed': startMenuOpen }"
+          aria-haspopup="menu"
+          :aria-expanded="startMenuOpen"
           data-testid="win98-start-button"
           @click="toggleStartMenu"
         >
@@ -380,7 +389,7 @@
           type="button"
           class="win98-task-item"
           :class="{ 'win98-task-item--active': !isMinimized }"
-          @click="isMinimized = !isMinimized"
+          @click="handleTaskItemClick"
         >
           <svg
             width="14"
@@ -465,6 +474,13 @@ interface MenuItemDef {
   action?: () => void;
 }
 
+interface StartMenuItemDef {
+  label?: string;
+  action?: string;
+  svg?: string;
+  separator?: boolean;
+}
+
 export default defineComponent({
   name: "Win98Shell",
   props: {
@@ -506,10 +522,82 @@ export default defineComponent({
     const onOffline = () => {
       isOffline.value = true;
     };
+    const isStaging = computed(
+      () =>
+        typeof location !== "undefined" && location.host.includes("staging")
+    );
+
+    const refreshWallet = () => {
+      if (uiStore.globalMutexLock) return;
+      window.location.reload();
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+
       if (e.key === "Escape") {
         startMenuOpen.value = false;
         openMenu.value = null;
+        return;
+      }
+
+      if (openMenu.value && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+        e.preventDefault();
+        const ids = menus.value.map((m) => m.id);
+        const idx = ids.indexOf(openMenu.value);
+        const nextIdx =
+          e.key === "ArrowRight"
+            ? (idx + 1) % ids.length
+            : (idx - 1 + ids.length) % ids.length;
+        openMenu.value = ids[nextIdx];
+        return;
+      }
+
+      if (
+        (openMenu.value || startMenuOpen.value) &&
+        (e.key === "ArrowDown" || e.key === "ArrowUp")
+      ) {
+        const container = openMenu.value
+          ? document.querySelector(".win98-dropdown")
+          : document.querySelector(".win98-start-menu");
+        if (!container) return;
+        const items = Array.from(
+          container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+        );
+        if (!items.length) return;
+        e.preventDefault();
+        const current = items.indexOf(
+          document.activeElement as HTMLButtonElement
+        );
+        const next =
+          e.key === "ArrowDown"
+            ? current < 0
+              ? 0
+              : (current + 1) % items.length
+            : current <= 0
+              ? items.length - 1
+              : current - 1;
+        items[next]?.focus();
+        return;
+      }
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !isEditable) {
+        const key = e.key.toLowerCase();
+        if (key === "r") {
+          e.preventDefault();
+          startAction("receive");
+        } else if (key === "s") {
+          e.preventDefault();
+          startAction("send");
+        } else if (key === "m") {
+          e.preventDefault();
+          startAction("mints");
+        }
       }
     };
 
@@ -619,6 +707,19 @@ export default defineComponent({
       } else {
         isMinimized.value = true;
       }
+    };
+
+    const handleTaskItemClick = () => {
+      const isCompact =
+        typeof window !== "undefined" && window.innerWidth < 640;
+      if (isCompact) {
+        isMinimized.value = false;
+        if (props.isSubpage) {
+          router.push("/");
+        }
+        return;
+      }
+      isMinimized.value = !isMinimized.value;
     };
 
     const ensureOnWalletThen = async (fn: () => void) => {
@@ -788,6 +889,156 @@ export default defineComponent({
       startAction(icon.action);
     };
 
+    const startMenuItems: StartMenuItemDef[] = [
+      {
+        label: "Receive Ecash / Lightning...",
+        action: "receive",
+        svg: `<svg width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+          <rect x="2" y="9" width="12" height="5" fill="#000"/>
+          <rect x="3" y="10" width="10" height="3" fill="#fff"/>
+          <rect x="7" y="1" width="2" height="6" fill="#008000"/>
+          <rect x="5" y="5" width="6" height="2" fill="#008000"/>
+          <rect x="6" y="7" width="4" height="1" fill="#008000"/>
+          <rect x="7" y="8" width="2" height="1" fill="#008000"/>
+        </svg>`,
+      },
+      {
+        label: "Send Ecash / Lightning...",
+        action: "send",
+        svg: `<svg width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+          <rect x="1" y="6" width="14" height="8" fill="#000"/>
+          <rect x="2" y="7" width="12" height="6" fill="#ffffc0"/>
+          <rect x="3" y="8" width="2" height="1" fill="#000080"/>
+          <rect x="5" y="9" width="2" height="1" fill="#000080"/>
+          <rect x="7" y="10" width="2" height="1" fill="#000080"/>
+          <rect x="9" y="9" width="2" height="1" fill="#000080"/>
+          <rect x="11" y="8" width="2" height="1" fill="#000080"/>
+          <rect x="7" y="1" width="2" height="4" fill="#b00000"/>
+          <rect x="5" y="2" width="6" height="1" fill="#b00000"/>
+        </svg>`,
+      },
+      {
+        label: "Scan QR Code",
+        action: "scan",
+        svg: `<svg width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+          <rect x="1" y="1" width="5" height="5" fill="#000"/>
+          <rect x="2" y="2" width="3" height="3" fill="#fff"/>
+          <rect x="3" y="3" width="1" height="1" fill="#000"/>
+          <rect x="10" y="1" width="5" height="5" fill="#000"/>
+          <rect x="11" y="2" width="3" height="3" fill="#fff"/>
+          <rect x="12" y="3" width="1" height="1" fill="#000"/>
+          <rect x="1" y="10" width="5" height="5" fill="#000"/>
+          <rect x="2" y="11" width="3" height="3" fill="#fff"/>
+          <rect x="3" y="12" width="1" height="1" fill="#000"/>
+          <rect x="7" y="7" width="2" height="2" fill="#000080"/>
+          <rect x="10" y="10" width="2" height="2" fill="#000"/>
+          <rect x="13" y="12" width="2" height="3" fill="#000"/>
+          <rect x="10" y="13" width="2" height="2" fill="#000"/>
+        </svg>`,
+      },
+      { separator: true },
+      {
+        label: "Mints Explorer",
+        action: "mints",
+        svg: `<svg width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+          <rect x="2" y="5" width="12" height="2" fill="#000"/>
+          <rect x="4" y="3" width="8" height="2" fill="#808080"/>
+          <rect x="6" y="1" width="4" height="2" fill="#c0c0c0"/>
+          <rect x="3" y="7" width="2" height="5" fill="#c0c0c0"/>
+          <rect x="7" y="7" width="2" height="5" fill="#c0c0c0"/>
+          <rect x="11" y="7" width="2" height="5" fill="#c0c0c0"/>
+          <rect x="2" y="12" width="12" height="2" fill="#000"/>
+        </svg>`,
+      },
+      {
+        label: "Discover Mints (Nostr)",
+        action: "discover",
+        svg: `<svg width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+          <rect x="4" y="2" width="8" height="12" fill="#000080"/>
+          <rect x="2" y="4" width="12" height="8" fill="#000080"/>
+          <rect x="5" y="3" width="6" height="10" fill="#1084d0"/>
+          <rect x="3" y="5" width="10" height="6" fill="#1084d0"/>
+          <rect x="4" y="5" width="3" height="3" fill="#008000"/>
+          <rect x="9" y="7" width="3" height="4" fill="#008000"/>
+          <rect x="7" y="3" width="2" height="2" fill="#008000"/>
+        </svg>`,
+      },
+      {
+        label: "Backup & Seed Phrase",
+        action: "backup",
+        svg: `<svg width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+          <rect x="2" y="1" width="12" height="14" fill="#000"/>
+          <rect x="3" y="2" width="10" height="12" fill="#000080"/>
+          <rect x="5" y="2" width="6" height="5" fill="#c0c0c0"/>
+          <rect x="9" y="3" width="1" height="3" fill="#000080"/>
+          <rect x="4" y="9" width="8" height="5" fill="#fff"/>
+          <rect x="5" y="11" width="6" height="1" fill="#808080"/>
+        </svg>`,
+      },
+      {
+        label: "Nostr Wallet Connect",
+        action: "nwc",
+        svg: `<svg width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+          <rect x="5" y="1" width="2" height="4" fill="#808080"/>
+          <rect x="9" y="1" width="2" height="4" fill="#808080"/>
+          <rect x="4" y="5" width="8" height="5" fill="#000"/>
+          <rect x="5" y="6" width="6" height="3" fill="#ffff00"/>
+          <rect x="7" y="10" width="2" height="5" fill="#000"/>
+        </svg>`,
+      },
+      {
+        label: "Control Panel (Settings)",
+        action: "settings",
+        svg: `<svg width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+          <rect x="1" y="2" width="14" height="12" fill="#000"/>
+          <rect x="2" y="3" width="12" height="10" fill="#c0c0c0"/>
+          <rect x="3" y="4" width="10" height="2" fill="#000080"/>
+          <rect x="4" y="8" width="8" height="1" fill="#808080"/>
+          <rect x="6" y="7" width="2" height="3" fill="#fff"/>
+          <rect x="4" y="11" width="8" height="1" fill="#808080"/>
+          <rect x="9" y="10" width="2" height="3" fill="#fff"/>
+        </svg>`,
+      },
+      {
+        label: "Appearance & Themes",
+        action: "appearance",
+        svg: `<svg width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+          <rect x="1" y="2" width="14" height="10" fill="#000"/>
+          <rect x="2" y="3" width="12" height="8" fill="#008080"/>
+          <rect x="3" y="4" width="4" height="3" fill="#ffff00"/>
+          <rect x="8" y="4" width="5" height="3" fill="#ff0080"/>
+          <rect x="3" y="8" width="10" height="2" fill="#c0c0c0"/>
+          <rect x="6" y="12" width="4" height="2" fill="#808080"/>
+          <rect x="4" y="14" width="8" height="1" fill="#000"/>
+        </svg>`,
+      },
+      { separator: true },
+      {
+        label: "About Cashu 98...",
+        action: "about",
+        svg: `<svg width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+          <rect x="3" y="1" width="10" height="14" fill="#000"/>
+          <rect x="4" y="2" width="8" height="12" fill="#ffffe1"/>
+          <rect x="7" y="4" width="2" height="2" fill="#000080"/>
+          <rect x="7" y="7" width="2" height="5" fill="#000080"/>
+        </svg>`,
+      },
+      {
+        label: "Restart Wallet...",
+        action: "reload",
+        svg: `<svg width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+          <rect x="4" y="2" width="8" height="2" fill="#008000"/>
+          <rect x="2" y="4" width="2" height="4" fill="#008000"/>
+          <rect x="12" y="4" width="2" height="3" fill="#008000"/>
+          <rect x="10" y="6" width="5" height="2" fill="#008000"/>
+          <rect x="4" y="12" width="8" height="2" fill="#000080"/>
+          <rect x="12" y="8" width="2" height="4" fill="#000080"/>
+          <rect x="2" y="9" width="2" height="3" fill="#000080"/>
+          <rect x="1" y="8" width="5" height="2" fill="#000080"/>
+        </svg>`,
+      },
+    ];
+
     const menus = computed(() => [
       {
         id: "file",
@@ -795,12 +1046,12 @@ export default defineComponent({
         items: [
           {
             label: "Receive Ecash / Lightning...",
-            shortcut: "Ctrl+R",
+            shortcut: "Alt+R",
             action: () => startAction("receive"),
           },
           {
             label: "Send Ecash / Lightning...",
-            shortcut: "Ctrl+S",
+            shortcut: "Alt+S",
             action: () => startAction("send"),
           },
           {
@@ -816,7 +1067,7 @@ export default defineComponent({
           {
             label: "Refresh Wallet",
             shortcut: "F5",
-            action: () => window.location.reload(),
+            action: () => refreshWallet(),
           },
         ] as MenuItemDef[],
       },
@@ -867,6 +1118,7 @@ export default defineComponent({
           },
           {
             label: "Mints Tab",
+            shortcut: "Alt+M",
             action: () => openMintsTab(),
           },
           {
@@ -945,19 +1197,24 @@ export default defineComponent({
       openMenu,
       selectedIcon,
       isOffline,
+      isStaging,
+      uiStore,
       clockText,
       activeUnit,
       activeMintDisplay,
       mintDotClass,
       windowTitle,
       desktopIcons,
+      startMenuItems,
       menus,
       closeMenus,
       toggleStartMenu,
       toggleMenu,
       toggleMaximize,
       goBack,
+      refreshWallet,
       handleCloseButton,
+      handleTaskItemClick,
       openMintsTab,
       startAction,
       handleDesktopIcon,

@@ -7,18 +7,27 @@
     transition-hide="slide-down"
   >
     <q-card class="drawer-card text-white full-width-card q-pb-lg">
-      <q-card-section class="row items-center q-pb-sm">
-        <q-btn flat round dense v-close-popup class="q-ml-sm" color="primary">
+      <q-card-section class="row items-center q-pb-sm drawer-titlebar">
+        <q-btn
+          flat
+          round
+          dense
+          v-close-popup
+          aria-label="Close"
+          class="q-ml-sm drawer-close-btn"
+          color="primary"
+        >
           <XIcon />
         </q-btn>
-        <div class="col text-center">
+        <div class="col text-center drawer-title-wrap">
           <span class="text-h6">{{ $t("ReceiveDialog.title") }}</span>
         </div>
         <q-btn
           flat
           round
           dense
-          class="q-mr-sm"
+          aria-label="Scan QR Code"
+          class="q-mr-sm drawer-scan-btn"
           @click="showCamera"
           color="primary"
         >
