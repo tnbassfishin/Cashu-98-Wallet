@@ -2,7 +2,13 @@ import { defineStore } from "pinia";
 import { liveQuery } from "dexie";
 import { MeltQuoteState, MintQuoteState } from "@cashu/cashu-ts";
 import { cashuDb } from "./dexie";
-import { markVaultEnvelopeDirty } from "./vaultState";
+import { isVaultLockedState, markVaultEnvelopeDirty } from "./vaultState";
+
+function assertVaultUnlockedForHistoryWrite(): void {
+  if (isVaultLockedState()) {
+    throw new Error("Wallet is locked; refusing to write payment history");
+  }
+}
 import { PaymentMethod } from "src/stores/walletTypes";
 import { currentDateStr } from "src/js/utils";
 import {
@@ -401,6 +407,7 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
       );
     },
     async addPayment(invoice: LegacyInvoiceHistory) {
+      assertVaultUnlockedForHistoryWrite();
       markVaultEnvelopeDirty();
       const { payment, mintQuote, meltQuote } =
         buildPaymentRowsFromLegacyInvoice(invoice);
@@ -469,6 +476,7 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
       },
       options?: { direction?: PaymentDirection }
     ) {
+      assertVaultUnlockedForHistoryWrite();
       markVaultEnvelopeDirty();
       // Read inside the transaction so an update that overlaps
       // removePaymentByQuote cannot write back a quote row it just deleted.
@@ -520,6 +528,7 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
       quote: string,
       options?: { direction?: PaymentDirection }
     ) {
+      assertVaultUnlockedForHistoryWrite();
       markVaultEnvelopeDirty();
       const removed = await cashuDb.transaction(
         "rw",
@@ -563,6 +572,7 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
       quote: string,
       updates?: { amount?: number; mintQuote?: any; meltQuote?: any }
     ) {
+      assertVaultUnlockedForHistoryWrite();
       markVaultEnvelopeDirty();
       const rows = await cashuDb.paymentHistory
         .where("quote")
@@ -611,6 +621,8 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
       method: QuoteMethod,
       expectedQuoteId?: string
     ) {
+      assertVaultUnlockedForHistoryWrite();
+      markVaultEnvelopeDirty();
       if (expectedQuoteId && quote?.quote && quote.quote !== expectedQuoteId) {
         throw new Error("Mismatched mint quote ID in upsertMintQuote");
       }
@@ -626,6 +638,8 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
       method: QuoteMethod,
       expectedQuoteId?: string
     ) {
+      assertVaultUnlockedForHistoryWrite();
+      markVaultEnvelopeDirty();
       if (expectedQuoteId && quote?.quote && quote.quote !== expectedQuoteId) {
         throw new Error("Mismatched melt quote ID in upsertMeltQuote");
       }

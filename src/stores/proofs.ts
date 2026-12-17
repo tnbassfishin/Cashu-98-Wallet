@@ -94,6 +94,7 @@ export const useProofsStore = defineStore("proofs", {
       reserved: boolean = true,
       quote?: string
     ) {
+      assertVaultUnlockedForProofWrite();
       markVaultEnvelopeDirty();
       const setQuote: string | undefined = reserved ? quote : undefined;
       await cashuDb.transaction("rw", cashuDb.proofs, async () => {
@@ -163,6 +164,7 @@ export const useProofsStore = defineStore("proofs", {
       });
     },
     async removeProofs(proofs: ProofLike[]) {
+      assertVaultUnlockedForProofWrite();
       markVaultEnvelopeDirty();
       const walletProofs = this.proofsToWalletProofs(proofs);
       await cashuDb.transaction("rw", cashuDb.proofs, async () => {

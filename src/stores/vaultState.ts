@@ -32,6 +32,10 @@ export function markVaultEnvelopeDirty(): void {
   }
 }
 
+export function hasActiveCriticalWalletWrites(): boolean {
+  return activeCriticalWrites > 0;
+}
+
 export function beginCriticalWalletWrite(): void {
   activeCriticalWrites += 1;
 }
@@ -47,20 +51,29 @@ export function endCriticalWalletWrite(): void {
   }
 }
 
+/**
+ * Waits up to `timeoutMs` for all active critical wallet writes to complete.
+ * Returns `true` if all writes drained cleanly, or `false` if the timeout
+ * elapsed while critical writes are still active.
+ */
 export async function waitForCriticalWalletWrites(
   timeoutMs = 5000
-): Promise<void> {
-  if (activeCriticalWrites === 0) return;
-  await new Promise<void>((resolve) => {
+): Promise<boolean> {
+  if (activeCriticalWrites === 0) return true;
+  return await new Promise<boolean>((resolve) => {
     let settled = false;
-    const done = () => {
+    const finish = (drained: boolean) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      criticalWriteWaiters.delete(done);
-      resolve();
+      criticalWriteWaiters.delete(onDrained);
+      resolve(drained);
     };
-    const timer = setTimeout(done, timeoutMs);
-    criticalWriteWaiters.add(done);
+    const onDrained = () => finish(true);
+    const timer = setTimeout(
+      () => finish(activeCriticalWrites === 0),
+      timeoutMs
+    );
+    criticalWriteWaiters.add(onDrained);
   });
 }

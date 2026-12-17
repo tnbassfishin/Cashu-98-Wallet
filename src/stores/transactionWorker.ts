@@ -22,6 +22,7 @@ import { useUiStore } from "src/stores/ui";
 import {
   beginCriticalWalletWrite,
   endCriticalWalletWrite,
+  isVaultLockedState,
 } from "src/stores/vaultState";
 import { currentDateStr } from "src/js/utils";
 import { createSubpaymentHistoryQuote } from "src/js/invoice-history";
@@ -409,7 +410,7 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
       id: string,
       forceStart = false
     ) {
-      if (!id) return;
+      if (!id || isVaultLockedState()) return;
       const exists = this.outgoingPayments.some(
         (entry) => entry.type === type && entry.id === id
       );

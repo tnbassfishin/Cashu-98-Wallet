@@ -21,6 +21,7 @@ import { createVerifiedNdk } from "src/js/nostr-utils";
 import { cashuDb } from "./dexie";
 import {
   getVaultMutationGeneration,
+  hasActiveCriticalWalletWrites,
   registerVaultLockedChecker,
   waitForCriticalWalletWrites,
 } from "./vaultState";
@@ -930,12 +931,22 @@ export const useVaultStore = defineStore("vault", {
       return syncChain;
     },
 
-    async lockVault(): Promise<void> {
+    async lockVault(waitTimeoutMs = 5000): Promise<void> {
       if (!this.enabled) return;
-      await waitForCriticalWalletWrites(5000);
+      const drained = await waitForCriticalWalletWrites(waitTimeoutMs);
+      if (!drained || hasActiveCriticalWalletWrites()) {
+        throw new Error(
+          "Cannot lock vault while a mint or payment operation is still in progress"
+        );
+      }
       const uiStore = useUiStore();
       await uiStore.lockMutex("foreground");
       try {
+        if (hasActiveCriticalWalletWrites()) {
+          throw new Error(
+            "Cannot lock vault while a mint or payment operation is still in progress"
+          );
+        }
         if (!this.locked && cachedVaultKey && cachedVaultSalt) {
           await this.syncVault();
         }
