@@ -24,6 +24,7 @@ import {
   endCriticalWalletWrite,
 } from "../vaultState";
 import { usePaymentHistoryStore } from "../paymentHistory";
+import { useP2PKStore } from "../p2pk";
 import { useProofsStore } from "../proofs";
 import { useTokensStore } from "../tokens";
 import { useTransactionWorkerStore } from "../transactionWorker";
@@ -699,5 +700,49 @@ describe("Multi-Model Security Hardening Round 6", () => {
     expect(vault.enabled).toBe(false);
     expect(vault.locked).toBe(false);
     expect(localStorage.getItem("cashu.mnemonic")).toContain("abandon");
+  });
+
+  it("preserves pre-existing localStorage P2PKKeys during enableVault even when Pinia default is empty []", async () => {
+    const p2pkStore = useP2PKStore();
+    expect(p2pkStore.p2pkKeys).toEqual([]);
+    // Simulate another tab having written a P2PK key into localStorage before enableVault
+    const savedKeys = [
+      {
+        publicKey: "02" + "aa".repeat(32),
+        privateKey: "bb".repeat(32),
+        used: false,
+        usedCount: 0,
+      },
+    ];
+    localStorage.setItem("cashu.P2PKKeys", JSON.stringify(savedKeys));
+    localStorage.setItem(
+      "cashu.mnemonic",
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    );
+
+    const vault = useVaultStore();
+    await vault.enableVault("round16-p2pk-preserve");
+    expect(p2pkStore.p2pkKeys).toHaveLength(1);
+    expect(p2pkStore.p2pkKeys[0].privateKey).toBe("bb".repeat(32));
+
+    // Lock and unlock to prove the key survived inside the encrypted vault envelope
+    await vault.lockVault();
+    expect(p2pkStore.p2pkKeys).toEqual([]);
+    await vault.unlockVault("round16-p2pk-preserve");
+    expect(p2pkStore.p2pkKeys).toHaveLength(1);
+    expect(p2pkStore.p2pkKeys[0].privateKey).toBe("bb".repeat(32));
+  });
+
+  it("hydrates existing localStorage mnemonic in initializeMnemonic instead of overwriting with a new seed", () => {
+    const wallet = useWalletStore();
+    expect(wallet.mnemonic).toBe("");
+    const realSeed =
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+    localStorage.setItem("cashu.mnemonic", realSeed);
+
+    const result = wallet.initializeMnemonic();
+    expect(result).toBe(realSeed);
+    expect(wallet.mnemonic).toBe(realSeed);
+    expect(localStorage.getItem("cashu.mnemonic")).toBe(realSeed);
   });
 });

@@ -490,8 +490,17 @@ export const useWalletStore = defineStore("wallet", {
             "Wallet is locked; unlock vault before accessing keys"
           );
         }
-        markVaultEnvelopeDirty();
-        this.mnemonic = generateMnemonic(wordlist);
+        const existingStoredMnemonic =
+          typeof localStorage !== "undefined" &&
+          localStorage.getItem("cashu.vault.enabled") !== "true"
+            ? localStorage.getItem("cashu.mnemonic")
+            : null;
+        if (existingStoredMnemonic && existingStoredMnemonic.trim()) {
+          this.mnemonic = existingStoredMnemonic;
+        } else {
+          markVaultEnvelopeDirty();
+          this.mnemonic = generateMnemonic(wordlist);
+        }
       }
       const bip39seed = mnemonicToSeedSync(this.mnemonic);
       const wallet = new Wallet(url, {
@@ -2459,6 +2468,15 @@ export const useWalletStore = defineStore("wallet", {
       if (this.mnemonic == "") {
         if (isVaultCurrentlyLocked()) {
           return "";
+        }
+        const existingStoredMnemonic =
+          typeof localStorage !== "undefined" &&
+          localStorage.getItem("cashu.vault.enabled") !== "true"
+            ? localStorage.getItem("cashu.mnemonic")
+            : null;
+        if (existingStoredMnemonic && existingStoredMnemonic.trim()) {
+          this.mnemonic = existingStoredMnemonic;
+          return this.mnemonic;
         }
         markVaultEnvelopeDirty();
         this.mnemonic = generateMnemonic(wordlist);
