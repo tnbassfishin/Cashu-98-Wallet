@@ -9,7 +9,7 @@ import { MINT_A_URL } from "../fixtures/mint";
 import { disableAutomaticChecks } from "../fixtures/ui";
 import { WalletUi } from "../pages/WalletUi";
 
-const endpoint = "http://127.0.0.1:4173/payment-request-recipient";
+const endpoint = "https://payment-recipient.example/payment-request-recipient";
 
 function cashuRequest(types = ["post"]) {
   return new PaymentRequest(

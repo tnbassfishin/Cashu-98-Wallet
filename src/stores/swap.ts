@@ -150,7 +150,8 @@ export const useSwapStore = defineStore("swap", {
         const mintProofs = mintStore.mintUnitProofs(mint, fromWallet.unit);
         const availableBalance = useProofsStore().sumProofs(mintProofs);
         if (meltQuote.amount + meltQuote.fee_reserve > availableBalance) {
-          throw new Error("Swap quote exceeds available source mint balance");
+          notifyError("Not enough balance on source mint");
+          return;
         }
         // Track the destination mint quote right before melting so funds are
         // recoverable if the melt succeeds and checkInvoiceBolt11 drops.

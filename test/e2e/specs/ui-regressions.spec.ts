@@ -63,6 +63,7 @@ test("rejects a structurally invalid backup before writing wallet state", async 
   page.once("load", () => {
     loaded = true;
   });
+  page.once("dialog", (dialog) => dialog.accept());
   await (
     await chooser
   ).setFiles({
@@ -82,10 +83,7 @@ test("rejects a structurally invalid backup before writing wallet state", async 
           .isVisible())
     )
     .toBe(true);
-  test.fail(
-    true,
-    "UI-005: structurally invalid backup is accepted and writes state"
-  );
+  expect(loaded).toBe(false);
   expect(await wallet.stored("cashu.activeMintUrl")).toBe(MINT_B_URL);
 });
 

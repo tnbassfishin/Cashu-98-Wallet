@@ -2,11 +2,14 @@ import { expect, test } from "../fixtures/test";
 import { MINT_B_URL } from "../fixtures/mint";
 import { WalletUi } from "../pages/WalletUi";
 
+const BACKUP_PASSPHRASE = "e2e-backup-passphrase";
+
 async function importBackup(
   wallet: WalletUi,
   buffer: Buffer,
   expectReload = true,
-  navigate = true
+  navigate = true,
+  passphrase?: string
 ) {
   if (navigate) await wallet.settings("advanced");
   await wallet.page.getByText("Import wallet backup", { exact: true }).click();
@@ -24,6 +27,11 @@ async function importBackup(
     mimeType: "application/json",
     buffer,
   });
+  if (passphrase) {
+    const dialog = wallet.page.locator(".q-dialog").last();
+    await dialog.locator("input").first().fill(passphrase);
+    await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
+  }
   await reloaded;
 }
 
@@ -39,15 +47,20 @@ for (const repeatImport of [false, true]) {
       await wallet.settings("advanced");
       const downloaded = page.waitForEvent("download");
       await page.getByText("Export wallet data", { exact: true }).click();
+      const dialog = page.locator(".q-dialog").last();
+      await dialog.locator("input").nth(0).fill(BACKUP_PASSPHRASE);
+      await dialog.locator("input").nth(1).fill(BACKUP_PASSPHRASE);
+      await dialog
+        .getByRole("button", { name: "Confirm", exact: true })
+        .click();
       const download = await downloaded;
       expect(download.suggestedFilename()).toMatch(/\.json$/);
       const stream = await download.createReadStream();
       const chunks: Buffer[] = [];
       for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
       const backup = Buffer.concat(chunks);
-      expect(
-        Object.hasOwn(JSON.parse(backup.toString()), "cashu.dexie.db.proofs")
-      ).toBe(true);
+      const parsedBackup = JSON.parse(backup.toString());
+      expect(parsedBackup.format).toBe("cashu-encrypted-backup");
       const context = await browser.newContext({
         permissions: ["clipboard-read", "clipboard-write"],
         serviceWorkers: "block",
@@ -55,7 +68,7 @@ for (const repeatImport of [false, true]) {
       try {
         const restored = new WalletUi(await context.newPage());
         await restored.onboard(MINT_B_URL);
-        await importBackup(restored, backup);
+        await importBackup(restored, backup, true, true, BACKUP_PASSPHRASE);
         await restored.home("History");
         await expect.poll(() => restored.balanceSats()).toBe(80);
         await expect(restored.page.getByTestId("history-row")).toHaveCount(1);
@@ -68,12 +81,8 @@ for (const repeatImport of [false, true]) {
           restored.page.once("load", () => {
             reloaded = true;
           });
-          await importBackup(restored, backup, false, false);
+          await importBackup(restored, backup, false, false, BACKUP_PASSPHRASE);
           await expect.poll(() => reloaded || errors.length > 0).toBe(true);
-          test.fail(
-            true,
-            "UI-008: importing the same proofs twice raises an unhandled ConstraintError"
-          );
           expect(errors).toEqual([]);
           await restored.home("History");
           await expect.poll(() => restored.balanceSats()).toBe(80);

@@ -570,6 +570,20 @@ export const useStorageStore = defineStore("storage", {
         return;
       }
 
+      const hasValidatedData =
+        validatedProofs !== null ||
+        validatedPaymentHistory !== null ||
+        validatedMintQuotes !== null ||
+        validatedMeltQuotes !== null ||
+        validatedEcashHistory !== null ||
+        validatedLegacyInvoices !== null ||
+        validatedLegacyHistoryTokens !== null ||
+        validatedLocalStorageEntries.length > 0;
+      if (!hasValidatedData) {
+        notifyError("Invalid or unrecognized backup file. Restore aborted.");
+        return;
+      }
+
       // Phase 2: All backup tables validated — now reset vault state and apply cleanly.
       try {
         useVaultStore().resetVaultStateForRestore();
