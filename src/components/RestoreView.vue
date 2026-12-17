@@ -267,7 +267,7 @@ export default defineComponent({
   },
   data() {
     return {
-      restoreAllMintsText: this.$i18n.t(
+      restoreAllMintsText: this.$t(
         "RestoreView.actions.restore_all_mints.label"
       ),
       selectedMints: new Set(), // Track selected mint URLs
@@ -321,7 +321,7 @@ export default defineComponent({
       if (count < 12) return `${count}/12 words entered`;
 
       if (!validateBip39Mnemonic(this.normalisedMnemonic, wordlist)) {
-        return this.$i18n.t("RestoreView.actions.validate.error");
+        return this.$t("RestoreView.actions.validate.error");
       }
 
       return "";
@@ -414,7 +414,7 @@ export default defineComponent({
 
       try {
         for (const mintUrl of selectedMintUrls) {
-          this.restoreAllMintsText = this.$i18n.t(
+          this.restoreAllMintsText = this.$t(
             "RestoreView.actions.restore_selected_mints.in_progress",
             {
               index: ++i,
@@ -424,7 +424,7 @@ export default defineComponent({
           await this.restoreMint(mintUrl);
         }
         notifySuccess(
-          this.$i18n.t("RestoreView.actions.restore_selected_mints.success", {
+          this.$t("RestoreView.actions.restore_selected_mints.success", {
             count: selectedMintUrls.length,
           })
         );
@@ -433,7 +433,7 @@ export default defineComponent({
       } catch (error) {
         console.error("Error restoring selected mints:", error);
         notifyError(
-          this.$i18n.t("RestoreView.actions.restore_selected_mints.error", {
+          this.$t("RestoreView.actions.restore_selected_mints.error", {
             error: error.message || error,
           })
         );
@@ -441,7 +441,7 @@ export default defineComponent({
         if (!this.onboarding) {
           this.mnemonicToRestore = "";
         }
-        this.restoreAllMintsText = this.$i18n.t(
+        this.restoreAllMintsText = this.$t(
           "RestoreView.actions.restore_all_mints.label"
         );
       }
@@ -453,14 +453,14 @@ export default defineComponent({
       }
 
       try {
-        this.restoreAllMintsText = this.$i18n.t(
+        this.restoreAllMintsText = this.$t(
           "RestoreView.actions.restore.in_progress"
         );
         await this.restoreMint(mintUrl);
       } catch (error) {
         console.error("Error restoring mint:", error);
         notifyError(
-          this.$i18n.t("RestoreView.actions.restore.error", {
+          this.$t("RestoreView.actions.restore.error", {
             error: error.message || error,
           })
         );
@@ -468,7 +468,7 @@ export default defineComponent({
         if (!this.onboarding) {
           this.mnemonicToRestore = "";
         }
-        this.restoreAllMintsText = this.$i18n.t(
+        this.restoreAllMintsText = this.$t(
           "RestoreView.actions.restore_all_mints.label"
         );
       }
@@ -482,7 +482,7 @@ export default defineComponent({
           .filter(Boolean)
           .join(" ");
       } catch (error) {
-        notifyError(this.$i18n.t("RestoreView.actions.paste.error"));
+        notifyError(this.$t("RestoreView.actions.paste.error"));
       }
     },
     async restoreAllMints() {
@@ -493,7 +493,7 @@ export default defineComponent({
       }
       try {
         for (const mint of this.mints) {
-          this.restoreAllMintsText = this.$i18n.t(
+          this.restoreAllMintsText = this.$t(
             "RestoreView.actions.restore_all_mints.in_progress",
             {
               index: ++i,
@@ -502,13 +502,11 @@ export default defineComponent({
           );
           await this.restoreMint(mint.url);
         }
-        notifySuccess(
-          this.$i18n.t("RestoreView.actions.restore_all_mints.success")
-        );
+        notifySuccess(this.$t("RestoreView.actions.restore_all_mints.success"));
       } catch (error) {
         console.error("Error restoring mints:", error);
         notifyError(
-          this.$i18n.t("RestoreView.actions.restore_all_mints.error", {
+          this.$t("RestoreView.actions.restore_all_mints.error", {
             error: error.message || error,
           })
         );
@@ -516,7 +514,7 @@ export default defineComponent({
         if (!this.onboarding) {
           this.mnemonicToRestore = "";
         }
-        this.restoreAllMintsText = this.$i18n.t(
+        this.restoreAllMintsText = this.$t(
           "RestoreView.actions.restore_all_mints.label"
         );
       }

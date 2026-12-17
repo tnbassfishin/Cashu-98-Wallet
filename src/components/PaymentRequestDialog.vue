@@ -285,7 +285,7 @@ export default defineComponent({
     PaymentRequestPayments,
   },
   data() {
-    const amountLabelDefault = (this as any).$i18n.t(
+    const amountLabelDefault = (this as any).$t(
       "PaymentRequestDialog.actions.add_amount.label"
     );
     return {
@@ -294,7 +294,7 @@ export default defineComponent({
       amountInputValue: "",
       amountLabelDefault,
       amountLabel: amountLabelDefault,
-      defaultAnyMint: (this as any).$i18n.t(
+      defaultAnyMint: (this as any).$t(
         "PaymentRequestDialog.actions.use_active_mint.label"
       ),
       chosenMintUrl: undefined as string | undefined,

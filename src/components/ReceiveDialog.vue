@@ -231,7 +231,7 @@ export default defineComponent({
       );
       if (!mintResult.ok) {
         notifyWarning(
-          this.$i18n.t("ReceiveDialog.actions.lightning.error_no_mints")
+          this.$t("ReceiveDialog.actions.lightning.error_no_mints")
         );
         this.showReceiveDialog = false;
         return;

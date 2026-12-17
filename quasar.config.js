@@ -66,6 +66,8 @@ export default defineConfig(function (/* ctx */) {
         assets: path.resolve(__dirname, "src/assets"),
         boot: path.resolve(__dirname, "src/boot"),
         stores: path.resolve(__dirname, "src/stores"),
+        // Use tseep's CSP-safe EventEmitter (no eval / new Function) for NDK
+        tseep: path.resolve(__dirname, "node_modules/tseep/lib/ee-safe.js"),
       },
 
       target: {
@@ -76,7 +78,7 @@ export default defineConfig(function (/* ctx */) {
       vueRouterMode: "history", // available values: 'hash', 'history'
       // vueRouterBase,
       // vueDevtools,
-      // vueOptionsAPI: false,
+      vueOptionsAPI: true,
 
       // rebuildCache: true, // rebuilds Vite/linter/etc cache on startup
 

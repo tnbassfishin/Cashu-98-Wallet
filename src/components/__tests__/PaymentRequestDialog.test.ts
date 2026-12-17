@@ -107,7 +107,10 @@ describe("PaymentRequestDialog", () => {
     const wrapper = shallowMount(PaymentRequestDialog, {
       global: {
         plugins: [getActivePinia()!],
-        mocks: { $i18n: { t: (key: string) => key } },
+        mocks: {
+          $t: (key: string) => key,
+          $i18n: { t: (key: string) => key },
+        },
         stubs: { QDialog: true },
       },
     });

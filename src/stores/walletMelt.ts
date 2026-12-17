@@ -74,8 +74,6 @@ export type CheckOutgoingMeltQuoteFn = (
   MeltQuoteBolt11Response | MeltQuoteBolt12Response | MeltQuoteOnchainResponse
 >;
 
-const proofsStore = useProofsStore();
-
 export function normalizeMeltQuote(
   quote:
     | MeltQuoteBolt11Response
@@ -152,6 +150,7 @@ export async function meltGeneric(
   mutexPriority: MutexPriority = "normal"
 ) {
   const uIStore = useUiStore();
+  const proofsStore = useProofsStore();
   if (
     !quote ||
     typeof quote.quote !== "string" ||
@@ -314,6 +313,7 @@ export async function checkOutgoingInvoiceGeneric(
 ) {
   const uIStore = useUiStore();
   const mintStore = useMintsStore();
+  const proofsStore = useProofsStore();
   const invoice = this.invoiceHistory.find((i: any) => i.quote === quote);
   if (!invoice) {
     throw new Error("invoice not found");
@@ -376,6 +376,7 @@ export async function finalizePaidMeltInvoice(
   proofs: WalletProof[],
   checkSpentProofs = true
 ) {
+  const proofsStore = useProofsStore();
   const invoice = this.invoiceHistory.find((i: any) => i.quote === quote);
   if (!invoice) throw new Error("invoice not found");
 

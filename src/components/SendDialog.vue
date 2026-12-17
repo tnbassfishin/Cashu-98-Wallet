@@ -199,9 +199,7 @@ export default defineComponent({
         this.activeUnit as string
       );
       if (!mintResult.ok) {
-        notifyWarning(
-          this.$i18n.t("SendDialog.actions.lightning.error_no_mints")
-        );
+        notifyWarning(this.$t("SendDialog.actions.lightning.error_no_mints"));
         this.showSendDialog = false;
         return;
       }
@@ -245,7 +243,7 @@ export default defineComponent({
     showSendTokensDialog: function () {
       console.log("##### showSendTokensDialog");
       if (!this.canMakePayments) {
-        notifyWarning(this.$i18n.t("SendDialog.actions.ecash.error_no_mints"));
+        notifyWarning(this.$t("SendDialog.actions.ecash.error_no_mints"));
         this.showSendDialog = false;
         return;
       }

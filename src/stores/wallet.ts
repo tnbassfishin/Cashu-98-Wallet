@@ -181,9 +181,6 @@ type KeysetCounter = {
   counter: number;
 };
 
-const receiveStore = useReceiveTokensStore();
-const tokenStore = useTokensStore();
-const proofsStore = useProofsStore();
 const RECEIVE_SUCCESS_HIDE_DELAY_MS = 5000;
 
 function normalizeMintQuote(
@@ -863,6 +860,9 @@ export const useWalletStore = defineStore("wallet", {
       const uIStore = useUiStore();
       const mintStore = useMintsStore();
       const p2pkStore = useP2PKStore();
+      const receiveStore = useReceiveTokensStore();
+      const tokenStore = useTokensStore();
+      const proofsStore = useProofsStore();
       const wasReceiveDialogVisible = receiveStore.showReceiveTokens;
       const tokenStr = encodedToken ?? receiveStore.receiveData.tokensBase64;
       const privkey = p2pkPrivateKey ?? receiveStore.receiveData.p2pkPrivateKey;

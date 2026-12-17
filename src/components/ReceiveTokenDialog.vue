@@ -658,7 +658,7 @@ export default defineComponent({
       if (this.addingToHistory) return;
       if (this.tokenAlreadyInHistory(tokenStr)) {
         this.notifySuccess(
-          this.$i18n.t(
+          this.$t(
             "ReceiveTokenDialog.actions.later.already_in_history_success_text"
           )
         );
@@ -679,7 +679,7 @@ export default defineComponent({
       } catch (error: any) {
         notifyApiError(
           error,
-          this.$i18n.t("wallet.notifications.history_save_failed") as string
+          this.$t("wallet.notifications.history_save_failed") as string
         );
         return;
       } finally {
@@ -692,7 +692,7 @@ export default defineComponent({
       }
       // show success notification
       this.notifySuccess(
-        this.$i18n.t(
+        this.$t(
           "ReceiveTokenDialog.actions.later.added_to_history_success_text"
         )
       );

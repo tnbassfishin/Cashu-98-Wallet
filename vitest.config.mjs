@@ -21,6 +21,7 @@ export default defineConfig({
       assets: path.resolve(__dirname, "src/assets"),
       boot: path.resolve(__dirname, "src/boot"),
       stores: path.resolve(__dirname, "src/stores"),
+      tseep: path.resolve(__dirname, "node_modules/tseep/lib/ee-safe.js"),
       "#q-app": path.resolve(
         __dirname,
         "node_modules/@quasar/app-vite/exports/wrappers.js"
