@@ -4,6 +4,7 @@ import {
   getDecodedToken,
   getTokenMetadata,
   Mint,
+  setGlobalRequestOptions,
   TokenMetadata,
 } from "@cashu/cashu-ts";
 import {
@@ -13,6 +14,8 @@ import {
 } from "src/stores/mints";
 import { useProofsStore } from "src/stores/proofs";
 import { assertSafeHttpsUrl } from "src/js/url-validation";
+
+setGlobalRequestOptions({ redirect: "error" });
 export default {
   decode: decodeMeta,
   decodeMeta,

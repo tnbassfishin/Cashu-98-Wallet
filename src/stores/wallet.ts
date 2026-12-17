@@ -105,7 +105,7 @@ import {
   validateMnemonic,
 } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
-import { useVaultStore } from "./vault";
+import { isVaultLockedState } from "./vaultState";
 import { useSettingsStore } from "./settings";
 import { usePriceStore } from "./price";
 import { usePaymentHistoryStore } from "./paymentHistory";
@@ -116,7 +116,7 @@ import {
   isLegacyRetailQR,
   translateLegacyQRToLightningAddress,
 } from "src/js/legacy-qr";
-import { onchainNetwork } from "src/js/onchain";
+import { isValidBitcoinAddress, onchainNetwork } from "src/js/onchain";
 import {
   assertSafeHttpsUrl,
   assertValidHttpsOriginHost,
@@ -138,11 +138,7 @@ type Invoice = {
 const MAX_BIP32_COUNTER = 0x7fffffff;
 
 function isVaultCurrentlyLocked(): boolean {
-  try {
-    return useVaultStore().locked;
-  } catch {
-    return false;
-  }
+  return isVaultLockedState();
 }
 
 const activeSentTokenSubscriptions = new Map<string, () => void>();
@@ -329,6 +325,12 @@ export const useWalletStore = defineStore("wallet", {
   },
   getters: {
     seed(): Uint8Array {
+      if (isVaultCurrentlyLocked()) {
+        throw new Error("Wallet is locked; unlock vault before accessing seed");
+      }
+      if (!this.mnemonic || !this.mnemonic.trim()) {
+        throw new Error("Wallet mnemonic not initialized");
+      }
       return mnemonicToSeedSync(this.mnemonic);
     },
   },
@@ -772,7 +774,12 @@ export const useWalletStore = defineStore("wallet", {
       const uiStore = useUiStore();
       await uiStore.lockMutex(mutexPriority);
       try {
-        const spendableProofs = this.spendableProofs(proofs, amount);
+        const proofsStore = useProofsStore();
+        const freshProofs =
+          typeof proofsStore.filterUnreservedInDb === "function"
+            ? await proofsStore.filterUnreservedInDb(proofs)
+            : proofs;
+        const spendableProofs = this.spendableProofs(freshProofs, amount);
         const proofsToSend = this.coinSelect(
           spendableProofs,
           wallet,
@@ -790,7 +797,6 @@ export const useWalletStore = defineStore("wallet", {
               .asLocked({ pubkey: normalizedPubkey })
               .run()
           );
-        const proofsStore = useProofsStore();
         // Persist change proofs BEFORE removing spent inputs so a crash
         // between IndexedDB writes cannot destroy change proofs.
         await proofsStore.addProofs(keepProofs);
@@ -812,13 +818,17 @@ export const useWalletStore = defineStore("wallet", {
       const uiStore = useUiStore();
       await uiStore.lockMutex(mutexPriority);
       try {
+        const proofsStore = useProofsStore();
+        const freshProofs =
+          typeof proofsStore.filterUnreservedInDb === "function"
+            ? await proofsStore.filterUnreservedInDb(proofs)
+            : proofs;
         const spendableProofs = toProofs(
           this.spendableProofs(
-            proofs,
+            freshProofs,
             amount ?? cashuAmountOrZero(request.amount)
           )
         );
-        const proofsStore = useProofsStore();
         // Hand over an exact match without a swap, as send() does. A lock always needs a swap.
         if (!request.nut10) {
           const exact = wallet.ops
@@ -869,7 +879,8 @@ export const useWalletStore = defineStore("wallet", {
       amount: number,
       invalidate: boolean = false,
       includeFees: boolean = false,
-      mutexPriority: MutexPriority = "normal"
+      mutexPriority: MutexPriority = "normal",
+      options?: { skipMutex?: boolean; reserveQuote?: string }
     ): Promise<{ keepProofs: ProofLike[]; sendProofs: ProofLike[] }> {
       // Returns sendProofs summing to `amount` (plus input fees when
       // includeFees=true). Tries an offline exact-match first; otherwise
@@ -877,10 +888,17 @@ export const useWalletStore = defineStore("wallet", {
       // or removes them if `invalidate` is true (caller takes ownership).
       const proofsStore = useProofsStore();
       const uIStore = useUiStore();
-      await uIStore.lockMutex(mutexPriority);
+      const skipMutex = Boolean(options?.skipMutex);
+      if (!skipMutex) {
+        await uIStore.lockMutex(mutexPriority);
+      }
       try {
+        const freshProofs =
+          typeof proofsStore.filterUnreservedInDb === "function"
+            ? await proofsStore.filterUnreservedInDb(proofs)
+            : proofs;
         const spendableProofs: Proof[] = toProofs(
-          this.spendableProofs(proofs, amount)
+          this.spendableProofs(freshProofs, amount)
         );
 
         let keepProofs: ProofLike[] = [];
@@ -947,14 +965,16 @@ export const useWalletStore = defineStore("wallet", {
           await proofsStore.removeProofs(sendProofs);
         }
         // Finally, reserve sendProofs as nothing above threw.
-        await proofsStore.setReserved(sendProofs, true);
+        await proofsStore.setReserved(sendProofs, true, options?.reserveQuote);
         return { keepProofs, sendProofs };
       } catch (error: any) {
         console.error(error);
         notifyApiError(error);
         throw error;
       } finally {
-        uIStore.unlockMutex();
+        if (!skipMutex) {
+          uIStore.unlockMutex();
+        }
       }
     },
     redeem: async function (
@@ -1800,12 +1820,7 @@ export const useWalletStore = defineStore("wallet", {
       }
     },
     isBitcoinAddress: function (value: string): boolean {
-      const v = value.trim();
-      return (
-        /^(bc1|tb1|bcrt1)[a-z0-9]{20,90}$/i.test(v) ||
-        /^[13][a-km-zA-HJ-NP-Z1-9]{25,34}$/.test(v) ||
-        /^[mn2][a-km-zA-HJ-NP-Z1-9]{25,34}$/.test(v)
-      );
+      return isValidBitcoinAddress(value);
     },
     handleOnchainAddress: async function (address: string) {
       const mintStore = useMintsStore();
@@ -2392,6 +2407,9 @@ export const useWalletStore = defineStore("wallet", {
         }
 
         this.payInvoiceData.input.request = pr;
+        // Release blocking before invoking handleBolt11InvoiceBolt11 -> meltQuoteInvoiceDataBolt11
+        // which acquires payInvoiceData.blocking itself.
+        this.payInvoiceData.blocking = false;
         await this.handleBolt11InvoiceBolt11();
       } finally {
         this.payInvoiceData.blocking = false;

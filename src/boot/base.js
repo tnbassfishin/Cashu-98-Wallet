@@ -1,5 +1,10 @@
 import { copyToClipboard } from "quasar";
+import { setGlobalRequestOptions } from "@cashu/cashu-ts";
 import { useUiStore } from "stores/ui";
+
+// Prevent unauthenticated cashu-ts GET endpoints (/v1/info, /v1/keysets) from
+// following HTTP redirects to localhost or private network hosts.
+setGlobalRequestOptions({ redirect: "error" });
 import { Clipboard } from "@capacitor/clipboard";
 import { SafeArea } from "capacitor-plugin-safe-area";
 import { useSettingsStore } from "stores/settings";

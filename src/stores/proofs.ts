@@ -13,6 +13,13 @@ import {
 import { liveQuery } from "dexie";
 import { sumProofAmounts } from "src/js/proofs";
 import { cashuAmountToNumber } from "src/js/cashu-amount";
+import { isVaultLockedState } from "./vaultState";
+
+function assertVaultUnlockedForProofWrite(): void {
+  if (isVaultLockedState()) {
+    throw new Error("Wallet is locked; refusing to write proofs");
+  }
+}
 
 // Shape of a proof row as stored in Dexie (amount may be number or Amount).
 type DexieProofRow = ProofLike & { reserved?: boolean; quote?: string };
@@ -109,7 +116,30 @@ export const useProofsStore = defineStore("proofs", {
         };
       });
     },
+    async filterUnreservedInDb(proofs: WalletProof[]): Promise<WalletProof[]> {
+      if (!proofs.length) return [];
+      try {
+        const existing = await cashuDb.proofs.bulkGet(
+          proofs.map((p) => p.secret)
+        );
+        const hasAnyDbRows = existing.some(Boolean);
+        if (!hasAnyDbRows) {
+          const totalCount = await cashuDb.proofs.count();
+          if (totalCount === 0) {
+            return this.getUnreservedProofs(proofs);
+          }
+          return [];
+        }
+        return proofs.filter((p, idx) => {
+          const row = existing[idx];
+          return Boolean(row) && !row.reserved && !p.reserved;
+        });
+      } catch {
+        return this.getUnreservedProofs(proofs);
+      }
+    },
     async addProofs(proofs: ProofLike[], quote?: string) {
+      assertVaultUnlockedForProofWrite();
       const walletProofs = this.proofsToWalletProofs(proofs, quote);
       await cashuDb.transaction("rw", cashuDb.proofs, async () => {
         for (const p of walletProofs) {
@@ -118,6 +148,7 @@ export const useProofsStore = defineStore("proofs", {
       });
     },
     async addMissingProofs(proofs: ProofLike[], quote?: string) {
+      assertVaultUnlockedForProofWrite();
       const walletProofs = this.proofsToWalletProofs(proofs, quote);
       await cashuDb.transaction("rw", cashuDb.proofs, async () => {
         const existing = await cashuDb.proofs.bulkGet(

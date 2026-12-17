@@ -245,13 +245,16 @@ export async function checkOnchainAndMint(
       this.syncPaymentHistoryCache?.();
     }
 
-    if (invoice.status === "paid") {
+    const latestInvoice =
+      this.invoiceHistory.find((i: InvoiceHistory) => i.quote === quoteId) ??
+      invoice;
+    if (latestInvoice.status === "paid") {
       await this.addPaymentHistory({
-        ...invoice,
+        ...latestInvoice,
         id: createSubpaymentHistoryQuote(),
         amount: delta,
-        quote: invoice.quote,
-        parentQuote: invoice.quote,
+        quote: latestInvoice.quote,
+        parentQuote: latestInvoice.quote,
         date: currentDateStr(),
         paidDate: currentDateStr(),
         status: "paid",
@@ -260,7 +263,7 @@ export async function checkOnchainAndMint(
         type: PaymentMethod.OnchainSubpayment,
       });
     } else {
-      await this.setInvoicePaid(invoice.quote, {
+      await this.setInvoicePaid(latestInvoice.quote, {
         amount: delta,
         mintQuote: normalizedMintQuote,
       });
@@ -316,7 +319,7 @@ export async function meltQuoteInvoiceDataOnchain(this: any) {
     if (!inputAmount || inputAmount <= 0) {
       throw new Error("no amount provided");
     }
-    const amount = Math.floor(
+    const amount = Math.round(
       inputAmount * mintStore.activeUnitCurrencyMultiplyer
     );
     if (!Number.isSafeInteger(amount) || amount <= 0) {

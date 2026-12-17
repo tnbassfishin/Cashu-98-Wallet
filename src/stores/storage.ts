@@ -370,7 +370,8 @@ export function validateRestoredLocalStorageEntry(
           !entry.id.trim() ||
           entry.id.trim().length > 128 ||
           !Number.isSafeInteger(entry.counter) ||
-          entry.counter < 0
+          entry.counter < 0 ||
+          entry.counter > 0x7fffffff
         ) {
           return false;
         }
@@ -749,7 +750,7 @@ export const useStorageStore = defineStore("storage", {
         await prepareForWalletWipe();
       } catch {}
       try {
-        useVaultStore().resetVaultStateForRestore();
+        await useVaultStore().resetVaultStateForRestore();
       } catch {}
       await cashuDb.transaction(
         "rw",
@@ -771,7 +772,16 @@ export const useStorageStore = defineStore("storage", {
       }
 
       if (validatedProofs && validatedProofs.length > 0) {
-        await proofsStore.addMissingProofs(validatedProofs);
+        const sanitizedProofs = validatedProofs.map((row: any) => ({
+          ...row,
+          amount: cashuAmountToNumber(row.amount),
+          reserved: Boolean(row.reserved),
+          quote:
+            row.reserved && typeof row.quote === "string" && row.quote.trim()
+              ? row.quote.trim()
+              : undefined,
+        }));
+        await cashuDb.proofs.bulkPut(sanitizedProofs);
       }
       if (validatedPaymentHistory) {
         await cashuDb.paymentHistory.bulkPut(validatedPaymentHistory);

@@ -167,33 +167,35 @@ export async function meltGeneric(
     throw new Error("Invalid melt quote total");
   }
 
-  let sendProofs: ProofLike[] = [];
-  try {
-    const { sendProofs: _sendProofs } = await this.send(
-      proofs,
-      mintWallet,
-      amount,
-      false,
-      true,
-      mutexPriority
-    );
-    sendProofs = _sendProofs;
-    if (sendProofs.length == 0) {
-      throw new Error("could not split proofs.");
-    }
-  } catch (error: any) {
-    console.error(error);
-    if (!silent) notifyApiError(error, "Payment failed");
-    throw error;
-  }
-
   if (!releaseMutex) {
     this.payInvoiceData.paying = true;
   }
+  let sendProofs: ProofLike[] = [];
   let holdsMutex = false;
   await uIStore.lockMutex(mutexPriority);
   holdsMutex = true;
+  let meltAttemptStarted = false;
   try {
+    try {
+      const { sendProofs: _sendProofs } = await this.send(
+        proofs,
+        mintWallet,
+        amount,
+        false,
+        true,
+        mutexPriority,
+        { skipMutex: true, reserveQuote: quote.quote }
+      );
+      sendProofs = _sendProofs;
+      if (sendProofs.length == 0) {
+        throw new Error("could not split proofs.");
+      }
+    } catch (error: any) {
+      console.error(error);
+      if (!silent) notifyApiError(error, "Payment failed");
+      throw error;
+    }
+
     await this.addOutgoingPendingInvoiceToHistory(
       quote,
       mintWallet.mint.mintUrl,
@@ -201,6 +203,7 @@ export async function meltGeneric(
       method
     );
     await proofsStore.setReserved(sendProofs, true, quote.quote);
+    meltAttemptStarted = true;
 
     if (releaseMutex) {
       uIStore.unlockMutex();
@@ -276,7 +279,7 @@ export async function meltGeneric(
     }
     return data;
   } catch (error: any) {
-    if (isUnloading) {
+    if (isUnloading || !meltAttemptStarted) {
       throw error;
     }
     let meltQuote: AppMeltQuote | null = null;

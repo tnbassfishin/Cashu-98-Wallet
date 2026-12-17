@@ -79,11 +79,33 @@ export async function requestMintBolt12(
       throw new Error("Mint returned an invalid BOLT12 offer.");
     }
     if (
+      decodedOffer.currency &&
+      decodedOffer.currency.trim().toUpperCase() !== "BTC"
+    ) {
+      throw new Error("Mint returned a non-BTC BOLT12 offer.");
+    }
+    if (
       decodedOffer.absolute_expiry !== undefined &&
       Number.isFinite(decodedOffer.absolute_expiry) &&
       decodedOffer.absolute_expiry <= Math.floor(Date.now() / 1000)
     ) {
       throw new Error("Mint returned an expired BOLT12 offer.");
+    }
+    if (typeof amount === "number" && amount > 0 && decodedOffer.amount) {
+      const offerAmountMsat = Number(decodedOffer.amount);
+      if (mintWallet.unit === "sat") {
+        if (offerAmountMsat !== Math.round(amount * 1000)) {
+          throw new Error(
+            "BOLT12 offer amount does not match requested amount."
+          );
+        }
+      } else if (mintWallet.unit === "msat") {
+        if (offerAmountMsat !== Math.round(amount)) {
+          throw new Error(
+            "BOLT12 offer amount does not match requested amount."
+          );
+        }
+      }
     }
 
     const invoice: InvoiceHistory = {
@@ -234,15 +256,18 @@ export async function checkOfferAndMintBolt12(
       this.syncPaymentHistoryCache?.();
     }
 
-    if (invoice.status === "paid") {
+    const latestInvoice =
+      this.invoiceHistory.find((i: InvoiceHistory) => i.quote === quoteId) ??
+      invoice;
+    if (latestInvoice.status === "paid") {
       // If already paid, this is a reusable offer sub-payment.
       // Create a NEW history entry for this specific payment event.
       await this.addPaymentHistory({
-        ...invoice,
+        ...latestInvoice,
         id: createSubpaymentHistoryQuote(),
         amount: delta,
-        quote: invoice.quote,
-        parentQuote: invoice.quote,
+        quote: latestInvoice.quote,
+        parentQuote: latestInvoice.quote,
         date: currentDateStr(),
         status: "paid",
         mintQuote: normalizedMintQuote,
@@ -251,7 +276,7 @@ export async function checkOfferAndMintBolt12(
       });
     } else {
       // First payment: update the original offer entry
-      await this.setInvoicePaid(invoice.quote, {
+      await this.setInvoicePaid(latestInvoice.quote, {
         amount: delta,
         mintQuote: normalizedMintQuote,
       });

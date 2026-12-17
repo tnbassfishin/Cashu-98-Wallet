@@ -50,6 +50,7 @@ export const useTokensStore = defineStore("tokens", {
   state: () => ({
     historyTokens: [] as HistoryToken[],
     ecashHistorySubscription: null as any,
+    hydrated: false,
   }),
   actions: {
     async initEcashHistory() {
@@ -71,6 +72,7 @@ export const useTokensStore = defineStore("tokens", {
       this.historyTokens = sortHistoryTokens(
         (await cashuDb.ecashHistory.toArray()) as HistoryToken[]
       );
+      this.hydrated = true;
     },
     async persistHistoryToken(historyToken: HistoryToken): Promise<void> {
       try {

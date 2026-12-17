@@ -16,6 +16,7 @@ import NDK, {
 import { nip19, nip44 } from "nostr-tools";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js"; // already an installed dependency
 import { useWalletStore } from "./wallet";
+import { isVaultLockedState } from "./vaultState";
 import { generateSecretKey, getPublicKey } from "nostr-tools";
 import {
   assertSafeHttpsUrl,
@@ -231,36 +232,48 @@ export const useNostrStore = defineStore("nostr", {
         }
         candidateToken = enteredToken.trim();
       }
-      if (candidateToken.toLowerCase().startsWith("bunker://")) {
-        let parsedBunker: URL;
+      if (!candidateToken.toLowerCase().startsWith("bunker://")) {
+        notifyError("NIP-46 connection string must be a valid bunker:// URI.");
+        throw new Error(
+          "NIP-46 connection string must be a valid bunker:// URI"
+        );
+      }
+      // Canonicalize scheme to lowercase so NDK's case-sensitive startsWith("bunker://")
+      // cannot silently fall back to unvalidated NIP-05 resolution.
+      const normalizedBunkerToken =
+        "bunker://" + candidateToken.slice("bunker://".length);
+      let parsedBunker: URL;
+      try {
+        parsedBunker = new URL(normalizedBunkerToken);
+      } catch {
+        notifyError("Invalid NIP-46 bunker connection string.");
+        throw new Error("Invalid NIP-46 bunker connection string");
+      }
+      if (!/^[0-9a-f]{64}$/i.test(parsedBunker.hostname)) {
+        notifyError("Invalid NIP-46 remote signer public key.");
+        throw new Error("Invalid NIP-46 remote signer public key");
+      }
+      const bunkerRelays = parsedBunker.searchParams.getAll("relay");
+      if (bunkerRelays.length === 0) {
+        notifyError("NIP-46 bunker connection string must include a relay.");
+        throw new Error("NIP-46 bunker connection string must include a relay");
+      }
+      if (bunkerRelays.length > MAX_NIP46_RELAYS) {
+        notifyError("Too many relays in NIP-46 bunker connection string.");
+        throw new Error("Too many relays in NIP-46 bunker connection string");
+      }
+      for (const relay of bunkerRelays) {
         try {
-          parsedBunker = new URL(candidateToken);
-        } catch {
-          notifyError("Invalid NIP-46 bunker connection string.");
-          throw new Error("Invalid NIP-46 bunker connection string");
-        }
-        if (!/^[0-9a-f]{64}$/i.test(parsedBunker.hostname)) {
-          notifyError("Invalid NIP-46 remote signer public key.");
-          throw new Error("Invalid NIP-46 remote signer public key");
-        }
-        const bunkerRelays = parsedBunker.searchParams.getAll("relay");
-        if (bunkerRelays.length > MAX_NIP46_RELAYS) {
-          notifyError("Too many relays in NIP-46 bunker connection string.");
-          throw new Error("Too many relays in NIP-46 bunker connection string");
-        }
-        for (const relay of bunkerRelays) {
-          try {
-            assertSafeWssRelayUrl(relay);
-          } catch (e) {
-            notifyError("Refused unsafe relay in NIP-46 bunker string.");
-            throw e;
-          }
+          assertSafeWssRelayUrl(relay);
+        } catch (e) {
+          notifyError("Refused unsafe relay in NIP-46 bunker string.");
+          throw e;
         }
       }
-      this.nip46Token = candidateToken;
-      const signer = new NDKNip46Signer(ndk, this.nip46Token);
-      this.signerType = SignerType.NIP46;
-      this.setSigner(signer);
+      const signer = new NDKNip46Signer(ndk, normalizedBunkerToken);
+      if ((signer as any).rpc) {
+        (signer as any).rpc.encryptionType = "nip44";
+      }
       // If the backend sends an auth_url event, validate HTTPS before opening a popup
       signer.on("authUrl", (url) => {
         try {
@@ -277,8 +290,11 @@ export const useNostrStore = defineStore("nostr", {
           notifyError("Refused to open unsafe NIP-46 authorization URL");
         }
       });
-      // wait until the signer is ready
+      // wait until the signer is ready before persisting token or switching signerType
       const loggedinUser = await signer.blockUntilReady();
+      this.nip46Token = normalizedBunkerToken;
+      this.signerType = SignerType.NIP46;
+      this.setSigner(signer);
       alert("You are now logged in as " + loggedinUser.npub);
       this.setPubkey(loggedinUser.pubkey);
     },
@@ -354,7 +370,15 @@ export const useNostrStore = defineStore("nostr", {
       await this.initWalletSeedPrivateKeySigner();
     },
     walletSeedGenerateKeyPair: async function () {
+      if (isVaultLockedState()) {
+        throw new Error(
+          "Wallet is locked; unlock vault before deriving Nostr keys"
+        );
+      }
       const walletStore = useWalletStore();
+      if (!walletStore.mnemonic || !walletStore.mnemonic.trim()) {
+        throw new Error("Wallet mnemonic not initialized");
+      }
       // Derive a domain-separated secp256k1 key via HKDF-SHA256 instead of raw seed truncation
       const sk = deriveDomainSeparatedSecp256k1Key(
         walletStore.seed,
@@ -486,11 +510,18 @@ export const useNostrStore = defineStore("nostr", {
       wrapEvent.sig = await wrapEvent.sign();
 
       try {
-        randomNdk.connect();
-        await wrapEvent.publish();
+        await Promise.race([
+          Promise.resolve(randomNdk.connect()),
+          new Promise((resolve) => setTimeout(resolve, 2000)),
+        ]);
+        const publishedRelays = await wrapEvent.publish();
+        if (publishedRelays && publishedRelays.size === 0) {
+          throw new Error("No relays accepted the NIP-17 event");
+        }
       } catch (e) {
         console.error(e);
         notifyError("Could not publish NIP-17 event");
+        throw e;
       } finally {
         try {
           for (const relay of randomNdk.pool?.relays?.values?.() ?? []) {
@@ -694,37 +725,55 @@ export const useNostrStore = defineStore("nostr", {
             notifyWarning("Payment does not match the request");
           }
           const registerOnRequest = ours && satisfied;
-          const historyId = await this.addPendingTokenToHistory(
-            tokenStr,
-            false,
-            registerOnRequest ? payload.id : undefined
-          );
-          try {
-            if (historyId && registerOnRequest) {
-              prStore.registerIncomingPaymentForRequest(
-                payload.id ?? "",
-                historyId
-              );
-            }
-          } catch (e) {
-            console.error("Failed to register incoming payment to PR:", e);
-          }
-          sendTokensStore.showSendTokens = false;
           if (prStore.receivePaymentRequestsAutomatically && satisfied) {
+            const historyId = await this.addPendingTokenToHistory(
+              tokenStr,
+              false,
+              payload.id
+            );
             // Pass tokenStr directly with requireKnownMint so a concurrent DM
             // mutating receiveData.tokensBase64 cannot hijack auto-receive.
             const success = await receiveStore.receiveIfDecodes(tokenStr, {
               requireKnownMint: true,
             });
             if (success) {
+              try {
+                if (historyId && registerOnRequest) {
+                  prStore.registerIncomingPaymentForRequest(
+                    payload.id ?? "",
+                    historyId
+                  );
+                }
+              } catch (e) {
+                console.error("Failed to register incoming payment to PR:", e);
+              }
+              sendTokensStore.showSendTokens = false;
               prStore.showPRDialog = false;
             } else {
               receiveStore.receiveData.tokensBase64 = tokenStr;
               notifyWarning("Could not receive incoming payment");
             }
           } else {
+            const historyId = await this.addPendingTokenToHistory(
+              tokenStr,
+              false,
+              registerOnRequest ? payload.id : undefined
+            );
+            try {
+              if (historyId && registerOnRequest) {
+                prStore.registerIncomingPaymentForRequest(
+                  payload.id ?? "",
+                  historyId
+                );
+              }
+            } catch (e) {
+              console.error("Failed to register incoming payment to PR:", e);
+            }
+            if (ours) {
+              sendTokensStore.showSendTokens = false;
+              prStore.showPRDialog = false;
+            }
             receiveStore.receiveData.tokensBase64 = tokenStr;
-            prStore.showPRDialog = false;
             receiveStore.showReceiveTokens = true;
           }
           return;

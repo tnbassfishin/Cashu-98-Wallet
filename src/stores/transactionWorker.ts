@@ -479,44 +479,53 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
 
     pruneQueues(now: number, walletStore: any) {
       const invoices = walletStore.invoiceHistory;
-      const tokens = useTokensStore().historyTokens;
+      const tokensStore = useTokensStore();
+      const tokens = tokensStore.historyTokens;
+      const paymentHistoryStore = usePaymentHistoryStore();
+      const invoicesReady = paymentHistoryStore.hydrated || invoices.length > 0;
+      const tokensReady = tokensStore.hydrated || tokens.length > 0;
 
-      this.quotes = this.quotes.filter((entry) => {
-        if (now - entry.addedAt >= this.maxAge) return false;
-        const invoice = invoices.find(
-          (item: any) => item.quote === entry.quote
-        );
-        const isBolt11 =
-          invoice?.type === undefined || invoice?.type === PaymentMethod.Bolt11;
-        return isBolt11 && this.shouldCheckInvoice(invoice);
-      });
-      this.bolt12Quotes = this.bolt12Quotes.filter((entry) => {
-        if (now - entry.addedAt >= this.maxAge) return false;
-        const invoice = invoices.find(
-          (item: any) => item.quote === entry.quote
-        );
-        return (
-          invoice?.type === PaymentMethod.Bolt12 &&
-          this.shouldCheckInvoice(invoice)
-        );
-      });
-      this.onchainQuotes = this.onchainQuotes.filter((entry) => {
-        if (now - entry.addedAt >= this.maxAge) return false;
-        const invoice = invoices.find(
-          (item: any) => item.quote === entry.quote
-        );
-        return (
-          invoice?.type === PaymentMethod.Onchain &&
-          this.shouldCheckInvoice(invoice)
-        );
-      });
+      if (invoicesReady) {
+        this.quotes = this.quotes.filter((entry) => {
+          if (now - entry.addedAt >= this.maxAge) return false;
+          const invoice = invoices.find(
+            (item: any) => item.quote === entry.quote
+          );
+          const isBolt11 =
+            invoice?.type === undefined ||
+            invoice?.type === PaymentMethod.Bolt11;
+          return isBolt11 && this.shouldCheckInvoice(invoice);
+        });
+        this.bolt12Quotes = this.bolt12Quotes.filter((entry) => {
+          if (now - entry.addedAt >= this.maxAge) return false;
+          const invoice = invoices.find(
+            (item: any) => item.quote === entry.quote
+          );
+          return (
+            invoice?.type === PaymentMethod.Bolt12 &&
+            this.shouldCheckInvoice(invoice)
+          );
+        });
+        this.onchainQuotes = this.onchainQuotes.filter((entry) => {
+          if (now - entry.addedAt >= this.maxAge) return false;
+          const invoice = invoices.find(
+            (item: any) => item.quote === entry.quote
+          );
+          return (
+            invoice?.type === PaymentMethod.Onchain &&
+            this.shouldCheckInvoice(invoice)
+          );
+        });
+      }
       this.outgoingPayments = this.outgoingPayments.filter((entry) => {
         if (now - entry.addedAt >= this.maxAge) return false;
         if (entry.type === "invoice") {
+          if (!invoicesReady) return true;
           return this.shouldCheckOutgoingInvoice(
             invoices.find((item: any) => item.quote === entry.id)
           );
         }
+        if (!tokensReady) return true;
         return this.shouldCheckOutgoingToken(
           tokens.find((item) => item.token === entry.id)
         );

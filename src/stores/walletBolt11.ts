@@ -44,13 +44,7 @@ function normalizeMintQuote(quote: MintQuoteBolt11Response): AppMintQuote {
   return { ...quote, amount: cashuAmountToNumber(quote.amount) };
 }
 
-function isLocalDevOrRegtestQuote(mintUrl?: string, bolt11?: string): boolean {
-  if (
-    typeof bolt11 === "string" &&
-    bolt11.trim().toLowerCase().startsWith("lnbcrt")
-  ) {
-    return true;
-  }
+function isLocalDevOrRegtestQuote(mintUrl?: string, _bolt11?: string): boolean {
   if (typeof mintUrl === "string" && mintUrl.trim()) {
     try {
       const parsed = new URL(mintUrl.trim());

@@ -16,8 +16,10 @@ import { useRestoreStore } from "./restore";
 import { useNpubCashStore } from "./npubcash";
 import { useTransactionWorkerStore } from "./transactionWorker";
 import { useWorkersStore } from "./workers";
+import { useUiStore } from "./ui";
 import { createVerifiedNdk } from "src/js/nostr-utils";
 import { cashuDb } from "./dexie";
+import { registerVaultLockedChecker } from "./vaultState";
 
 export const VAULT_ENABLED_KEY = "cashu.vault.enabled";
 export const VAULT_ENVELOPE_KEY = "cashu.vault.envelope";
@@ -78,6 +80,7 @@ let lifecycleListenersRegistered = false;
 const subscribedStores = new WeakSet<object>();
 let suppressReactiveSync = false;
 let syncChain: Promise<void> = Promise.resolve();
+let activeScrubPromise: Promise<void> | null = null;
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -284,91 +287,106 @@ function collectLiveLocalStorageSecrets(
 }
 
 async function collectDexieSecrets(): Promise<VaultDexieSecrets> {
-  try {
-    const [proofs, ecashHistory, paymentHistory] = await Promise.all([
-      cashuDb.proofs.toArray(),
-      cashuDb.ecashHistory.toArray(),
-      cashuDb.paymentHistory.toArray(),
-    ]);
-    const pendingEcashTokens = ecashHistory
-      .filter(
-        (row: any) =>
-          row &&
-          row.status === "pending" &&
-          typeof row.id === "string" &&
-          typeof row.token === "string" &&
-          row.token.length > 0
-      )
-      .map((row: any) => ({
-        id: row.id as string,
-        token: row.token as string,
-      }));
-    const paymentSecrets = paymentHistory
-      .filter(
-        (row: any) =>
-          row &&
-          typeof row.id === "string" &&
-          (Boolean(row.privKey) ||
-            (Array.isArray(row.meltChangeOutputData) &&
-              row.meltChangeOutputData.length > 0) ||
-            (Array.isArray(row.meltOutputData) &&
-              row.meltOutputData.length > 0))
-      )
-      .map((row: any) => ({
-        id: row.id as string,
-        privKey: row.privKey,
-        meltChangeOutputData: row.meltChangeOutputData,
-        meltOutputData: row.meltOutputData,
-      }));
-    return { proofs, pendingEcashTokens, paymentSecrets };
-  } catch {
-    return { proofs: [], pendingEcashTokens: [], paymentSecrets: [] };
-  }
+  const [proofs, ecashHistory, paymentHistory] = await Promise.all([
+    cashuDb.proofs.toArray(),
+    cashuDb.ecashHistory.toArray(),
+    cashuDb.paymentHistory.toArray(),
+  ]);
+  const pendingEcashTokens = ecashHistory
+    .filter(
+      (row: any) =>
+        row &&
+        row.status === "pending" &&
+        typeof row.id === "string" &&
+        typeof row.token === "string" &&
+        row.token.length > 0
+    )
+    .map((row: any) => ({
+      id: row.id as string,
+      token: row.token as string,
+    }));
+  const paymentSecrets = paymentHistory
+    .filter(
+      (row: any) =>
+        row &&
+        typeof row.id === "string" &&
+        (Boolean(row.privKey) ||
+          (Array.isArray(row.meltChangeOutputData) &&
+            row.meltChangeOutputData.length > 0) ||
+          (Array.isArray(row.meltOutputData) && row.meltOutputData.length > 0))
+    )
+    .map((row: any) => ({
+      id: row.id as string,
+      privKey: row.privKey,
+      meltChangeOutputData: row.meltChangeOutputData,
+      meltOutputData: row.meltOutputData,
+    }));
+  return { proofs, pendingEcashTokens, paymentSecrets };
 }
 
-async function scrubDexieSecrets(): Promise<void> {
+async function scrubDexieSecrets(markScrubbedFlag = false): Promise<void> {
+  const run = async () => {
+    let txCommitted = false;
+    try {
+      await cashuDb.transaction(
+        "rw",
+        [cashuDb.proofs, cashuDb.ecashHistory, cashuDb.paymentHistory],
+        async () => {
+          await cashuDb.proofs.clear();
+          const ecashRows = await cashuDb.ecashHistory.toArray();
+          for (const row of ecashRows) {
+            if (row.status === "pending" && row.token) {
+              await cashuDb.ecashHistory.update(row.id, { token: undefined });
+            }
+          }
+          const paymentRows = await cashuDb.paymentHistory.toArray();
+          for (const row of paymentRows) {
+            if (
+              row.privKey ||
+              row.meltChangeOutputData?.length ||
+              row.meltOutputData?.length
+            ) {
+              await cashuDb.paymentHistory.update(row.id, {
+                privKey: undefined,
+                meltChangeOutputData: undefined,
+                meltOutputData: undefined,
+              });
+            }
+          }
+        }
+      );
+      txCommitted = true;
+    } catch {
+      // IndexedDB unavailable or interrupted during unload
+    }
+    if (
+      markScrubbedFlag &&
+      txCommitted &&
+      typeof localStorage !== "undefined"
+    ) {
+      localStorage.setItem(VAULT_DEXIE_SCRUBBED_KEY, "true");
+    }
+    try {
+      useProofsStore().proofs = [];
+      useMintsStore().activeProofs = [];
+    } catch {}
+    try {
+      await useTokensStore().refreshEcashHistory();
+    } catch {}
+    try {
+      await usePaymentHistoryStore().refreshFromDexie();
+      useWalletStore().syncPaymentHistoryCache?.();
+    } catch {}
+  };
+  const promise = run();
+  activeScrubPromise = promise;
   try {
-    await cashuDb.transaction(
-      "rw",
-      [cashuDb.proofs, cashuDb.ecashHistory, cashuDb.paymentHistory],
-      async () => {
-        await cashuDb.proofs.clear();
-        const ecashRows = await cashuDb.ecashHistory.toArray();
-        for (const row of ecashRows) {
-          if (row.status === "pending" && row.token) {
-            await cashuDb.ecashHistory.update(row.id, { token: undefined });
-          }
-        }
-        const paymentRows = await cashuDb.paymentHistory.toArray();
-        for (const row of paymentRows) {
-          if (
-            row.privKey ||
-            row.meltChangeOutputData?.length ||
-            row.meltOutputData?.length
-          ) {
-            await cashuDb.paymentHistory.update(row.id, {
-              privKey: undefined,
-              meltChangeOutputData: undefined,
-              meltOutputData: undefined,
-            });
-          }
-        }
-      }
-    );
-  } catch {
-    // IndexedDB unavailable in minimal test environments
+    await promise;
+  } finally {
+    if (activeScrubPromise === promise) {
+      activeScrubPromise = null;
+    }
   }
-  try {
-    useProofsStore().proofs = [];
-    useMintsStore().activeProofs = [];
-  } catch {}
-  try {
-    await useTokensStore().refreshEcashHistory();
-  } catch {}
-  try {
-    await usePaymentHistoryStore().refreshFromDexie();
-    useWalletStore().syncPaymentHistoryCache?.();
-  } catch {}
 }
 
 async function restoreDexieSecrets(
@@ -725,8 +743,7 @@ export const useVaultStore = defineStore("vault", {
         localStorage.getItem(VAULT_ENVELOPE_FRESH_KEY) === "true" &&
         localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY) !== "true"
       ) {
-        localStorage.setItem(VAULT_DEXIE_SCRUBBED_KEY, "true");
-        void scrubDexieSecrets();
+        void scrubDexieSecrets(true);
       }
     }
     return {
@@ -807,8 +824,7 @@ export const useVaultStore = defineStore("vault", {
             localStorage.getItem(VAULT_ENVELOPE_FRESH_KEY) === "true" &&
             localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY) !== "true"
           ) {
-            localStorage.setItem(VAULT_DEXIE_SCRUBBED_KEY, "true");
-            void scrubDexieSecrets();
+            void scrubDexieSecrets(true);
           }
         }
       });
@@ -899,23 +915,29 @@ export const useVaultStore = defineStore("vault", {
 
     async lockVault(): Promise<void> {
       if (!this.enabled) return;
-      if (!this.locked && cachedVaultKey && cachedVaultSalt) {
-        await this.syncVault();
-      }
-      cachedVaultKey = null;
-      cachedVaultSalt = null;
-      this.locked = true;
-      clearInMemorySecrets();
-      // Let VueUse useLocalStorage watchers flush cleared values before removing keys
-      await Promise.resolve();
-      scrubPlaintextSecretsFromStorage();
-      await scrubDexieSecrets();
-      if (typeof localStorage !== "undefined") {
-        localStorage.setItem(VAULT_DEXIE_SCRUBBED_KEY, "true");
+      const uiStore = useUiStore();
+      await uiStore.lockMutex("foreground");
+      try {
+        if (!this.locked && cachedVaultKey && cachedVaultSalt) {
+          await this.syncVault();
+        }
+        cachedVaultKey = null;
+        cachedVaultSalt = null;
+        this.locked = true;
+        clearInMemorySecrets();
+        // Let VueUse useLocalStorage watchers flush cleared values before removing keys
+        await Promise.resolve();
+        scrubPlaintextSecretsFromStorage();
+        await scrubDexieSecrets(true);
+      } finally {
+        uiStore.unlockMutex();
       }
     },
 
     async unlockVault(passphrase: string): Promise<void> {
+      if (activeScrubPromise) {
+        await activeScrubPromise.catch(() => {});
+      }
       const rawEnvelope = await loadRawVaultEnvelope();
       if (!rawEnvelope) {
         throw new Error("Encrypted vault data not found");
@@ -928,6 +950,8 @@ export const useVaultStore = defineStore("vault", {
       cachedVaultKey = key;
       cachedVaultSalt = envelope.salt;
       cachedVaultIterations = envelope.iterations;
+      this.enabled = true;
+      this.locked = false;
       await hydrateStoresFromSecrets(payload.localStorageSecrets, true);
       // Only restore IndexedDB rows from the vault envelope if lockVault()
       // actually scrubbed IndexedDB; otherwise IndexedDB already holds the
@@ -940,8 +964,6 @@ export const useVaultStore = defineStore("vault", {
         await restoreDexieSecrets(payload.dexieSecrets);
         localStorage.removeItem(VAULT_DEXIE_SCRUBBED_KEY);
       }
-      this.enabled = true;
-      this.locked = false;
       this.registerLifecycleHooks();
     },
 
@@ -985,3 +1007,5 @@ export const useVaultStore = defineStore("vault", {
     },
   },
 });
+
+registerVaultLockedChecker(() => useVaultStore().locked);

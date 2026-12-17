@@ -324,13 +324,21 @@ export const usePRStore = defineStore("payment-request", {
       if (!ours) return false;
       try {
         const decodedReq = decodePaymentRequest(ours.encoded);
-        // Reject replay against single-use requests that already recorded a payment.
+        // Reject replay against single-use requests that already have a confirmed paid token
+        // (ignoring still-pending unredeemed entries so forged proofs cannot lock out a request).
         if (
           decodedReq.singleUse &&
           Array.isArray(ours.receivedPaymentIds) &&
           ours.receivedPaymentIds.length > 0
         ) {
-          return false;
+          const tokensStore = useTokensStore();
+          const hasConfirmedPayment = ours.receivedPaymentIds.some((id) => {
+            const entry = tokensStore.historyTokens.find((t) => t.id === id);
+            return !entry || entry.status === "paid";
+          });
+          if (hasConfirmedPayment) {
+            return false;
+          }
         }
         assertSafeHttpsUrl(payload.mint, {
           allowLocalHttp: true,
@@ -339,8 +347,7 @@ export const usePRStore = defineStore("payment-request", {
         // Reject unit or strict mint mismatches BEFORE contacting any mint endpoint.
         if (
           decodedReq.unit &&
-          payload.unit &&
-          decodedReq.unit !== payload.unit
+          (!payload.unit || decodedReq.unit !== payload.unit)
         ) {
           return false;
         }

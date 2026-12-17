@@ -1,5 +1,8 @@
 import { defineStore } from "pinia";
+import { setGlobalRequestOptions } from "@cashu/cashu-ts";
 import NDK, { NDKEvent, NDKFilter, NDKKind } from "@nostr-dev-kit/ndk";
+
+setGlobalRequestOptions({ redirect: "error" });
 import { useSettingsStore } from "./settings";
 import { useNostrStore } from "./nostr";
 import { useLocalStorage } from "@vueuse/core";

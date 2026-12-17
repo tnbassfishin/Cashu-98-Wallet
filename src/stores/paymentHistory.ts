@@ -337,6 +337,7 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
     meltQuotes: [] as MeltQuoteRow[],
     invoiceHistory: [] as LegacyInvoiceHistory[],
     subscription: null as any,
+    hydrated: false,
   }),
   actions: {
     async init() {
@@ -365,6 +366,7 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
       this.paymentHistory = sortPayments(payments);
       this.mintQuotes = mintQuotes;
       this.meltQuotes = meltQuotes;
+      this.hydrated = true;
       this.rebuildInvoiceHistory();
     },
     rebuildInvoiceHistory() {
@@ -406,6 +408,34 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
         cashuDb.mintQuotes,
         cashuDb.meltQuotes,
         async () => {
+          const existing = await cashuDb.paymentHistory.get(payment.id);
+          if (existing) {
+            if (
+              existing.mint &&
+              payment.mint &&
+              existing.mint !== payment.mint
+            ) {
+              throw new Error(
+                `Refused to overwrite payment history for colliding quote ID on different mint`
+              );
+            }
+            // Preserve NUT-20 / melt recovery secrets if already recorded
+            if (existing.privKey && !payment.privKey) {
+              payment.privKey = existing.privKey;
+            }
+            if (
+              existing.meltChangeOutputData?.length &&
+              !payment.meltChangeOutputData?.length
+            ) {
+              payment.meltChangeOutputData = existing.meltChangeOutputData;
+            }
+            if (
+              existing.meltOutputData?.length &&
+              !payment.meltOutputData?.length
+            ) {
+              payment.meltOutputData = existing.meltOutputData;
+            }
+          }
           if (mintQuote) await cashuDb.mintQuotes.put(mintQuote);
           if (meltQuote) await cashuDb.meltQuotes.put(meltQuote);
           await cashuDb.paymentHistory.put(payment);

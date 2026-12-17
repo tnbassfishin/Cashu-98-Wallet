@@ -381,8 +381,33 @@ export const useNWCStore = defineStore("nwc", {
       }
       // Reserve maximumAmount upfront so PENDING / timed-out hold-invoice melts
       // cannot bypass the configured NWC spending allowance.
-      activeConn.allowanceLeft = Math.max(0, allowanceLeft - maximumAmount);
+      const expectedAfterReserve = Math.max(0, allowanceLeft - maximumAmount);
+      const connectionKey = activeConn.connectionPublicKey;
+      activeConn.allowanceLeft = expectedAfterReserve;
       this.connections = [...this.connections];
+      const restoreAllowanceSafely = (refundAmount: number) => {
+        if (!Number.isFinite(refundAmount) || refundAmount <= 0) return;
+        const liveConn = this.connections.find(
+          (c) => c.connectionPublicKey === connectionKey
+        );
+        if (!liveConn) return;
+        const current = Number(liveConn.allowanceLeft);
+        if (!Number.isFinite(current)) return;
+        // If the user explicitly reduced or revoked allowance while the melt
+        // was in flight, never resurrect the revoked quota.
+        if (current < expectedAfterReserve) {
+          if (current <= 0) return;
+          const userReduction = expectedAfterReserve - current;
+          const maxAllowed = Math.max(0, allowanceLeft - userReduction);
+          liveConn.allowanceLeft = Math.min(maxAllowed, current + refundAmount);
+        } else {
+          liveConn.allowanceLeft = Math.min(
+            allowanceLeft,
+            current + refundAmount
+          );
+        }
+        this.connections = [...this.connections];
+      };
       try {
         const meltData = await walletStore.meltBolt11(
           mintStore.activeProofs,
@@ -403,11 +428,7 @@ export const useNWCStore = defineStore("nwc", {
         );
         const unusedReservation = Math.max(0, maximumAmount - paidAmount);
         if (unusedReservation > 0) {
-          activeConn.allowanceLeft = Math.min(
-            allowanceLeft,
-            activeConn.allowanceLeft + unusedReservation
-          );
-          this.connections = [...this.connections];
+          restoreAllowanceSafely(unusedReservation);
         }
         return {
           result_type: nwcCommand.method,
@@ -422,11 +443,7 @@ export const useNWCStore = defineStore("nwc", {
             meltQuote.quote
           );
           if (quoteStatus?.state === MeltQuoteState.UNPAID) {
-            activeConn.allowanceLeft = Math.min(
-              allowanceLeft,
-              activeConn.allowanceLeft + maximumAmount
-            );
-            this.connections = [...this.connections];
+            restoreAllowanceSafely(maximumAmount);
           }
         } catch {
           // Status unknown or still pending: keep allowance reserved conservatively.
@@ -498,6 +515,8 @@ export const useNWCStore = defineStore("nwc", {
     handleListTransactions: async function (nwcCommand: NWCCommand) {
       console.log("### list_transactions", nwcCommand.method);
       const walletStore = useWalletStore();
+      const mintStore = useMintsStore();
+      const activeMintUrl = mintStore.activeMintUrl;
       const params =
         nwcCommand.params && typeof nwcCommand.params === "object"
           ? nwcCommand.params
@@ -525,46 +544,41 @@ export const useNWCStore = defineStore("nwc", {
           : undefined;
 
       const invoiceHistory = walletStore.invoiceHistory;
-      const transactionsHistory = invoiceHistory
-        .filter((invoice) => {
-          if (
-            invoice.unit &&
-            invoice.unit !== "sat" &&
-            invoice.unit !== "msat"
-          ) {
-            return false;
-          }
-          const date = new Date(invoice.date);
-          const created_at = Math.floor(date.getTime() / 1000);
-          if (from && created_at < from) {
-            return false;
-          }
-          if (until && created_at > until) {
-            return false;
-          }
-          if (type && type == "incoming" && invoice.amount < 0) {
-            return false;
-          }
-          if (type && type == "outgoing" && invoice.amount > 0) {
-            return false;
-          }
-          if (unpaid && invoice.status == "paid") {
-            return false;
-          }
-          return true;
-        })
-        .slice(offset, offset + limit);
-      // now create an array "transactions" out of nwcTransaction from transactionsHistory
-      //
-      // type = "incoming" if amount > 0 else "outgoing"
-      // amount = abs(amount)
-      // created_at = unix timestamp of date
-      // settled_at = unix timestamp of date if status == "paid" else null
+      const filteredHistory = invoiceHistory.filter((invoice) => {
+        if (activeMintUrl && invoice.mint && invoice.mint !== activeMintUrl) {
+          return false;
+        }
+        if (invoice.type && invoice.type !== "bolt11") {
+          return false;
+        }
+        if (invoice.unit && invoice.unit !== "sat" && invoice.unit !== "msat") {
+          return false;
+        }
+        const date = new Date(invoice.date);
+        const created_at = Math.floor(date.getTime() / 1000);
+        if (from && created_at < from) {
+          return false;
+        }
+        if (until && created_at > until) {
+          return false;
+        }
+        if (type && type == "incoming" && invoice.amount < 0) {
+          return false;
+        }
+        if (type && type == "outgoing" && invoice.amount > 0) {
+          return false;
+        }
+        if (unpaid && invoice.status == "paid") {
+          return false;
+        }
+        return true;
+      });
 
       // According to the NWC spec (NIP47): "Transactions are returned in descending order of creation time."
-      const transactions = transactionsHistory
+      const transactions = filteredHistory
         .map(this.mapToNwcTransaction)
-        .sort((a, b) => b.created_at - a.created_at);
+        .sort((a, b) => b.created_at - a.created_at)
+        .slice(offset, offset + limit);
 
       return {
         result_type: "list_transactions",
@@ -595,10 +609,14 @@ export const useNWCStore = defineStore("nwc", {
       }
 
       const walletStore = useWalletStore();
+      const mintStore = useMintsStore();
+      const activeMintUrl = mintStore.activeMintUrl;
       const invoiceHistory = walletStore.invoiceHistory;
 
       for (const inv of invoiceHistory) {
         if (!inv.request) continue;
+        if (activeMintUrl && inv.mint && inv.mint !== activeMintUrl) continue;
+        if (inv.type && inv.type !== "bolt11") continue;
         if (inv.unit && inv.unit !== "sat" && inv.unit !== "msat") continue;
         try {
           const decoded = decodeBolt11(inv.request);

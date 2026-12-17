@@ -588,11 +588,12 @@ export const useNpubCashStore = defineStore("npubCash", {
           if (paidAt && (!latestQuoteTime || latestQuoteTime < paidAt)) {
             latestQuoteTime = paidAt;
           }
+          // Skip if any existing incoming quote already uses this quoteId
+          // (even on a different mint) to prevent cross-mint quote ID collisions
+          // from overwriting existing payment rows or NUT-20 private keys.
           if (
             walletStore.invoiceHistory.find(
-              (invoice) =>
-                invoice.quote === quote.quoteId &&
-                invoice.mint === normalizedQuoteMintUrl
+              (invoice) => invoice.quote === quote.quoteId
             )
           ) {
             continue;

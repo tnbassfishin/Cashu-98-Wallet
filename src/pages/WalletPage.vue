@@ -599,7 +599,6 @@ export default {
   watch: {},
 
   mounted: function () {
-    this.initializeNpubCash();
     // Ensure wallet action buttons have equal width
     this.$nextTick(this.equalizeButtonWidths);
     // Add window resize listener to handle responsive layouts
@@ -748,17 +747,18 @@ export default {
     }
 
     // Nostr keys are derived from the wallet seed, which does not exist yet
-    // while onboarding is still pending.
-    const hasSeed = !!this.mnemonic;
+    // while onboarding is still pending or while the encrypted vault is locked.
+    const vaultLocked = useVaultStore().locked;
+    const hasSeed = !!this.mnemonic && !vaultLocked;
     if (hasSeed) {
-      this.initSigner();
+      await this.initSigner();
+      await this.initializeNpubCash();
     }
 
     // show welcome dialog
     this.showWelcomePage();
 
     // listen to NWC commands if enabled (only when encrypted vault is unlocked)
-    const vaultLocked = useVaultStore().locked;
     if (this.nwcEnabled && !vaultLocked) {
       this.listenToNWCCommands();
     }

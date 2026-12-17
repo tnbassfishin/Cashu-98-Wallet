@@ -117,15 +117,34 @@ export const useRestoreStore = defineStore("restore", {
           console.log(`Restoring proofs ${start} to ${start + BATCH_SIZE}`);
           let proofs: Proof[] = [];
           let lastCounterWithSignature: number | undefined;
-          try {
-            ({ proofs, lastCounterWithSignature } = await wallet.restore(
-              start,
-              BATCH_SIZE,
-              { keysetId: keyset.id }
-            ));
-          } catch (error) {
-            console.error(`Error restoring proofs: ${error}`);
-            proofs = [];
+          const MAX_RESTORE_RETRIES = 3;
+          let restoredBatch = false;
+          let lastError: unknown;
+          for (let attempt = 1; attempt <= MAX_RESTORE_RETRIES; attempt++) {
+            try {
+              ({ proofs, lastCounterWithSignature } = await wallet.restore(
+                start,
+                BATCH_SIZE,
+                { keysetId: keyset.id }
+              ));
+              restoredBatch = true;
+              break;
+            } catch (error) {
+              lastError = error;
+              console.error(
+                `Error restoring proofs (attempt ${attempt}/${MAX_RESTORE_RETRIES}): ${error}`
+              );
+              if (attempt < MAX_RESTORE_RETRIES) {
+                await new Promise((resolve) =>
+                  setTimeout(resolve, attempt * 300)
+                );
+              }
+            }
+          }
+          if (!restoredBatch) {
+            throw lastError instanceof Error
+              ? lastError
+              : new Error("Failed to restore proofs from mint");
           }
           if (proofs.length === 0) {
             console.log(`No proofs found for keyset ${keyset.id}`);
