@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { finalizeEvent, generateSecretKey } from "nostr-tools";
 import {
   assertSafeHttpsUrl,
@@ -75,6 +75,14 @@ describe("Security hardening regressions", () => {
   beforeEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();
+  });
+
+  afterEach(async () => {
+    try {
+      const vault = useVaultStore();
+      await vault.syncVault();
+      vault.resetVaultStateForRestore();
+    } catch {}
   });
 
   describe("URL & relay validation", () => {

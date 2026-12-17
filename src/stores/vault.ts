@@ -654,7 +654,13 @@ export const useVaultStore = defineStore("vault", {
         const key = cachedVaultKey;
         const salt = cachedVaultSalt;
         const iterations = cachedVaultIterations;
-        if (!this.enabled || this.locked || !key || !salt) {
+        if (
+          !this.enabled ||
+          this.locked ||
+          !key ||
+          !salt ||
+          typeof localStorage === "undefined"
+        ) {
           return;
         }
         const localStorageSecrets = collectLiveLocalStorageSecrets(true);
@@ -667,7 +673,12 @@ export const useVaultStore = defineStore("vault", {
           localStorageSecrets,
           dexieSecrets,
         });
-        if (!this.enabled || this.locked || cachedVaultKey !== key) {
+        if (
+          !this.enabled ||
+          this.locked ||
+          cachedVaultKey !== key ||
+          typeof localStorage === "undefined"
+        ) {
           return;
         }
         localStorage.setItem(VAULT_ENVELOPE_KEY, JSON.stringify(envelope));
