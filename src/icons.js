@@ -5,7 +5,7 @@ import {
   LucideWallet,
   LucideZap,
   // Add other icons you need here
-} from "lucide-vue-next";
+} from "@lucide/vue";
 
 export default function (app) {
   app.component("IconClose", LucideX);

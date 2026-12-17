@@ -107,8 +107,19 @@ export function onchainNetworkDisplay(network?: string): string {
   return network === "mutinynet" ? "Mutinynet" : "Bitcoin";
 }
 
+export function isValidTxid(txid: string): boolean {
+  return typeof txid === "string" && /^[0-9a-f]{64}$/i.test(txid.trim());
+}
+
+export function isSafeBitcoinAddressChars(address: string): boolean {
+  return typeof address === "string" && /^[a-zA-Z0-9]{8,100}$/.test(address);
+}
+
 function mempoolBaseForAddress(value: string): string | null {
   const address = normalizeBitcoinAddress(value);
+  if (!isSafeBitcoinAddressChars(address)) {
+    return null;
+  }
   const lower = address.toLowerCase();
   if (lower.startsWith("bc1") || /^[13]/.test(address)) {
     return "https://mempool.space/api";
@@ -176,7 +187,7 @@ export async function fetchAddressTxMetadata(
   const apiBase = mempoolBaseForAddress(normalizedAddress);
   if (!apiBase) return null;
   const txResponse = await fetch(
-    `${apiBase}/address/${normalizedAddress}/txs`,
+    `${apiBase}/address/${encodeURIComponent(normalizedAddress)}/txs`,
     {
       cache: "no-store",
     }
@@ -188,7 +199,7 @@ export async function fetchAddressTxMetadata(
       (output: any) => output.scriptpubkey_address === normalizedAddress
     )
   );
-  if (!incoming) return null;
+  if (!incoming || !isValidTxid(incoming.txid)) return null;
   const amount = incoming.vout
     .filter((output: any) => output.scriptpubkey_address === normalizedAddress)
     .reduce((sum: number, output: any) => sum + Number(output.value || 0), 0);
@@ -202,7 +213,7 @@ export async function fetchAddressTxMetadata(
     confirmationThreshold,
     blockHeight: incoming.status?.block_height,
     blockTime: incoming.status?.block_time,
-    url: `${mempoolWebBase(apiBase)}/tx/${incoming.txid}`,
+    url: `${mempoolWebBase(apiBase)}/tx/${encodeURIComponent(incoming.txid)}`,
   };
 }
 
@@ -211,22 +222,32 @@ export async function fetchTxMetadata(
   confirmationThreshold = 1,
   addressHint?: string
 ): Promise<MempoolTxMetadata | null> {
-  const apiBase = mempoolBaseForAddress(addressHint || "bc1");
-  if (!apiBase) return null;
-  const txResponse = await fetch(`${apiBase}/tx/${txid}`, {
-    cache: "no-store",
-  });
+  if (!isValidTxid(txid)) return null;
+  const normalizedTxid = txid.trim();
+  const normalizedHint = normalizeBitcoinAddress(addressHint || "bc1");
+  const lowerHint = normalizedHint.toLowerCase();
+  const apiBase = lowerHint.startsWith("tb1")
+    ? "https://mutinynet.com/api"
+    : /^[mn2]/.test(normalizedHint)
+    ? "https://mempool.space/testnet/api"
+    : "https://mempool.space/api";
+  const txResponse = await fetch(
+    `${apiBase}/tx/${encodeURIComponent(normalizedTxid)}`,
+    {
+      cache: "no-store",
+    }
+  );
   if (!txResponse.ok) throw new Error("could not fetch transaction");
   const tx = await txResponse.json();
   const tipHeight = await fetchTipHeightSafe(apiBase);
   const confirmations = txConfirmations(tx, tipHeight);
   return {
-    txid,
+    txid: normalizedTxid,
     confirmed: txConfirmed(tx, confirmations, confirmationThreshold),
     confirmations,
     confirmationThreshold,
     blockHeight: tx.status?.block_height,
     blockTime: tx.status?.block_time,
-    url: `${mempoolWebBase(apiBase)}/tx/${txid}`,
+    url: `${mempoolWebBase(apiBase)}/tx/${encodeURIComponent(normalizedTxid)}`,
   };
 }

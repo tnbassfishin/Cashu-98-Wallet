@@ -348,7 +348,7 @@ import {
   Trash as TrashIcon,
   Building as BuildingIcon,
   Banknote as BanknoteIcon,
-} from "lucide-vue-next";
+} from "@lucide/vue";
 
 export default defineComponent({
   name: "MintDetailsPage",

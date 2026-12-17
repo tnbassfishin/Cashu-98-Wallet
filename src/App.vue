@@ -1,5 +1,6 @@
 <template>
-  <router-view v-slot="{ Component }">
+  <VaultLockScreen v-if="vaultLocked" />
+  <router-view v-else v-slot="{ Component }">
     <transition name="layout-fade" mode="out-in">
       <component :is="Component" />
     </transition>
@@ -8,10 +9,20 @@
 
 <script lang="ts">
 import { defineComponent } from "vue";
+import { mapState } from "pinia";
+import { useVaultStore } from "src/stores/vault";
+import VaultLockScreen from "src/components/VaultLockScreen.vue";
 
 export default defineComponent({
   name: "App",
+  components: {
+    VaultLockScreen,
+  },
+  computed: {
+    ...mapState(useVaultStore, { vaultLocked: "locked" }),
+  },
   mounted() {
+    useVaultStore().registerLifecycleHooks();
     const splash = document.getElementById("app-splash");
     if (!splash) return;
     requestAnimationFrame(() => {

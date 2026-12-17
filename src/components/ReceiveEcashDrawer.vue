@@ -149,7 +149,7 @@ import {
   Lock as LockIcon,
   Nfc as NfcIcon,
   Scan as ScanIcon,
-} from "lucide-vue-next";
+} from "@lucide/vue";
 // import ChooseMint from "components/ChooseMint.vue";
 import TokenInformation from "components/TokenInformation.vue";
 import { map } from "underscore";

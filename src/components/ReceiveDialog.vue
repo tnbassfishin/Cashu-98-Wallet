@@ -116,7 +116,7 @@ import {
   Zap as ZapIcon,
   Scan as ScanIcon,
   Bitcoin as BitcoinIcon,
-} from "lucide-vue-next";
+} from "@lucide/vue";
 import { PaymentMethod } from "src/stores/walletTypes";
 import { useNpubCashStore } from "src/stores/npubcash";
 import {

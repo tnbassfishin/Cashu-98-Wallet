@@ -154,8 +154,6 @@ export const useWelcomeStore = defineStore("welcome", {
           this.currentSlide += 1;
         }
       }
-      // Optionally, handle edge cases or emit events
-      console.log(`href: ${window.location.href}`);
     },
   },
 });

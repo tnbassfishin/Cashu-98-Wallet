@@ -20,7 +20,7 @@
 import { defineComponent, PropType } from "vue";
 import { PaymentRequestTransportType } from "@cashu/cashu-ts";
 import type { PaymentRequestData } from "src/stores/payment-request";
-import { Send as SendIcon } from "lucide-vue-next";
+import { Send as SendIcon } from "@lucide/vue";
 
 export default defineComponent({
   name: "PaymentRequestInfo",

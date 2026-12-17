@@ -94,12 +94,14 @@ describe("AdvancedSettings", () => {
     storeMocks.clearMintDatabases.mockResolvedValue(undefined);
     const clearLocalStorage = vi.spyOn(localStorage, "clear");
 
+    const exportWalletState = vi.fn().mockResolvedValue(undefined);
     const nukePromise = AdvancedSettings.methods.nukeWallet.call({
-      exportWalletState: vi.fn().mockResolvedValue(undefined),
+      exportWalletState,
       deleteAllTables,
     });
 
     await vi.waitFor(() => expect(deleteAllTables).toHaveBeenCalledOnce());
+    expect(exportWalletState).not.toHaveBeenCalled();
     expect(storeMocks.clearNostrDatabases).not.toHaveBeenCalled();
     expect(clearLocalStorage).not.toHaveBeenCalled();
 

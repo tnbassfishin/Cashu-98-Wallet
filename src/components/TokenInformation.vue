@@ -121,7 +121,7 @@ import {
   Lock as LockIcon,
   Banknote as BanknoteIcon,
   MessageCircle as MessageCircleIcon,
-} from "lucide-vue-next";
+} from "@lucide/vue";
 
 export default defineComponent({
   name: "TokenInformation",

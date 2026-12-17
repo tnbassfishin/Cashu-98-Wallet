@@ -53,7 +53,12 @@
           {{ onchainMetadata ? "Transaction ID" : "Address" }}
         </div>
       </div>
-      <a class="detail-value" :href="onchainExplorerUrl" target="_blank">
+      <a
+        class="detail-value"
+        :href="onchainExplorerUrl"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
         {{
           onchainMetadata
             ? shortTxid(onchainMetadata.txid)
@@ -112,6 +117,7 @@
 import { defineComponent, PropType } from "vue";
 import { mapState } from "pinia";
 import { useMintsStore } from "stores/mints";
+import { useSettingsStore } from "stores/settings";
 import { getShortUrl } from "src/js/wallet-helpers";
 import {
   Zap as ZapIcon,
@@ -121,7 +127,7 @@ import {
   Building as BuildingIcon,
   QrCode as QrCodeIcon,
   Hash as HashIcon,
-} from "lucide-vue-next";
+} from "@lucide/vue";
 import { PaymentMethod } from "src/stores/walletTypes";
 import {
   fetchAddressTxMetadata,
@@ -304,6 +310,11 @@ export default defineComponent({
     },
     async loadOnchainMetadata() {
       if (!this.isOnchain || !this.invoice?.request) return;
+      try {
+        if (!useSettingsStore().fetchOnchainMetadata) return;
+      } catch {
+        // Proceed if Pinia settings store is unavailable in isolated unit tests
+      }
       this.loadingOnchainMetadata = true;
       this.onchainMetadata = null;
       try {

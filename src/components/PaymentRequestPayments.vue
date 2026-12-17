@@ -56,7 +56,7 @@ import { HistoryToken } from "src/stores/tokens";
 import { formatDistanceToNow, parseISO } from "date-fns";
 import token from "src/js/token";
 import { useSendTokensStore } from "src/stores/sendTokensStore";
-import { Coins as CoinsIcon } from "lucide-vue-next";
+import { Coins as CoinsIcon } from "@lucide/vue";
 
 export default defineComponent({
   name: "PaymentRequestPayments",

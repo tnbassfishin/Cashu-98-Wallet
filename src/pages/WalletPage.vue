@@ -259,7 +259,7 @@ import {
   Banknote as BanknoteIcon,
   Zap as ZapIcon,
   Scan as ScanIcon,
-} from "lucide-vue-next";
+} from "@lucide/vue";
 
 import { useMigrationsStore } from "src/stores/migrations";
 
@@ -536,11 +536,13 @@ export default {
     registerBroadcastChannel: async function () {
       // uses session storage to identify the tab so we can ignore incoming messages from the same tab
       if (!sessionStorage.getItem("tabId")) {
-        sessionStorage.setItem(
-          "tabId",
-          Math.random().toString(36).substring(2) +
-            new Date().getTime().toString(36)
-        );
+        const tabId = globalThis.crypto?.randomUUID
+          ? globalThis.crypto.randomUUID()
+          : Array.from(
+              globalThis.crypto.getRandomValues(new Uint8Array(16)),
+              (b) => b.toString(16).padStart(2, "0")
+            ).join("");
+        sessionStorage.setItem("tabId", tabId);
       }
       const tabId = sessionStorage.getItem("tabId");
       const channel = new BroadcastChannel("app_channel");
@@ -666,15 +668,19 @@ export default {
       this.payInvoiceData.input.request = params.get("lightning") as string;
     }
 
-    // Clear all parameters from URL without refreshing the page
-    /*
-    window.history.pushState(
-      {},
-      document.title,
-      window.location.href.split("?")[0].split("#")[0]
-    );
-    */
-    console.log(`location.hash: ${window.location.hash}`);
+    // Scrub bearer tokens and sensitive query/hash parameters from browser URL/history
+    if (
+      params.has("token") ||
+      params.has("mint") ||
+      params.has("lightning") ||
+      hash.includes("token")
+    ) {
+      window.history.replaceState(
+        {},
+        document.title,
+        window.location.href.split("?")[0].split("#")[0]
+      );
+    }
 
     // startup tasks
 

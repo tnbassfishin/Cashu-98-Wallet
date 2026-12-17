@@ -54,7 +54,7 @@ import {
   Terminal as TerminalIcon,
   Info as InfoIcon,
   ChevronRight as ChevronRightIcon,
-} from "lucide-vue-next";
+} from "@lucide/vue";
 
 export default defineComponent({
   name: "SettingsMenuPage",

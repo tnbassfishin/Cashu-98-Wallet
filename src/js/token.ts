@@ -8,6 +8,7 @@ import {
 } from "@cashu/cashu-ts";
 import { useMintsStore, WalletProof } from "src/stores/mints";
 import { useProofsStore } from "src/stores/proofs";
+import { assertSafeHttpsUrl } from "src/js/url-validation";
 export default {
   decode: decodeMeta,
   decodeMeta,
@@ -43,9 +44,14 @@ function decodeMeta(encoded_token: string): DecodedTokenMetadata | undefined {
 }
 
 /**
- * Decodes an encoded cashu token with full proofs
+ * Decodes an encoded cashu token with full proofs.
+ * By default, refuses to make network calls to untrusted mints to prevent
+ * zero-click IP deanonymization / SSRF beacons during token previews.
  */
-async function decodeFull(encoded_token: string): Promise<Token | undefined> {
+async function decodeFull(
+  encoded_token: string,
+  options: { allowUntrustedMintFetch?: boolean } = {}
+): Promise<Token | undefined> {
   if (!encoded_token || encoded_token === "") return;
   const mintStore = useMintsStore();
   try {
@@ -55,11 +61,16 @@ async function decodeFull(encoded_token: string): Promise<Token | undefined> {
     );
   } catch (error) {
     const tokenMint = getTokenMetadata(encoded_token).mint;
-    // TODO: Should tokens from unknown mints "call home" for keysets automatically?
-    // const knownMint = mintStore.mints.find((m) => m.url === tokenMint);
-    // if (!knownMint) {
-    //   throw new Error(`Token is from a mint you have not trusted: ${tokenMint}`);
-    // }
+    const knownMint = mintStore.mints.find((m) => m.url === tokenMint);
+    if (!knownMint && !options.allowUntrustedMintFetch) {
+      throw new Error(
+        `Token is from an untrusted mint; skipping automatic keyset fetch: ${tokenMint}`
+      );
+    }
+    assertSafeHttpsUrl(tokenMint, {
+      allowLocalHttp: true,
+      allowOnionHttp: true,
+    });
     const fetchKeysets = await new Mint(tokenMint).getKeySets();
     return getDecodedToken(
       encoded_token,

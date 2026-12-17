@@ -14,21 +14,25 @@ const BATCH_SIZE = 200;
 const MAX_GAP = 2;
 
 export const useRestoreStore = defineStore("restore", {
-  state: () => ({
-    showRestoreDialog: useLocalStorage<boolean>(
-      "cashu.restore.showRestoreDialog",
-      false
-    ),
-    restoringState: false,
-    restoringMint: "",
-    mnemonicToRestore: useLocalStorage<string>(
-      "cashu.restore.mnemonicToRestore",
-      ""
-    ),
-    restoreProgress: 0,
-    restoreCounter: 0,
-    restoreStatus: "",
-  }),
+  state: () => {
+    // Purge any legacy persisted recovery mnemonic from localStorage
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem("cashu.restore.mnemonicToRestore");
+    }
+    return {
+      showRestoreDialog: useLocalStorage<boolean>(
+        "cashu.restore.showRestoreDialog",
+        false
+      ),
+      restoringState: false,
+      restoringMint: "",
+      // Keep recovery mnemonic ephemeral in RAM only, never persisted in localStorage
+      mnemonicToRestore: "",
+      restoreProgress: 0,
+      restoreCounter: 0,
+      restoreStatus: "",
+    };
+  },
   getters: {},
   actions: {
     restoreMint: async function (url: string) {

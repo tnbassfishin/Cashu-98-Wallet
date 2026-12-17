@@ -195,29 +195,20 @@ export const useUiStore = defineStore("ui", {
       // currency.toUpperCase()
     },
     toggleDebugConsole() {
-      this.showDebugConsole = !this.showDebugConsole;
-      if (this.showDebugConsole) {
-        this.enableDebugConsole();
-      } else {
-        this.disableDebugConsole();
-      }
+      this.showDebugConsole = false;
+      this.disableDebugConsole();
+      notifyWarning(
+        "Remote debug console is disabled for security. Use your browser's built-in developer tools instead."
+      );
     },
     enableDebugConsole() {
-      if (!this.showDebugConsole) {
-        return;
+      // Never dynamically load third-party scripts (e.g., eruda CDN) into the wallet origin.
+      if (this.showDebugConsole) {
+        this.showDebugConsole = false;
       }
-      // enable debug terminal
-      const script = document.createElement("script");
-      script.src = "//cdn.jsdelivr.net/npm/eruda";
-      document.body.appendChild(script);
-      script.onload = function () {
-        // @ts-ignore
-        eruda.init();
-      };
     },
     disableDebugConsole() {
-      // @ts-ignore
-      document.querySelector("#eruda").remove();
+      document.querySelector("#eruda")?.remove();
     },
     pasteFromClipboard: async function () {
       let text = "";

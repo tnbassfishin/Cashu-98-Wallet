@@ -19,6 +19,7 @@ import { useNostrMintBackupStore } from "./nostrMintBackup";
 import { bytesToHex } from "@noble/hashes/utils.js"; // already an installed dependency
 import { PaymentMethod } from "src/stores/walletTypes";
 import { sumProofAmounts } from "src/js/proofs";
+import { assertSafeHttpsUrl, safeHttpsImageUrl } from "src/js/url-validation";
 
 export type StoredMint = {
   url: string;
@@ -327,14 +328,17 @@ export const useMintsStore = defineStore("mints", {
       let url = addMintData.url;
       this.addMintBlocking = true;
       try {
-        // sanitize url
-        const sanitizeUrl = (url: string): string => {
-          let cleanedUrl = url.trim().replace(/\/+$/, "");
-          if (!/^[a-z]+:\/\//.test(cleanedUrl)) {
-            // Check for any protocol followed by "://"
+        // sanitize and validate url (HTTPS required except localhost / .onion)
+        const sanitizeUrl = (rawUrl: string): string => {
+          let cleanedUrl = rawUrl.trim().replace(/\/+$/, "");
+          if (!/^[a-z][a-z\d+.-]*:\/\//i.test(cleanedUrl)) {
             cleanedUrl = "https://" + cleanedUrl;
           }
-          return cleanedUrl;
+          const validated = assertSafeHttpsUrl(cleanedUrl, {
+            allowLocalHttp: true,
+            allowOnionHttp: true,
+          });
+          return validated.toString().replace(/\/+$/, "");
         };
         url = sanitizeUrl(url);
 
@@ -422,26 +426,33 @@ export const useMintsStore = defineStore("mints", {
       }
       const uIStore = useUiStore();
       await uIStore.lockMutex();
-      const mint = this.mints.find((m) => m.url === this.activeMintUrl);
-      if (!mint) {
-        notifyError(
-          this.t("wallet.mint.notifications.no_active_mint"),
-          this.t("wallet.mint.notifications.unit_activation_failed")
-        );
-        return;
+      let activated = false;
+      try {
+        const mint = this.mints.find((m) => m.url === this.activeMintUrl);
+        if (!mint) {
+          notifyError(
+            this.t("wallet.mint.notifications.no_active_mint"),
+            this.t("wallet.mint.notifications.unit_activation_failed")
+          );
+          return;
+        }
+        const mintClass = new MintClass(mint);
+        if (mintClass.units.includes(unit)) {
+          this.activeUnit = unit;
+          activated = true;
+        } else {
+          notifyError(
+            this.t("wallet.mint.notifications.unit_not_supported"),
+            this.t("wallet.mint.notifications.unit_activation_failed")
+          );
+        }
+      } finally {
+        await uIStore.unlockMutex();
       }
-      const mintClass = new MintClass(mint);
-      if (mintClass.units.includes(unit)) {
-        this.activeUnit = unit;
-      } else {
-        notifyError(
-          this.t("wallet.mint.notifications.unit_not_supported"),
-          this.t("wallet.mint.notifications.unit_activation_failed")
-        );
+      if (activated) {
+        const worker = useWorkersStore();
+        worker.clearAllWorkers();
       }
-      await uIStore.unlockMutex();
-      const worker = useWorkersStore();
-      worker.clearAllWorkers();
     },
     updateMintInfoAndKeys: async function (mint: StoredMint) {
       const newMintInfo = await this.fetchMintInfo(mint);
@@ -509,25 +520,26 @@ export const useMintsStore = defineStore("mints", {
     triggerMintInfoMotdChanged(
       newMintInfo: GetInfoResponse,
       mint: StoredMint,
-      navigate = true
+      _navigate = false
     ) {
       if (!this.checkMintInfoMotdChanged(newMintInfo, mint)) {
         return;
       }
-      // set motd_viewed to false
-      this.mints.filter((m) => m.url === mint.url)[0].motdDismissed = false;
-
-      // Navigate to mint details page with mint URL as query parameter
-      if (navigate) {
-        window.location.href = `/mintdetails?mintUrl=${encodeURIComponent(
-          mint.url
-        )}`;
+      // Mark the new MOTD unread so the UI surfaces it non-destructively.
+      // Never force a full-page reload via window.location.href during
+      // background or pre-transaction mint refreshes.
+      const stored = this.mints.find((m) => m.url === mint.url);
+      if (stored) {
+        stored.motdDismissed = false;
       }
     },
     fetchMintInfo: async function (mint: StoredMint) {
       try {
         const mintClass = new MintClass(mint);
-        const data = await mintClass.api.getInfo();
+        const rawData = await mintClass.api.getInfo();
+        const data = rawData
+          ? { ...rawData, icon_url: safeHttpsImageUrl(rawData.icon_url) }
+          : rawData;
 
         // if we have this mint in localstorage, update it
         const storedMint = this.mints.find((m) => m.url === mint.url);
@@ -570,7 +582,7 @@ export const useMintsStore = defineStore("mints", {
       const hasCollisions = keysets.some((k) =>
         allKeysetsIdsBigInt.includes(keysetIdToBigInt(k.id))
       );
-      if (hasCollisions) {
+      if (collisions.length > 0 || hasCollisions) {
         const errorMessage = this.t(
           "wallet.mint.notifications.mint_validation_error"
         );

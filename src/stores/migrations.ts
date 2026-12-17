@@ -96,17 +96,20 @@ export const useMigrationsStore = defineStore("migrations", {
       const { useSettingsStore } = await import("./settings");
       const settings = useSettingsStore();
 
-      // 1) Add relay string with leading '@' and trailing space if not present
-      const relayToAdd = "wss://relay.primal.net ";
+      // 1) Add relay URL (trimmed) if not present and clean up any legacy whitespace
+      const relayToAdd = "wss://relay.primal.net";
       try {
         const relays = Array.isArray(settings.defaultNostrRelays)
-          ? settings.defaultNostrRelays
+          ? settings.defaultNostrRelays.map((r) =>
+              typeof r === "string" ? r.trim() : r
+            )
           : [];
         if (!relays.includes(relayToAdd)) {
           relays.push(relayToAdd);
           settings.defaultNostrRelays = relays;
           console.log(`Added relay to defaultNostrRelays: ${relayToAdd}`);
         } else {
+          settings.defaultNostrRelays = relays;
           console.log(
             `Relay already present in defaultNostrRelays: ${relayToAdd}`
           );

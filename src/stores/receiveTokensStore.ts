@@ -46,21 +46,23 @@ export const useReceiveTokensStore = defineStore("receiveTokensStore", {
       const walletStore = useWalletStore();
       const receiveStore = useReceiveTokensStore();
       const uiStore = useUiStore();
-      console.log("### receive tokens", receiveStore.receiveData.tokensBase64);
+      const tokenStr = encodedToken || receiveStore.receiveData.tokensBase64;
 
-      if (receiveStore.receiveData.tokensBase64.length == 0) {
+      if (!tokenStr || tokenStr.length == 0) {
         throw new Error("no tokens provided.");
       }
 
-      // get the private key for the token we want to receive if it is locked with P2PK
-      receiveStore.receiveData.p2pkPrivateKey =
-        await useP2PKStore().getPrivateKeyForP2PKEncodedToken(
-          receiveStore.receiveData.tokensBase64
-        );
+      // Resolve P2PK private key locally instead of storing it in shared mutable state
+      // across async operations (prevents TOCTOU races and lingering secret retention).
+      const p2pkPrivateKey =
+        await useP2PKStore().getPrivateKeyForP2PKEncodedToken(tokenStr, {
+          allowUntrustedMintFetch: true,
+        });
+      receiveStore.receiveData.p2pkPrivateKey = "";
 
-      const tokenJson = await token.decodeFull(
-        receiveStore.receiveData.tokensBase64
-      );
+      const tokenJson = await token.decodeFull(tokenStr, {
+        allowUntrustedMintFetch: true,
+      });
       if (tokenJson == undefined) {
         throw new Error("no tokens provided.");
       }
@@ -69,9 +71,11 @@ export const useReceiveTokensStore = defineStore("receiveTokensStore", {
         // add the mint
         await mintStore.addMint({ url: token.getMint(tokenJson) });
       }
-      // redeem the token
-      await walletStore.redeem();
-      receiveStore.showReceiveTokens = false;
+      // redeem the exact token and P2PK key passed in
+      await walletStore.redeem(tokenStr, p2pkPrivateKey);
+      if (receiveStore.receiveData.tokensBase64 === tokenStr) {
+        receiveStore.showReceiveTokens = false;
+      }
       uiStore.closeDialogs();
     },
     receiveIfDecodes: async function () {
@@ -90,7 +94,9 @@ export const useReceiveTokensStore = defineStore("receiveTokensStore", {
       const receiveStore = useReceiveTokensStore();
       const mintStore = useMintsStore();
       const uiStore = useUiStore();
-      const tokenJson = await token.decodeFull(encodedToken);
+      const tokenJson = await token.decodeFull(encodedToken, {
+        allowUntrustedMintFetch: true,
+      });
       if (tokenJson == undefined) {
         throw new Error("no tokens provided.");
       }
@@ -175,7 +181,11 @@ export const useReceiveTokensStore = defineStore("receiveTokensStore", {
                         if (record.mediaType !== "application/octet-stream") {
                           throw new Error("binary data expected");
                         }
-                        const data = new Uint8Array(record.data.buffer);
+                        const data = new Uint8Array(
+                          record.data.buffer,
+                          record.data.byteOffset,
+                          record.data.byteLength
+                        );
                         const prefix = String.fromCharCode(...data.slice(0, 4));
                         if (prefix !== "craw") {
                           throw new Error(

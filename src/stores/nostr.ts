@@ -13,10 +13,22 @@ import NDK, {
   NDKTag,
   ProfilePointer,
 } from "@nostr-dev-kit/ndk";
-import { nip04, nip19, nip44 } from "nostr-tools";
+import { nip19, nip44, verifyEvent } from "nostr-tools";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js"; // already an installed dependency
 import { useWalletStore } from "./wallet";
 import { generateSecretKey, getPublicKey } from "nostr-tools";
+import {
+  assertSafeHttpsUrl,
+  filterSafeWssRelayUrls,
+} from "src/js/url-validation";
+import {
+  createVerifiedNdk,
+  verifyNdkEventSignature,
+} from "src/js/nostr-utils";
+import {
+  deriveDomainSeparatedSecp256k1Key,
+  secureRandomInt,
+} from "src/js/crypto-utils";
 import { useLocalStorage } from "@vueuse/core";
 import { useSettingsStore } from "./settings";
 import { useReceiveTokensStore } from "./receiveTokensStore";
@@ -52,50 +64,58 @@ export enum SignerType {
   SEED = "SEED",
 }
 
+const MAX_SEEN_NIP17_EVENTS = 1000;
+const inFlightNip17EventIds = new Set<string>();
+
 export const useNostrStore = defineStore("nostr", {
-  state: () => ({
-    connected: false,
-    pubkey: useLocalStorage<string>("cashu.ndk.pubkey", ""),
-    relays: useLocalStorage<string[]>(
-      "cashu.nostr.relays",
-      useSettingsStore().defaultNostrRelays
-    ),
-    ndk: {} as NDK,
-    signerType: useLocalStorage<SignerType>(
-      "cashu.ndk.signerType",
-      SignerType.SEED
-    ),
-    nip07signer: {} as NDKNip07Signer,
-    nip46Token: useLocalStorage<string>("cashu.ndk.nip46Token", ""),
-    nip46signer: {} as NDKNip46Signer,
-    privateKeySignerPrivateKey: useLocalStorage<string>(
-      "cashu.ndk.privateKeySignerPrivateKey",
-      ""
-    ),
-    seedSignerPrivateKey: useLocalStorage<string>(
-      "cashu.ndk.seedSignerPrivateKey",
-      ""
-    ),
-    seedSignerPublicKey: useLocalStorage<string>(
-      "cashu.ndk.seedSignerPublicKey",
-      ""
-    ),
-    seedSigner: {} as NDKPrivateKeySigner,
-    seedSignerPrivateKeyNsec: "",
-    privateKeySigner: {} as NDKPrivateKeySigner,
-    signer: {} as NDKSigner,
-    initialized: false,
-    lastEventTimestamp: useLocalStorage<number>(
-      "cashu.ndk.lastEventTimestamp",
-      0
-    ),
-    nip17EventIdsWeHaveSeen: useLocalStorage<NostrEventLog[]>(
-      "cashu.ndk.nip17EventIdsWeHaveSeen",
-      []
-    ),
-  }),
+  state: () => {
+    // Purge legacy persisted seed-derived private key from localStorage;
+    // it is deterministically derived in memory from the wallet seed.
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem("cashu.ndk.seedSignerPrivateKey");
+    }
+    return {
+      connected: false,
+      pubkey: useLocalStorage<string>("cashu.ndk.pubkey", ""),
+      relays: useLocalStorage<string[]>(
+        "cashu.nostr.relays",
+        useSettingsStore().defaultNostrRelays
+      ),
+      ndk: {} as NDK,
+      signerType: useLocalStorage<SignerType>(
+        "cashu.ndk.signerType",
+        SignerType.SEED
+      ),
+      nip07signer: {} as NDKNip07Signer,
+      nip46Token: useLocalStorage<string>("cashu.ndk.nip46Token", ""),
+      nip46signer: {} as NDKNip46Signer,
+      privateKeySignerPrivateKey: useLocalStorage<string>(
+        "cashu.ndk.privateKeySignerPrivateKey",
+        ""
+      ),
+      // Ephemeral in-memory only; derived on demand from wallet seed.
+      seedSignerPrivateKey: "",
+      seedSignerPublicKey: useLocalStorage<string>(
+        "cashu.ndk.seedSignerPublicKey",
+        ""
+      ),
+      seedSigner: {} as NDKPrivateKeySigner,
+      privateKeySigner: {} as NDKPrivateKeySigner,
+      signer: {} as NDKSigner,
+      initialized: false,
+      lastEventTimestamp: useLocalStorage<number>(
+        "cashu.ndk.lastEventTimestamp",
+        0
+      ),
+      nip17EventIdsWeHaveSeen: useLocalStorage<NostrEventLog[]>(
+        "cashu.ndk.nip17EventIdsWeHaveSeen",
+        []
+      ),
+    };
+  },
   getters: {
     seedSignerPrivateKeyNsec: (state) => {
+      if (!state.seedSignerPrivateKey) return "";
       const sk = hexToBytes(state.seedSignerPrivateKey);
       return nip19.nsecEncode(sk);
     },
@@ -116,7 +136,7 @@ export const useNostrStore = defineStore("nostr", {
   },
   actions: {
     initNdkReadOnly: function () {
-      this.ndk = new NDK({ explicitRelayUrls: this.relays });
+      this.ndk = createVerifiedNdk({ explicitRelayUrls: this.relays });
       this.ndk.connect();
       this.connected = true;
     },
@@ -139,7 +159,10 @@ export const useNostrStore = defineStore("nostr", {
     },
     setSigner: function (signer: NDKSigner) {
       this.signer = signer;
-      this.ndk = new NDK({ signer: signer, explicitRelayUrls: this.relays });
+      this.ndk = createVerifiedNdk({
+        signer: signer,
+        explicitRelayUrls: this.relays,
+      });
     },
     signDummyEvent: async function (): Promise<NDKEvent> {
       const ndkEvent = new NDKEvent();
@@ -172,7 +195,7 @@ export const useNostrStore = defineStore("nostr", {
       this.setPubkey(user.pubkey);
     },
     initNip46Signer: async function (nip46Token?: string) {
-      const ndk = new NDK({ explicitRelayUrls: this.relays });
+      const ndk = createVerifiedNdk({ explicitRelayUrls: this.relays });
       if (!nip46Token && !this.nip46Token.length) {
         nip46Token = (await prompt(
           "Enter your NIP-46 connection string"
@@ -189,9 +212,19 @@ export const useNostrStore = defineStore("nostr", {
       const signer = new NDKNip46Signer(ndk, this.nip46Token);
       this.signerType = SignerType.NIP46;
       this.setSigner(signer);
-      // If the backend sends an auth_url event, open that URL as a popup so the user can authorize the app
+      // If the backend sends an auth_url event, validate HTTPS before opening a popup
       signer.on("authUrl", (url) => {
-        window.open(url, "auth", "width=600,height=600");
+        try {
+          const safeAuthUrl = assertSafeHttpsUrl(url);
+          window.open(
+            safeAuthUrl.toString(),
+            "auth",
+            "width=600,height=600,noopener,noreferrer"
+          );
+        } catch (e) {
+          console.error("Blocked unsafe NIP-46 authUrl", e);
+          notifyError("Refused to open unsafe NIP-46 authorization URL");
+        }
       });
       // wait until the signer is ready
       const loggedinUser = await signer.blockUntilReady();
@@ -209,18 +242,28 @@ export const useNostrStore = defineStore("nostr", {
         if (!nsec) {
           return;
         }
-        privateKeyBytes = nip19.decode(nsec).data as Uint8Array;
+        const decoded = nip19.decode(nsec.trim());
+        if (decoded.type !== "nsec") {
+          notifyError("Invalid nsec private key");
+          return;
+        }
+        privateKeyBytes = decoded.data as Uint8Array;
       } else {
         if (nsec) {
-          privateKeyBytes = nip19.decode(nsec).data as Uint8Array;
+          const decoded = nip19.decode(nsec.trim());
+          if (decoded.type !== "nsec") {
+            notifyError("Invalid nsec private key");
+            return;
+          }
+          privateKeyBytes = decoded.data as Uint8Array;
         } else {
           privateKeyBytes = hexToBytes(this.privateKeySignerPrivateKey);
         }
       }
+      this.privateKeySignerPrivateKey = bytesToHex(privateKeyBytes);
       this.privateKeySigner = new NDKPrivateKeySigner(
         this.privateKeySignerPrivateKey
       );
-      this.privateKeySignerPrivateKey = bytesToHex(privateKeyBytes);
       this.signerType = SignerType.PRIVATEKEY;
       this.setSigner(this.privateKeySigner);
       const publicKeyHex = getPublicKey(privateKeyBytes);
@@ -232,7 +275,11 @@ export const useNostrStore = defineStore("nostr", {
     },
     walletSeedGenerateKeyPair: async function () {
       const walletStore = useWalletStore();
-      const sk = walletStore.seed.slice(0, 32);
+      // Derive a domain-separated secp256k1 key via HKDF-SHA256 instead of raw seed truncation
+      const sk = deriveDomainSeparatedSecp256k1Key(
+        walletStore.seed,
+        "cashu-nostr-seed-signer-v2"
+      );
       const walletPublicKeyHex = getPublicKey(sk); // `pk` is a hex string
       const walletPrivateKeyHex = bytesToHex(sk);
       this.seedSignerPrivateKey = walletPrivateKeyHex;
@@ -253,89 +300,38 @@ export const useNostrStore = defineStore("nostr", {
     },
 
     sendNip04DirectMessage: async function (
-      recipient: string,
-      message: string
+      _recipient: string,
+      _message: string
     ) {
-      const randomPrivateKey = generateSecretKey();
-      const randomPublicKey = getPublicKey(randomPrivateKey);
-      // const randomPrivateKey = hexToBytes(this.seedSignerPrivateKey);
-      // const randomPublicKey = this.pubkey;
-      const ndk = new NDK({
-        explicitRelayUrls: this.relays,
-        signer: new NDKPrivateKeySigner(bytesToHex(randomPrivateKey)),
-      });
-      const event = new NDKEvent(ndk);
-      ndk.connect();
-      event.kind = NDKKind.EncryptedDirectMessage;
-      event.content = await nip04.encrypt(randomPrivateKey, recipient, message);
-      event.tags = [["p", recipient]];
-      event.sign();
-      try {
-        await event.publish();
-        notifySuccess("NIP-04 event published");
-      } catch (e) {
-        console.error(e);
-        notifyError("Could not publish NIP-04 event");
-      }
+      throw new Error(
+        "NIP-04 direct messages are disabled due to unauthenticated AES-CBC encryption; use NIP-17 instead."
+      );
     },
     subscribeToNip04DirectMessages: async function () {
-      await this.walletSeedGenerateKeyPair();
-      await this.initNdkReadOnly();
-      let nip04DirectMessageEvents: Set<NDKEvent> = new Set();
-      const fetchEventsPromise = new Promise<Set<NDKEvent>>((resolve) => {
-        if (!this.lastEventTimestamp) {
-          this.lastEventTimestamp = Math.floor(Date.now() / 1000);
-        }
-        console.log(
-          `### Subscribing to NIP-04 direct messages to ${this.seedSignerPublicKey} since ${this.lastEventTimestamp}`
-        );
-        this.ndk.connect();
-        const sub = this.ndk.subscribe(
-          {
-            kinds: [NDKKind.EncryptedDirectMessage],
-            "#p": [this.seedSignerPublicKey],
-            since: this.lastEventTimestamp,
-          } as NDKFilter,
-          { closeOnEose: false, groupable: false }
-        );
-        sub.on("event", (event: NDKEvent) => {
-          console.log("event");
-          let content: string;
-          try {
-            content = nip04.decrypt(
-              hexToBytes(this.seedSignerPrivateKey),
-              event.pubkey,
-              event.content
-            );
-          } catch (e) {
-            console.error("Could not decrypt NIP-04 DM:", e);
-            return;
-          }
-          console.log("NIP-04 DM from", event.pubkey);
-          console.log("Content:", content);
-          nip04DirectMessageEvents.add(event);
-          this.lastEventTimestamp = Math.floor(Date.now() / 1000);
-          this.parseMessageForEcash(content);
-        });
-      });
-      try {
-        nip04DirectMessageEvents = await fetchEventsPromise;
-      } catch (error) {
-        console.error("Error fetching contact events:", error);
-      }
+      console.warn(
+        "NIP-04 direct message subscriptions are disabled; use NIP-17 instead."
+      );
     },
     sendNip17DirectMessageToNprofile: async function (
       nprofile: string,
       message: string
     ) {
       const result = nip19.decode(nprofile);
+      if (result.type !== "nprofile") {
+        throw new Error("Invalid nprofile target");
+      }
       const pubkey: string = (result.data as ProfilePointer).pubkey;
-      const relays: string[] | undefined = (result.data as ProfilePointer)
-        .relays;
-      this.sendNip17DirectMessage(pubkey, message, relays);
+      const safeRelays = filterSafeWssRelayUrls(
+        (result.data as ProfilePointer).relays
+      );
+      await this.sendNip17DirectMessage(
+        pubkey,
+        message,
+        safeRelays.length > 0 ? safeRelays : undefined
+      );
     },
     randomTimeUpTo2DaysInThePast: function () {
-      return Math.floor(Date.now() / 1000) - Math.floor(Math.random() * 172800);
+      return Math.floor(Date.now() / 1000) - secureRandomInt(172800);
     },
     sendNip17DirectMessage: async function (
       recipient: string,
@@ -355,7 +351,7 @@ export const useNostrStore = defineStore("nostr", {
       dmEvent.id = dmEvent.getEventHash();
       const dmEventString = JSON.stringify(await dmEvent.toNostrEvent());
 
-      const seedNdk = new NDK({
+      const seedNdk = createVerifiedNdk({
         signer: this.seedSigner,
         explicitRelayUrls: this.relays,
       });
@@ -374,8 +370,9 @@ export const useNostrStore = defineStore("nostr", {
       sealEvent.sig = await sealEvent.sign();
       const sealEventString = JSON.stringify(await sealEvent.toNostrEvent());
 
-      const randomNdk = new NDK({
-        explicitRelayUrls: relays ?? this.relays,
+      const safeRelays = filterSafeWssRelayUrls(relays);
+      const randomNdk = createVerifiedNdk({
+        explicitRelayUrls: safeRelays.length > 0 ? safeRelays : this.relays,
         signer: new NDKPrivateKeySigner(bytesToHex(randomPrivateKey)),
       });
       const wrapEvent = new NDKEvent(randomNdk);
@@ -421,23 +418,22 @@ export const useNostrStore = defineStore("nostr", {
         );
 
         sub.on("event", (wrapEvent: NDKEvent) => {
-          const eventLog = {
-            id: wrapEvent.id,
-            created_at: wrapEvent.created_at,
-          } as NostrEventLog;
-          if (this.nip17EventIdsWeHaveSeen.find((e) => e.id === wrapEvent.id)) {
-            // console.log(`### Already seen NIP-17 event ${wrapEvent.id} (time: ${wrapEvent.created_at})`);
+          if (
+            !wrapEvent.id ||
+            wrapEvent.kind !== 1059 ||
+            wrapEvent.tagValue("p") !== this.seedSignerPublicKey ||
+            !verifyNdkEventSignature(wrapEvent)
+          ) {
+            console.warn("Rejected NIP-17 wrap event with invalid signature or target");
             return;
-          } else {
-            console.log(`### New event ${wrapEvent.id}`);
-            this.nip17EventIdsWeHaveSeen.push(eventLog);
-            // remove all events older than 10 days to keep the list small
-            const fourDaysAgo =
-              Math.floor(Date.now() / 1000) - 10 * 24 * 60 * 60;
-            this.nip17EventIdsWeHaveSeen = this.nip17EventIdsWeHaveSeen.filter(
-              (e) => e.created_at > fourDaysAgo
-            );
           }
+          if (
+            inFlightNip17EventIds.has(wrapEvent.id) ||
+            this.nip17EventIdsWeHaveSeen.find((e) => e.id === wrapEvent.id)
+          ) {
+            return;
+          }
+          inFlightNip17EventIds.add(wrapEvent.id);
           let dmEvent: NDKEvent;
           let content: string;
           try {
@@ -449,6 +445,17 @@ export const useNostrStore = defineStore("nostr", {
               )
             );
             const sealEvent = JSON.parse(wappedContent) as NostrEvent;
+            // NIP-59 / NIP-17 verification: verify kind-13 seal signature before trusting inner rumor
+            if (
+              !sealEvent ||
+              sealEvent.kind !== 13 ||
+              typeof sealEvent.pubkey !== "string" ||
+              typeof sealEvent.sig !== "string" ||
+              !verifyEvent(sealEvent as any)
+            ) {
+              console.warn("Rejected NIP-17 message with invalid seal event");
+              return;
+            }
             const dmEventString = nip44.v2.decrypt(
               sealEvent.content,
               nip44.v2.utils.getConversationKey(
@@ -457,13 +464,40 @@ export const useNostrStore = defineStore("nostr", {
               )
             );
             dmEvent = JSON.parse(dmEventString) as NDKEvent;
+            // NIP-17 verification: rumor must be kind 14 and match authenticated seal pubkey
+            if (
+              !dmEvent ||
+              dmEvent.kind !== 14 ||
+              dmEvent.pubkey !== sealEvent.pubkey ||
+              typeof dmEvent.content !== "string"
+            ) {
+              console.warn("Rejected NIP-17 message with mismatched rumor author or kind");
+              return;
+            }
             content = dmEvent.content;
             console.log("### NIP-17 DM from", dmEvent.pubkey);
-            console.log("Content:", content);
           } catch (e) {
             console.error(e);
             return;
+          } finally {
+            inFlightNip17EventIds.delete(wrapEvent.id);
           }
+
+          // Persist seen event ID only after full cryptographic verification and cap size
+          const eventLog = {
+            id: wrapEvent.id,
+            created_at: wrapEvent.created_at ?? Math.floor(Date.now() / 1000),
+          } as NostrEventLog;
+          const tenDaysAgo = Math.floor(Date.now() / 1000) - 10 * 24 * 60 * 60;
+          const filtered = this.nip17EventIdsWeHaveSeen.filter(
+            (e) => e.created_at > tenDaysAgo
+          );
+          filtered.push(eventLog);
+          this.nip17EventIdsWeHaveSeen =
+            filtered.length > MAX_SEEN_NIP17_EVENTS
+              ? filtered.slice(filtered.length - MAX_SEEN_NIP17_EVENTS)
+              : filtered;
+
           nip17DirectMessageEvents.add(dmEvent);
           this.lastEventTimestamp = Math.floor(Date.now() / 1000);
           this.parseMessageForEcash(content);
@@ -501,17 +535,19 @@ export const useNostrStore = defineStore("nostr", {
             return;
           }
           const knowThisMint = receiveStore.knowThisMintOfTokenJson(token);
-          // Only payments to a request stored here can be checked (eg not one made on another device).
+          // Only auto-receive payments that match one of our stored payment requests
+          // to prevent unsolicited zero-click mint redemption/probing.
           const ours = prStore.ourPaymentRequests.some(
             (r) => r.id === payload.id
           );
           const satisfied =
             knowThisMint &&
-            (!ours || (await prStore.paymentSatisfiesRequest(payload)));
+            ours &&
+            (await prStore.paymentSatisfiesRequest(payload));
           if (ours && knowThisMint && !satisfied) {
             notifyWarning("Payment does not match the request");
           }
-          const registerOnRequest = !ours || satisfied;
+          const registerOnRequest = ours && satisfied;
           const historyId = await this.addPendingTokenToHistory(
             tokenStr,
             false,
@@ -542,12 +578,10 @@ export const useNostrStore = defineStore("nostr", {
           }
           return;
         }
-      } catch (e) {
-        // console.log("### parsing message for ecash failed");
-        return;
+      } catch {
+        // Not a NUT-18 payment payload; fall through to scan for plain cashu tokens
       }
 
-      console.log("### parsing message for ecash", message);
       const receiveStore = useReceiveTokensStore();
       const words = message.split(" ");
       const tokens = words.filter((word) => {

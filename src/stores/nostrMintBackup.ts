@@ -4,6 +4,15 @@ import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { getPublicKey } from "nostr-tools";
 import { mnemonicToSeedSync } from "@scure/bip39";
+import {
+  deriveDomainSeparatedSecp256k1Key,
+  isValidSecp256k1PrivateKey,
+} from "src/js/crypto-utils";
+import { assertSafeHttpsUrl } from "src/js/url-validation";
+import {
+  createVerifiedNdk,
+  verifyNdkEventSignature,
+} from "src/js/nostr-utils";
 import NDK, {
   NDKEvent,
   NDKFilter,
@@ -103,19 +112,46 @@ export const useNostrMintBackupStore = defineStore("nostrMintBackup", {
       this.mintBackupPublicKey = publicKeyHex;
     },
 
-    // Initialize backup keys from custom mnemonic (for restore)
+    // Initialize backup keys from custom mnemonic using HKDF-SHA256 (v2)
     async initializeBackupKeysFromMnemonic(
       mnemonic: string
     ): Promise<{ privateKeyHex: string; publicKeyHex: string }> {
-      // Derive seed from mnemonic
+      const seed: Uint8Array = mnemonicToSeedSync(mnemonic);
+      const privateKeyBytes = deriveDomainSeparatedSecp256k1Key(
+        seed,
+        "cashu-mint-backup-v2"
+      );
+      const privateKeyHex = bytesToHex(privateKeyBytes);
+      const publicKeyHex = getPublicKey(privateKeyBytes);
+
+      return { privateKeyHex, publicKeyHex };
+    },
+
+    // Legacy v1 key derivation kept solely for recovering pre-v2 Nostr backups
+    initializeLegacyBackupKeysFromMnemonic(
+      mnemonic: string
+    ): { privateKeyHex: string; publicKeyHex: string } {
       const seed: Uint8Array = mnemonicToSeedSync(mnemonic);
       const domainSeparator = new TextEncoder().encode("cashu-mint-backup");
       const combinedData = new Uint8Array(seed.length + domainSeparator.length);
       combinedData.set(seed);
       combinedData.set(domainSeparator, seed.length);
 
-      // Use sha256 of combined data as private key
-      const privateKeyBytes = sha256(combinedData);
+      let privateKeyBytes = sha256(combinedData);
+      let attempt = 0;
+      while (!isValidSecp256k1PrivateKey(privateKeyBytes)) {
+        attempt += 1;
+        if (attempt > 256) {
+          throw new Error("Failed to derive a valid mint backup private key");
+        }
+        const retrySuffix = new TextEncoder().encode(`:${attempt}`);
+        const retryData = new Uint8Array(
+          combinedData.length + retrySuffix.length
+        );
+        retryData.set(combinedData);
+        retryData.set(retrySuffix, combinedData.length);
+        privateKeyBytes = sha256(retryData);
+      }
       const privateKeyHex = bytesToHex(privateKeyBytes);
       const publicKeyHex = getPublicKey(privateKeyBytes);
 
@@ -182,8 +218,8 @@ export const useNostrMintBackupStore = defineStore("nostrMintBackup", {
           conversationKey
         );
 
-        // Create NDK instance
-        const ndk = new NDK({
+        // Create NDK instance with strict signature verification
+        const ndk = createVerifiedNdk({
           explicitRelayUrls: settingsStore.defaultNostrRelays,
           signer: new NDKPrivateKeySigner(this.mintBackupPrivateKey),
         });
@@ -234,22 +270,25 @@ export const useNostrMintBackupStore = defineStore("nostrMintBackup", {
       try {
         const settingsStore = useSettingsStore();
 
-        // Derive keys from provided mnemonic
-        const { publicKeyHex } = await this.initializeBackupKeysFromMnemonic(
-          mnemonic
-        );
+        // Derive v2 (HKDF) and legacy v1 keys so older backups remain recoverable
+        const v2Keys = await this.initializeBackupKeysFromMnemonic(mnemonic);
+        const legacyKeys = this.initializeLegacyBackupKeysFromMnemonic(mnemonic);
+        const keyMap = new Map<string, string>([
+          [v2Keys.publicKeyHex, v2Keys.privateKeyHex],
+          [legacyKeys.publicKeyHex, legacyKeys.privateKeyHex],
+        ]);
 
-        // Create read-only NDK instance
-        const ndk = new NDK({
+        // Create read-only NDK instance with strict signature verification
+        const ndk = createVerifiedNdk({
           explicitRelayUrls: settingsStore.defaultNostrRelays,
         });
 
         await ndk.connect();
 
-        // Search for mint backup events from this pubkey
+        // Search for replaceable mint backup events from these pubkeys
         const filter: NDKFilter = {
           kinds: [MINT_BACKUP_KIND],
-          authors: [publicKeyHex],
+          authors: Array.from(keyMap.keys()),
           "#d": ["mint-list"],
           limit: 10,
         };
@@ -257,16 +296,26 @@ export const useNostrMintBackupStore = defineStore("nostrMintBackup", {
         const events = await ndk.fetchEvents(filter);
         console.log(`Found ${events.size} mint backup events`);
 
-        const allDiscoveredMints: DiscoveredMint[] = [];
+        // Verify signatures and select only the single newest valid replaceable event
+        // to prevent relays from replaying old snapshots and resurrecting removed mints.
+        let latestBackup: { data: MintBackupData; createdAt: number } | null =
+          null;
 
         for (const event of events) {
           try {
-            // Decrypt event content
-            const { privateKeyHex } =
-              await this.initializeBackupKeysFromMnemonic(mnemonic);
+            if (
+              event.kind !== MINT_BACKUP_KIND ||
+              event.tagValue("d") !== "mint-list" ||
+              !verifyNdkEventSignature(event)
+            ) {
+              continue;
+            }
+            const privateKeyHex = keyMap.get(event.pubkey);
+            if (!privateKeyHex) continue;
+
             const conversationKey = nip44.v2.utils.getConversationKey(
               hexToBytes(privateKeyHex),
-              publicKeyHex
+              event.pubkey
             );
             const decryptedContent = nip44.v2.decrypt(
               event.content,
@@ -274,24 +323,45 @@ export const useNostrMintBackupStore = defineStore("nostrMintBackup", {
             );
 
             const backupData: MintBackupData = JSON.parse(decryptedContent);
+            if (
+              !backupData ||
+              !Array.isArray(backupData.mints) ||
+              typeof backupData.timestamp !== "number"
+            ) {
+              continue;
+            }
 
-            // Add discovered mints
-            for (const mintUrl of backupData.mints) {
-              const existingMint = allDiscoveredMints.find(
-                (m) => m.url === mintUrl
-              );
-              if (!existingMint) {
-                allDiscoveredMints.push({
-                  url: mintUrl,
-                  timestamp: backupData.timestamp,
-                  selected: false,
-                });
-              } else if (backupData.timestamp > existingMint.timestamp) {
-                existingMint.timestamp = backupData.timestamp;
-              }
+            const eventCreatedAt = event.created_at ?? backupData.timestamp;
+            if (!latestBackup || eventCreatedAt > latestBackup.createdAt) {
+              latestBackup = { data: backupData, createdAt: eventCreatedAt };
             }
           } catch (decryptError) {
             console.error("Failed to decrypt backup event:", decryptError);
+          }
+        }
+
+        const allDiscoveredMints: DiscoveredMint[] = [];
+        if (latestBackup) {
+          const seenUrls = new Set<string>();
+          for (const rawMintUrl of latestBackup.data.mints) {
+            if (typeof rawMintUrl !== "string") continue;
+            try {
+              const safeUrl = assertSafeHttpsUrl(rawMintUrl, {
+                allowLocalHttp: true,
+                allowOnionHttp: true,
+              })
+                .toString()
+                .replace(/\/+$/, "");
+              if (seenUrls.has(safeUrl)) continue;
+              seenUrls.add(safeUrl);
+              allDiscoveredMints.push({
+                url: safeUrl,
+                timestamp: latestBackup.data.timestamp,
+                selected: false,
+              });
+            } catch {
+              // Skip invalid or unsafe mint URLs in backup
+            }
           }
         }
 

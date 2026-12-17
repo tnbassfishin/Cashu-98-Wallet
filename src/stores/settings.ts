@@ -90,6 +90,10 @@ export const useSettingsStore = defineStore("settings", {
         "cashu.settings.nostrMintBackupEnabled",
         true
       ),
+      fetchOnchainMetadata: useLocalStorage<boolean>(
+        "cashu.settings.fetchOnchainMetadata",
+        true
+      ),
     };
   },
 });

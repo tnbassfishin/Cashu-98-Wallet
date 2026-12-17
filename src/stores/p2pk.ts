@@ -4,6 +4,7 @@ import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { bytesToHex } from "@noble/hashes/utils.js"; // already an installed dependency
 import { WalletProof } from "stores/mints";
 import token from "src/js/token";
+import { isValidCompressedSecp256k1Pubkey } from "src/js/crypto-utils";
 import {
   Amount,
   verifyP2PKSpendingConditions,
@@ -70,8 +71,12 @@ export const useP2PKStore = defineStore("p2pk", {
       return key;
     },
     isValidPubkey: function (key: string) {
-      key = this.maybeConvertNpub(key);
-      return key && key.length == 66;
+      try {
+        key = this.maybeConvertNpub(key);
+      } catch {
+        return false;
+      }
+      return isValidCompressedSecp256k1Pubkey(key);
     },
     setPrivateKeyUsed: function (key: string) {
       const thisKeys = this.p2pkKeys.filter((k) => k.privateKey == key);
@@ -97,11 +102,22 @@ export const useP2PKStore = defineStore("p2pk", {
     },
     importNsec: async function () {
       const nsec = (await prompt("Enter your nsec")) as string;
-      if (!nsec || !nsec.startsWith("nsec1")) {
+      if (!nsec || !nsec.trim().startsWith("nsec1")) {
         console.log("input was not an nsec");
         return;
       }
-      const sk = nip19.decode(nsec).data as Uint8Array; // `sk` is a Uint8Array
+      let decoded;
+      try {
+        decoded = nip19.decode(nsec.trim());
+      } catch {
+        console.log("invalid nsec encoding");
+        return;
+      }
+      if (decoded.type !== "nsec" || !(decoded.data instanceof Uint8Array)) {
+        console.log("input was not an nsec");
+        return;
+      }
+      const sk = decoded.data; // `sk` is a Uint8Array
       const pk = "02" + getPublicKey(sk); // `pk` is a hex string
       const skHex = bytesToHex(sk);
       if (this.haveThisKey(pk)) {
@@ -142,7 +158,16 @@ export const useP2PKStore = defineStore("p2pk", {
         const now = Math.floor(Date.now() / 1000); // unix TS
         const { data, tags } = secretObject[1];
         const locktimeTag = tags && tags.find((tag) => tag[0] === "locktime");
-        const locktime = locktimeTag ? parseInt(locktimeTag[1], 10) : Infinity; // Permanent lock if not set
+        let locktime = Infinity; // Permanent lock if not set
+        if (locktimeTag) {
+          const rawLocktime = String(locktimeTag[1] ?? "").trim();
+          // Fail closed: malformed non-integer locktime must NOT be treated as expired
+          if (/^\d+$/.test(rawLocktime)) {
+            locktime = Number(rawLocktime);
+          } else {
+            return data;
+          }
+        }
         const refundTag = tags && tags.find((tag) => tag[0] === "refund");
         const refundKeys =
           refundTag && refundTag.length > 1 ? refundTag.slice(1) : [];
@@ -150,7 +175,14 @@ export const useP2PKStore = defineStore("p2pk", {
         const pubkeys =
           pubkeysTag && pubkeysTag.length > 1 ? pubkeysTag.slice(1) : [];
         const n_sigsTag = tags && tags.find((tag) => tag[0] === "n_sigs");
-        const n_sigs = n_sigsTag ? parseInt(n_sigsTag[1], 10) : undefined;
+        const parsedNSigs =
+          n_sigsTag && /^\d+$/.test(String(n_sigsTag[1] ?? "").trim())
+            ? parseInt(String(n_sigsTag[1]).trim(), 10)
+            : undefined;
+        const n_sigs =
+          parsedNSigs !== undefined && Number.isSafeInteger(parsedNSigs)
+            ? parsedNSigs
+            : undefined;
         // First owned additional 'pubkeys' match if multisig ('n_sigs'),
         // otherwise the main key ('data')
         const mainKey = () => {
@@ -195,17 +227,23 @@ export const useP2PKStore = defineStore("p2pk", {
       return false;
     },
     isLockedToUs: function (proofs: WalletProof[]) {
+      let sawLockedProof = false;
       for (const proof of proofs) {
         const pubkey = this.getSecretP2PKPubkey(proof.secret, proof.witness);
         if (pubkey) {
-          return this.haveThisKey(pubkey);
+          sawLockedProof = true;
+          if (!this.haveThisKey(pubkey)) {
+            return false;
+          }
         }
       }
+      return sawLockedProof;
     },
     getPrivateKeyForP2PKEncodedToken: async function (
-      encodedToken: string
+      encodedToken: string,
+      options: { allowUntrustedMintFetch?: boolean } = {}
     ): Promise<string> {
-      const decodedToken = await token.decodeFull(encodedToken);
+      const decodedToken = await token.decodeFull(encodedToken, options);
       if (!decodedToken) {
         return "";
       }

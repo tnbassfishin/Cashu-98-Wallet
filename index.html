@@ -5,6 +5,11 @@
 
     <meta charset="utf-8" />
     <meta name="description" content="<%= productDescription %>" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https: wss:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self';"
+    />
     <meta name="format-detection" content="telephone=no" />
     <meta name="msapplication-tap-highlight" content="no" />
     <meta
@@ -117,28 +122,7 @@
         }
       }
     </style>
-    <script>
-      (function () {
-        try {
-          var rawTheme = window.localStorage.getItem("cashu.theme");
-          var theme = rawTheme
-            ? String(rawTheme).replace(/^__q_[a-z]+\|/i, "")
-            : "win98";
-          var bg = "#008080";
-          if (theme !== "win98") {
-            var raw = window.localStorage.getItem("cashu.darkMode");
-            var isDark = true;
-            if (raw != null) {
-              var v = String(raw).replace(/^__q_[a-z]+\|/i, "");
-              isDark = v === "1" || v === "true";
-            }
-            bg = isDark ? "#000000" : "#ffffff";
-          }
-          document.documentElement.style.backgroundColor = bg;
-          document.documentElement.style.setProperty("--cashu-splash-bg", bg);
-        } catch (e) {}
-      })();
-    </script>
+    <script src="theme-splash.js"></script>
   </head>
   <body>
     <div id="app-splash">

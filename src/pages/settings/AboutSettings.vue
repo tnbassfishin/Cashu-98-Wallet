@@ -68,7 +68,7 @@ import {
   Heart as HeartIcon,
   ExternalLink as ExternalLinkIcon,
   ChevronRight as ChevronRightIcon,
-} from "lucide-vue-next";
+} from "@lucide/vue";
 
 export default defineComponent({
   name: "AboutSettings",

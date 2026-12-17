@@ -22,6 +22,7 @@ import { notifySuccess, notifyWarning } from "src/js/notify";
 import { useLocalStorage } from "@vueuse/core";
 import { v4 as uuidv4 } from "uuid";
 import { nip19 } from "nostr-tools";
+import { assertSafeHttpsUrl } from "src/js/url-validation";
 
 // Returns the hex pubkey of a nostr nprofile/npub transport target, if any.
 function nostrTargetPubkey(target: string): string | undefined {
@@ -429,8 +430,6 @@ export const usePRStore = defineStore("payment-request", {
       transport: PaymentRequestTransport,
       tokenStr: string
     ): Promise<boolean> {
-      console.log("payNostrPaymentRequest", request, tokenStr);
-      console.log("transport", transport);
       const nostrStore = useNostrStore();
       const decodedToken = await token.decodeFull(tokenStr);
       if (!decodedToken) {
@@ -459,8 +458,11 @@ export const usePRStore = defineStore("payment-request", {
       transport: PaymentRequestTransport,
       tokenStr: string
     ): Promise<boolean> {
-      console.log("payPostPaymentRequest", request, tokenStr);
-      // get the endpoint from the transport target and make an HTTP POST request with the paymentPayload as the body
+      // Enforce HTTPS (or localhost/.onion) before transmitting bearer ecash proofs
+      const safeTarget = assertSafeHttpsUrl(transport.target, {
+        allowLocalHttp: true,
+        allowOnionHttp: true,
+      });
       const decodedToken = await token.decodeFull(tokenStr);
       if (!decodedToken) {
         console.error("could not decode token");
@@ -472,7 +474,7 @@ export const usePRStore = defineStore("payment-request", {
         { unit: token.getUnit(decodedToken) }
       );
       try {
-        const response = await fetch(transport.target, {
+        const response = await fetch(safeTarget.toString(), {
           headers: {
             "Content-Type": "application/json",
           },

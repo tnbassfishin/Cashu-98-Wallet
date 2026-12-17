@@ -399,17 +399,15 @@ describe("wallet store", () => {
     expect(wallet.keysetCounter("k2")).toBe(3);
   });
 
-  it("creates a new mnemonic and archives previous counters", () => {
+  it("creates a new mnemonic without retaining the old mnemonic in storage", () => {
     const wallet = useWalletStore();
     wallet.mnemonic = "old mnemonic";
     wallet.keysetCounters = [{ id: "00aa", counter: 11 }];
 
     wallet.newMnemonic();
 
-    expect(wallet.oldMnemonicCounters[0]).toEqual({
-      mnemonic: "old mnemonic",
-      keysetCounters: [{ id: "00aa", counter: 11 }],
-    });
+    expect(wallet.oldMnemonicCounters).toEqual([]);
+    expect(localStorage.getItem("cashu.oldMnemonicCounters")).toBeNull();
     expect(wallet.keysetCounters).toEqual([]);
     expect(wallet.mnemonic).not.toBe("old mnemonic");
   });

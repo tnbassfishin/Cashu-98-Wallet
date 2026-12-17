@@ -317,7 +317,7 @@ import {
   FileText as FileTextIcon,
   Lock as LockIcon,
   Scan as ScanIcon,
-} from "lucide-vue-next";
+} from "@lucide/vue";
 declare const windowMixin: any;
 export default defineComponent({
   name: "SendTokenDialog",

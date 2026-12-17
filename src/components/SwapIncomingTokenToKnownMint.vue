@@ -115,7 +115,7 @@
 <script lang="ts">
 import { defineComponent, PropType } from "vue";
 import ChooseMint from "src/components/ChooseMint.vue";
-import { ArrowDown as ArrowDownIcon } from "lucide-vue-next";
+import { ArrowDown as ArrowDownIcon } from "@lucide/vue";
 import ToolTipInfo from "src/components/ToolTipInfo.vue";
 import { useMintsStore } from "stores/mints";
 

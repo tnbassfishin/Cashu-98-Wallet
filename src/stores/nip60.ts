@@ -15,7 +15,7 @@ import NDK, {
 } from "@nostr-dev-kit/ndk";
 import NDKCashuWallet from "@nostr-dev-kit/ndk-wallet";
 
-import { nip04, nip19, nip44 } from "nostr-tools";
+import { nip19, nip44 } from "nostr-tools";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js"; // already an installed dependency
 import { useWalletStore } from "./wallet";
 import { generateSecretKey, getPublicKey } from "nostr-tools";
@@ -36,6 +36,7 @@ import { usePRStore } from "./payment-request";
 import token from "../js/token";
 import { useNostrStore } from "./nostr";
 import { useMintsStore } from "./mints";
+import { createVerifiedNdk } from "src/js/nostr-utils";
 
 export const useNip60Store = defineStore("nip60", {
   state: () => ({
@@ -53,7 +54,7 @@ export const useNip60Store = defineStore("nip60", {
       const nostrStore = useNostrStore();
       await nostrStore.walletSeedGenerateKeyPair();
       const walletSigner = nostrStore.seedSigner;
-      const ndk = new NDK({
+      const ndk = createVerifiedNdk({
         explicitRelayUrls: nostrStore.relays,
         signer: walletSigner,
       });

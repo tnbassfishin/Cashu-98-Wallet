@@ -688,6 +688,10 @@ describe("npub.cash store", () => {
     store.baseHost = "old.example";
     store.lastCheck = 100;
     store.claimAutomatically = false;
+    useMintsStore().mints = [
+      { url: oldMintUrl, keys: [], keysets: [] },
+      { url: newMintUrl, keys: [], keysets: [] },
+    ];
     const walletStore = useWalletStore();
     walletStore.invoiceHistory = [];
     vi.spyOn(walletStore, "addPaymentHistory").mockImplementation(

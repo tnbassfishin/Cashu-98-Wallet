@@ -16,7 +16,10 @@
       <br />
       <span class="text-caption">
         To learn more about the auditor or support a future audit, visit
-        <a :href="auditUrl">audit.8333.space</a> or click
+        <a :href="safeAuditUrl" target="_blank" rel="noopener noreferrer"
+          >audit.8333.space</a
+        >
+        or click
         <span
           class="text-bold cursor-pointer text-primary"
           @click="getAuditorPaymentRequestsAndHandle"
@@ -78,7 +81,9 @@
       <!-- Donate ecash to the auditor -->
       <div class="q-mt-md text-grey-6 text-caption">
         Audit information is made available by
-        <a :href="auditUrl">{{ auditUrlShort }}</a
+        <a :href="safeAuditUrl" target="_blank" rel="noopener noreferrer">{{
+          auditUrlShort
+        }}</a
         >. The current balance held by the auditor for this mint is
         <span class="text-bold">{{ mintInfo.balance }} sats</span>, with a total
         of
@@ -132,6 +137,7 @@ import { useWalletStore } from "../stores/wallet";
 import { useMintsStore } from "../stores/mints";
 import { useSettingsStore } from "../stores/settings";
 import { getShortUrl } from "../js/wallet-helpers";
+import { assertSafeHttpsUrl } from "src/js/url-validation";
 
 export default {
   name: "MintAuditInfo",
@@ -165,6 +171,18 @@ export default {
     };
   },
   computed: {
+    safeAuditUrl(): string | undefined {
+      try {
+        return assertSafeHttpsUrl(this.auditUrl).toString();
+      } catch {
+        return undefined;
+      }
+    },
+    safeAuditorApiUrl(): string {
+      return assertSafeHttpsUrl(this.auditorApiUrl)
+        .toString()
+        .replace(/\/+$/, "");
+    },
     successfulSwaps() {
       return this.mintSwaps.filter((swap) => swap.state === "OK").length;
     },
@@ -201,7 +219,9 @@ export default {
     async getMintInfo() {
       try {
         const response = await fetch(
-          `${this.auditorApiUrl}/mints/url?url=${this.mintUrl}`
+          `${this.safeAuditorApiUrl}/mints/url?url=${encodeURIComponent(
+            this.mintUrl
+          )}`
         );
         if (!response.ok) {
           if (response.status === 404) {
@@ -211,7 +231,6 @@ export default {
           throw new Error(`API error: ${response.status}`);
         }
         this.mintInfo = (await response.json()) as MintRead;
-        console.log("# MintAuditInfo", this.mintInfo);
         if (!this.mintInfo) {
           this.mintNotAudited = true;
           throw new Error(`This mint is not being audited yet.`);
@@ -223,22 +242,32 @@ export default {
     },
     async getMintSwaps(mintId: number, skip = 0, limit = 100) {
       try {
+        if (!Number.isSafeInteger(mintId) || mintId < 0) {
+          throw new Error("Invalid auditor mint ID");
+        }
+        const safeSkip = Math.max(0, Math.floor(Number(skip) || 0));
+        const safeLimit = Math.min(
+          500,
+          Math.max(1, Math.floor(Number(limit) || 100))
+        );
         const response = await fetch(
-          `${this.auditorApiUrl}/swaps/mint/${mintId}?skip=${skip}&limit=${limit}`
+          `${this.safeAuditorApiUrl}/swaps/mint/${encodeURIComponent(
+            String(mintId)
+          )}?skip=${safeSkip}&limit=${safeLimit}`
         );
         if (!response.ok) {
           throw new Error(`API error: ${response.status}`);
         }
         const fetchedSwaps = (await response.json()) as SwapEventRead[];
 
-        if (skip === 0) {
+        if (safeSkip === 0) {
           this.mintSwaps = fetchedSwaps;
         } else {
           this.mintSwaps = [...this.mintSwaps, ...fetchedSwaps];
         }
 
-        this.skip += limit;
-        this.allLoaded = fetchedSwaps.length < limit;
+        this.skip += safeLimit;
+        this.allLoaded = fetchedSwaps.length < safeLimit;
       } catch (err) {
         console.error("Error fetching mint swaps:", err);
         throw err;
@@ -249,15 +278,24 @@ export default {
       const mintStore = useMintsStore();
       try {
         const response = await fetch(
-          `${this.auditorApiUrl}/pr?url=${this.mintUrl}`
+          `${this.safeAuditorApiUrl}/pr?url=${encodeURIComponent(this.mintUrl)}`
         );
+        if (!response.ok) {
+          throw new Error(`API error: ${response.status}`);
+        }
         const paymentRequestResponse = await response.json();
-        const paymentRequestString = paymentRequestResponse.pr;
-        const paymentRequest = paymentRequestString.replace(/"/g, "");
-        console.log("# AuditorPaymentRequests", paymentRequest);
+        const paymentRequestString = paymentRequestResponse?.pr;
+        if (typeof paymentRequestString !== "string") {
+          throw new Error("Auditor did not return a payment request");
+        }
+        const paymentRequest = paymentRequestString.replace(/"/g, "").trim();
+        // Restrict auditor responses strictly to Cashu payment requests (NUT-18)
+        if (!/^creq[ab]/i.test(paymentRequest)) {
+          throw new Error("Auditor returned an unsupported payment request");
+        }
         await mintStore.activateMintUrl(this.mintUrl);
         await mintStore.activateUnit("sat");
-        await walletStore.decodeRequest(paymentRequest);
+        await walletStore.handlePaymentRequest(paymentRequest);
         // close the mint info dialog
         this.$emit("close");
       } catch (err) {

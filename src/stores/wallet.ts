@@ -106,6 +106,13 @@ import {
   translateLegacyQRToLightningAddress,
 } from "src/js/legacy-qr";
 import { onchainNetwork } from "src/js/onchain";
+import {
+  assertSafeHttpsUrl,
+  assertValidHttpsOriginHost,
+  safeHttpsImageUrl,
+} from "src/js/url-validation";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import { PaymentMethod } from "src/stores/walletTypes";
 
 type Invoice = {
@@ -213,6 +220,10 @@ function toProofs(proofs: WalletProof[]): Proof[] {
 
 export const useWalletStore = defineStore("wallet", {
   state: () => {
+    // Purge legacy plaintext archive of rotated mnemonics from localStorage
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem("cashu.oldMnemonicCounters");
+    }
     return {
       // Use the global i18n instance: useI18n() only works inside a component
       // setup, and this store may first be created from another store's action.
@@ -224,10 +235,11 @@ export const useWalletStore = defineStore("wallet", {
         "cashu.keysetCounters",
         [] as KeysetCounter[]
       ),
-      oldMnemonicCounters: useLocalStorage(
-        "cashu.oldMnemonicCounters",
-        [] as { mnemonic: string; keysetCounters: KeysetCounter[] }[]
-      ),
+      // Kept empty for backwards compatibility; rotated mnemonics are never persisted.
+      oldMnemonicCounters: [] as {
+        mnemonic: string;
+        keysetCounters: KeysetCounter[];
+      }[],
       sharedCounterSource: null as CounterSource | null,
       invoiceData: createIncomingInvoiceDraft(),
       activeWebsocketConnections: 0,
@@ -457,10 +469,11 @@ export const useWalletStore = defineStore("wallet", {
       return mnemonicToSeedSync(mnemonic);
     },
     newMnemonic: function () {
-      // store old mnemonic and keysetCounters
-      const oldMnemonicCounters = this.oldMnemonicCounters;
-      const keysetCounters = this.keysetCounters;
-      oldMnemonicCounters.push({ mnemonic: this.mnemonic, keysetCounters });
+      // Do not retain rotated mnemonics in plaintext storage.
+      if (typeof localStorage !== "undefined") {
+        localStorage.removeItem("cashu.oldMnemonicCounters");
+      }
+      this.oldMnemonicCounters = [];
       this.keysetCounters = [];
       this.sharedCounterSource = null; // force re-creation on next wallet init
       this.mnemonic = generateMnemonic(wordlist);
@@ -582,13 +595,17 @@ export const useWalletStore = defineStore("wallet", {
     },
 
     splitAmount: function (value: number) {
-      // returns optimal 2^n split
+      // returns optimal 2^n split using BigInt to avoid 32-bit signed bitwise overflow
+      if (!Number.isSafeInteger(value) || value <= 0) {
+        return [];
+      }
       const chunks: Array<number> = [];
-      for (let i = 0; i < 32; i++) {
-        const mask: number = 1 << i;
-        if ((value & mask) !== 0) {
-          chunks.push(Math.pow(2, i));
+      let remaining = BigInt(value);
+      for (let i = 0n; remaining > 0n; i++) {
+        if ((remaining & 1n) !== 0n) {
+          chunks.push(Number(1n << i));
         }
+        remaining >>= 1n;
       }
       return chunks;
     },
@@ -831,7 +848,7 @@ export const useWalletStore = defineStore("wallet", {
         uIStore.unlockMutex();
       }
     },
-    redeem: async function () {
+    redeem: async function (encodedToken?: string, p2pkPrivateKey?: string) {
       /*
       Receives a token that is prepared in the receiveToken – it is not yet in the history
       */
@@ -839,13 +856,17 @@ export const useWalletStore = defineStore("wallet", {
       const mintStore = useMintsStore();
       const p2pkStore = useP2PKStore();
       const wasReceiveDialogVisible = receiveStore.showReceiveTokens;
+      const tokenStr = encodedToken ?? receiveStore.receiveData.tokensBase64;
+      const privkey = p2pkPrivateKey ?? receiveStore.receiveData.p2pkPrivateKey;
+      // Clear shared reactive private key state immediately to avoid lingering secret exposure
+      receiveStore.receiveData.p2pkPrivateKey = "";
 
-      if (receiveStore.receiveData.tokensBase64.length == 0) {
+      if (!tokenStr || tokenStr.length == 0) {
         throw new Error("no tokens provided.");
       }
-      const tokenJson = await token.decodeFull(
-        receiveStore.receiveData.tokensBase64
-      );
+      const tokenJson = await token.decodeFull(tokenStr, {
+        allowUntrustedMintFetch: true,
+      });
       if (tokenJson == undefined) {
         throw new Error("no tokens provided.");
       }
@@ -860,7 +881,7 @@ export const useWalletStore = defineStore("wallet", {
 
       const historyToken = {
         amount: inputAmount,
-        token: receiveStore.receiveData.tokensBase64,
+        token: tokenStr,
         unit: unitInToken,
         mint: mintInToken,
         fee: fee,
@@ -878,14 +899,13 @@ export const useWalletStore = defineStore("wallet", {
       let outputAmount: number;
       try {
         // redeem
-        const privkey = receiveStore.receiveData.p2pkPrivateKey;
         let proofs: Proof[];
         try {
           proofs = await this.retryOnceOnRecoverableError(
             mintWallet.keysetId,
             async () =>
               mintWallet.ops
-                .receive(receiveStore.receiveData.tokensBase64)
+                .receive(tokenStr)
                 .asDeterministic()
                 .privkey(privkey)
                 .proofsWeHave(mintStore.mintUnitProofs(mint, historyToken.unit))
@@ -1488,7 +1508,6 @@ export const useWalletStore = defineStore("wallet", {
           break;
         }
         if (t.status === "pending" && t.amount < 0 && t.token) {
-          console.log("### checkPendingTokens", t.token);
           this.checkTokenSpendable(t, verbose);
           i += 1;
         }
@@ -1679,19 +1698,25 @@ export const useWalletStore = defineStore("wallet", {
           const creqMatch = req.match(/[?&]creq=([^&]+)/i);
           const lightningMatch = req.match(/[?&]lightning=([^&]+)/i);
           if (creqMatch) {
-            this.payInvoiceData.input.request = creqMatch[1];
-            await this.handlePaymentRequest(creqMatch[1]);
+            const creqVal = decodeURIComponent(creqMatch[1]);
+            this.payInvoiceData.input.request = creqVal;
+            await this.handlePaymentRequest(creqVal);
           } else if (lightningMatch) {
-            this.payInvoiceData.input.request = lightningMatch[1];
-            const lm = lightningMatch[1];
+            const lm = decodeURIComponent(lightningMatch[1]);
+            this.payInvoiceData.input.request = lm;
             if (lm.toLowerCase().startsWith("lno1")) {
               await this.handleBolt12Offer(lm);
+            } else if (lm.toLowerCase().startsWith("lnurl1")) {
+              await this.lnurlPayFirst(lm);
             } else {
               await this.handleBolt11InvoiceBolt11();
             }
-          } else if (addressMatch && this.isBitcoinAddress(addressMatch[1])) {
-            this.payInvoiceData.input.request = addressMatch[1];
-            await this.handleOnchainAddress(addressMatch[1]);
+          } else if (addressMatch) {
+            const addr = decodeURIComponent(addressMatch[1]);
+            if (this.isBitcoinAddress(addr)) {
+              this.payInvoiceData.input.request = addr;
+              await this.handleOnchainAddress(addr);
+            }
           }
         }
       } else if (this.isBitcoinAddress(req)) {
@@ -1754,23 +1779,41 @@ export const useWalletStore = defineStore("wallet", {
       uiStore.closeDialogs();
     },
     lnurlPayFirst: async function (address: string) {
-      let host;
-      let data;
-      if (address.split("@").length == 2) {
-        const [user, lnaddresshost] = address.split("@");
-        host = `https://${lnaddresshost}/.well-known/lnurlp/${user}`;
-        const resp = await axios.get(host); // Moved it here: we don't want 2 potential calls
-        data = resp.data;
-      } else if (address.toLowerCase().slice(0, 6) === "lnurl1") {
-        const decoded = bech32.decode(address, 20000);
-        const words = bech32.fromWords(decoded.words);
-        const uint8Array = new Uint8Array(words);
-        host = new TextDecoder().decode(uint8Array);
+      let hostUrl: URL | undefined;
+      let data: any;
+      try {
+        if (address.split("@").length == 2) {
+          const [rawUser, rawHost] = address.split("@");
+          const user = rawUser.trim();
+          if (!user || /[/\\?#\s]/.test(user)) {
+            throw new Error("Invalid Lightning Address username");
+          }
+          const validatedHost = assertValidHttpsOriginHost(rawHost);
+          hostUrl = assertSafeHttpsUrl(
+            `https://${validatedHost}/.well-known/lnurlp/${encodeURIComponent(
+              user
+            )}`
+          );
+          const resp = await axios.get(hostUrl.toString());
+          data = resp.data;
+        } else if (address.toLowerCase().slice(0, 6) === "lnurl1") {
+          const decoded = bech32.decode(address, 20000);
+          const words = bech32.fromWords(decoded.words);
+          const uint8Array = new Uint8Array(words);
+          const decodedUrl = new TextDecoder().decode(uint8Array);
+          hostUrl = assertSafeHttpsUrl(decodedUrl, { allowOnionHttp: true });
 
-        const resp = await axios.get(host);
-        data = resp.data;
+          const resp = await axios.get(hostUrl.toString());
+          data = resp.data;
+        }
+      } catch (error: any) {
+        notifyError(
+          error?.message || this.t("wallet.notifications.invalid_lnurl"),
+          this.t("wallet.notifications.lnurl_error")
+        );
+        return;
       }
-      if (host == undefined) {
+      if (hostUrl == undefined || !data || typeof data !== "object") {
         notifyError(
           this.t("wallet.notifications.invalid_lnurl"),
           this.t("wallet.notifications.lnurl_error")
@@ -1778,27 +1821,34 @@ export const useWalletStore = defineStore("wallet", {
         return;
       }
       if (data.tag == "payRequest") {
-        this.payInvoiceData.lnurlpay = data;
-        this.payInvoiceData.lnurlpay.domain = host
-          .split("https://")[1]
-          .split("/")[0];
+        try {
+          assertSafeHttpsUrl(data.callback, { allowOnionHttp: true });
+        } catch {
+          notifyError(
+            this.t("wallet.notifications.invalid_lnurl"),
+            this.t("wallet.notifications.lnurl_error")
+          );
+          return;
+        }
+        this.payInvoiceData.lnurlpay = {
+          ...data,
+          image: safeHttpsImageUrl(data.image),
+        };
+        this.payInvoiceData.lnurlpay.domain = hostUrl.hostname;
         // Store lightning address if it was a lightning address (not a LNURL)
         if (address.split("@").length == 2) {
           this.payInvoiceData.lnurlpay.lightningAddress = address;
         } else {
           this.payInvoiceData.lnurlpay.lightningAddress = "";
         }
-        if (
-          this.payInvoiceData.lnurlpay.maxSendable ==
-          this.payInvoiceData.lnurlpay.minSendable
-        ) {
-          this.payInvoiceData.input.amount =
-            this.payInvoiceData.lnurlpay.maxSendable / 1000;
-        }
         this.payInvoiceData.invoice = null;
         this.payInvoiceData.input = {
           request: "",
-          amount: undefined,
+          amount:
+            this.payInvoiceData.lnurlpay.maxSendable ==
+            this.payInvoiceData.lnurlpay.minSendable
+              ? this.payInvoiceData.lnurlpay.maxSendable / 1000
+              : undefined,
           comment: "",
           quote: "",
         };
@@ -1808,7 +1858,7 @@ export const useWalletStore = defineStore("wallet", {
     lnurlPaySecond: async function () {
       const mintStore = useMintsStore();
       let amount = this.payInvoiceData.input.amount;
-      if (amount == null) {
+      if (amount == null || !Number.isFinite(amount) || amount <= 0) {
         notifyError(
           this.t("wallet.notifications.no_amount"),
           this.t("wallet.notifications.lnurl_error")
@@ -1822,36 +1872,152 @@ export const useWalletStore = defineStore("wallet", {
         );
         return;
       }
-      if (
-        this.payInvoiceData.lnurlpay.tag == "payRequest" &&
-        this.payInvoiceData.lnurlpay.minSendable <= amount * 1000 &&
-        this.payInvoiceData.lnurlpay.maxSendable >= amount * 1000
-      ) {
-        if (mintStore.activeUnit == "usd") {
-          const priceUsd = usePriceStore().bitcoinPrice;
-          if (priceUsd == 0) {
-            notifyError(
-              this.t("wallet.notifications.no_price_data"),
-              this.t("wallet.notifications.lnurl_error")
-            );
-            return;
-          }
-          const satPrice = 1 / (priceUsd / 1e8);
-          const usdAmount = amount;
-          amount = Math.floor(usdAmount * satPrice);
-        }
-        const callback = this.payInvoiceData.lnurlpay.callback;
-        const separator = callback.includes("?") ? "&" : "?";
-        const { data } = await axios.get(
-          `${callback}${separator}amount=${amount * 1000}`
-        );
-        // check http error
-        if (data.status == "ERROR") {
-          notifyError(data.reason, this.t("wallet.notifications.lnurl_error"));
+      if (this.payInvoiceData.lnurlpay.tag !== "payRequest") {
+        return;
+      }
+
+      if (mintStore.activeUnit == "usd") {
+        const priceUsd = usePriceStore().bitcoinPrice;
+        if (priceUsd == 0) {
+          notifyError(
+            this.t("wallet.notifications.no_price_data"),
+            this.t("wallet.notifications.lnurl_error")
+          );
           return;
         }
-        await this.decodeRequest(data.pr);
+        const satPrice = 1 / (priceUsd / 1e8);
+        const usdAmount = amount;
+        amount = Math.floor(usdAmount * satPrice);
       }
+
+      const expectedAmountMsat = Math.round(amount * 1000);
+      if (
+        expectedAmountMsat <= 0 ||
+        this.payInvoiceData.lnurlpay.minSendable > expectedAmountMsat ||
+        this.payInvoiceData.lnurlpay.maxSendable < expectedAmountMsat
+      ) {
+        notifyError(
+          this.t("wallet.notifications.invalid_lnurl"),
+          this.t("wallet.notifications.lnurl_error")
+        );
+        return;
+      }
+
+      let callbackUrl: URL;
+      try {
+        callbackUrl = assertSafeHttpsUrl(
+          this.payInvoiceData.lnurlpay.callback,
+          { allowOnionHttp: true }
+        );
+      } catch {
+        notifyError(
+          this.t("wallet.notifications.invalid_lnurl"),
+          this.t("wallet.notifications.lnurl_error")
+        );
+        return;
+      }
+      callbackUrl.searchParams.set("amount", String(expectedAmountMsat));
+
+      const { data } = await axios.get(callbackUrl.toString());
+      // check http error
+      if (data.status == "ERROR") {
+        notifyError(data.reason, this.t("wallet.notifications.lnurl_error"));
+        return;
+      }
+      const pr = typeof data?.pr === "string" ? data.pr.trim() : "";
+      const prLower = pr.toLowerCase();
+      if (
+        !pr ||
+        !(
+          prLower.startsWith("lnbc") ||
+          prLower.startsWith("lntb") ||
+          prLower.startsWith("lntbs") ||
+          prLower.startsWith("lnbcrt")
+        )
+      ) {
+        notifyError(
+          "LNURL server did not return a valid BOLT11 invoice",
+          this.t("wallet.notifications.lnurl_error")
+        );
+        return;
+      }
+
+      // LUD-06 verification: verify decoded BOLT11 amount & description_hash
+      let decodedInvoice: any;
+      try {
+        decodedInvoice = bolt11Decoder.decode(pr);
+      } catch {
+        notifyError(
+          "LNURL server returned a malformed BOLT11 invoice",
+          this.t("wallet.notifications.lnurl_error")
+        );
+        return;
+      }
+      const amountSection = decodedInvoice.sections?.find(
+        (s: any) => s.name === "amount"
+      );
+      const invoiceAmountMsat = amountSection
+        ? parseInt(amountSection.value, 10)
+        : NaN;
+      if (invoiceAmountMsat !== expectedAmountMsat) {
+        notifyError(
+          "LNURL invoice amount does not match requested amount",
+          this.t("wallet.notifications.lnurl_error")
+        );
+        return;
+      }
+      // LUD-06 verification: description_hash is mandatory and MUST equal sha256(metadata)
+      const descHashSection = decodedInvoice.sections?.find(
+        (s: any) => s.name === "description_hash"
+      );
+      if (
+        typeof this.payInvoiceData.lnurlpay.metadata !== "string" ||
+        !this.payInvoiceData.lnurlpay.metadata.length ||
+        !descHashSection ||
+        typeof descHashSection.value !== "string"
+      ) {
+        notifyError(
+          "LNURL invoice is missing required description hash",
+          this.t("wallet.notifications.lnurl_error")
+        );
+        return;
+      }
+      const expectedHash = bytesToHex(
+        sha256(new TextEncoder().encode(this.payInvoiceData.lnurlpay.metadata))
+      );
+      if (
+        descHashSection.value.toLowerCase() !== expectedHash.toLowerCase()
+      ) {
+        notifyError(
+          "LNURL invoice description hash mismatch",
+          this.t("wallet.notifications.lnurl_error")
+        );
+        return;
+      }
+      // Reject already-expired BOLT11 invoices from LNURL servers
+      const timestampSection = decodedInvoice.sections?.find(
+        (s: any) => s.name === "timestamp"
+      );
+      const expirySection = decodedInvoice.sections?.find(
+        (s: any) => s.name === "expiry"
+      );
+      if (timestampSection && Number.isFinite(Number(timestampSection.value))) {
+        const ts = Number(timestampSection.value);
+        const expiry =
+          expirySection && Number.isFinite(Number(expirySection.value))
+            ? Number(expirySection.value)
+            : 3600;
+        if (Math.floor(Date.now() / 1000) > ts + expiry) {
+          notifyError(
+            "LNURL server returned an expired invoice",
+            this.t("wallet.notifications.lnurl_error")
+          );
+          return;
+        }
+      }
+
+      this.payInvoiceData.input.request = pr;
+      await this.handleBolt11InvoiceBolt11();
     },
     initializeMnemonic: function () {
       if (this.mnemonic == "") {

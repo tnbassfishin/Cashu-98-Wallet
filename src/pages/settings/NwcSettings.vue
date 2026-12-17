@@ -36,7 +36,7 @@
               outlined
               rounded
               dense
-              v-model="connection.allowanceLeft"
+              v-model.number="connection.allowanceLeft"
               :label="
                 $t('Settings.nostr_wallet_connect.connection.allowance_label')
               "
@@ -65,6 +65,15 @@
                 <q-tooltip>{{
                   $t("Settings.nostr_wallet_connect.connection.qr_tooltip")
                 }}</q-tooltip>
+              </q-icon>
+              <q-icon
+                name="refresh"
+                @click="confirmRevokeNWC"
+                size="xs"
+                color="negative"
+                class="cursor-pointer tap-target"
+              >
+                <q-tooltip>Revoke &amp; rotate NWC secret</q-tooltip>
               </q-icon>
             </div>
           </q-item-section>
@@ -123,8 +132,20 @@ export default defineComponent({
       "generateNWCConnection",
       "listenToNWCCommands",
       "unsubscribeNWC",
+      "resetNWCConnection",
       "getConnectionString",
     ]),
+    confirmRevokeNWC: async function () {
+      if (
+        typeof window !== "undefined" &&
+        !window.confirm(
+          "Revoke this NWC connection and generate a new secret? Connected apps will lose access."
+        )
+      ) {
+        return;
+      }
+      await this.resetNWCConnection();
+    },
     showNWCEntry: async function (connection) {
       this.showNWCData = {
         connection,

@@ -40,7 +40,13 @@
       class="tooltip"
       :style="{ left: tooltip.x + 'px', top: tooltip.y + 'px' }"
     >
-      <div v-html="tooltip.content"></div>
+      <div><b>Swaps:</b> {{ tooltip.count }}</div>
+      <div>
+        <b>Success rate:</b> {{ tooltip.successRate }}% ({{
+          tooltip.successCount
+        }}/{{ tooltip.count }})
+      </div>
+      <div><b>Time range:</b> {{ tooltip.timeRange }}</div>
     </div>
   </div>
 </template>
@@ -100,7 +106,10 @@ export default defineComponent({
       show: false,
       x: 0,
       y: 0,
-      content: "",
+      count: 0,
+      successCount: 0,
+      successRate: 0,
+      timeRange: "",
     });
 
     const chartContainer = ref<HTMLElement | null>(null);
@@ -413,11 +422,10 @@ export default defineComponent({
         show: true,
         x: event.clientX + 10,
         y: event.clientY + 10,
-        content: `
-          <div><b>Swaps:</b> ${bucket.count}</div>
-          <div><b>Success rate:</b> ${successRate}% (${bucket.successCount}/${bucket.count})</div>
-          <div><b>Time range:</b> ${timeRange}</div>
-        `,
+        count: bucket.count,
+        successCount: bucket.successCount,
+        successRate,
+        timeRange,
       };
     };
 

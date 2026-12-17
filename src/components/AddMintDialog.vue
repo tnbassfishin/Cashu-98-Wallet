@@ -125,7 +125,7 @@ import { getShortUrl } from "src/js/wallet-helpers";
 import BottomSheet from "./BottomSheet.vue";
 import MintAuditInfo from "./MintAuditInfo.vue";
 import MintInfoContainer from "./MintInfoContainer.vue";
-import { Info as InfoIcon } from "lucide-vue-next";
+import { Info as InfoIcon } from "@lucide/vue";
 
 export default defineComponent({
   name: "AddMintDialog",

@@ -15,6 +15,274 @@ import { cashuDb } from "./dexie";
 import { useTransactionWorkerStore } from "src/stores/transactionWorker";
 import { deserializeProofs, JSONInt } from "@cashu/cashu-ts";
 import { normalizeCashuQuoteAmounts } from "src/js/cashu-amount";
+import { assertSafeHttpsUrl } from "src/js/url-validation";
+
+const ENCRYPTED_BACKUP_FORMAT = "cashu-encrypted-backup";
+const ENCRYPTED_BACKUP_VERSION = 1;
+const BACKUP_PBKDF2_ITERATIONS = 600_000;
+const MIN_BACKUP_PBKDF2_ITERATIONS = 100_000;
+const MAX_BACKUP_PBKDF2_ITERATIONS = 5_000_000;
+const BACKUP_SALT_BYTES = 16;
+const BACKUP_IV_BYTES = 12;
+
+type EncryptedBackupEnvelope = {
+  format: typeof ENCRYPTED_BACKUP_FORMAT;
+  version: typeof ENCRYPTED_BACKUP_VERSION;
+  kdf: "PBKDF2-SHA256";
+  iterations: number;
+  cipher: "AES-256-GCM";
+  salt: string;
+  iv: string;
+  ciphertext: string;
+};
+
+// Strict allowlist of localStorage keys accepted during backup restore.
+// Intentionally excludes dangerous developer flags (e.g. cashu.ui.showDebugConsole).
+const ALLOWED_RESTORE_LOCALSTORAGE_KEYS = new Set<string>([
+  "cashu.mnemonic",
+  "cashu.keysetCounters",
+  "cashu.activeUnit",
+  "cashu.activeMintUrl",
+  "cashu.mints",
+  "cashu.P2PKKeys",
+  "cashu.p2pk.showP2PkButtonInDrawer",
+  "cashu.nwc.enabled",
+  "cashu.nwc.connections",
+  "cashu.nwc.seenCommandsUntil",
+  "cashu.ndk.pubkey",
+  "cashu.nostr.relays",
+  "cashu.ndk.signerType",
+  "cashu.ndk.nip46Token",
+  "cashu.ndk.privateKeySignerPrivateKey",
+  "cashu.ndk.seedSignerPublicKey",
+  "cashu.ndk.lastEventTimestamp",
+  "cashu.ndk.nip17EventIdsWeHaveSeen",
+  "cashu.nip60.enabled",
+  "cashu.nip60.pubkey",
+  "cashu.nostrMintBackup.lastBackupTimestamp",
+  "cashu.pr.enable",
+  "cashu.pr.receive",
+  "cashu.pr.ours",
+  "cashu.pr.selected_index",
+  "cashu.npubcash.storageVersion",
+  "cashu.npubcash.enabled",
+  "cashu.npubcash.claimAutomatically",
+  "cashu.npubcash.showAddressOnReceive",
+  "cashu.npubcash.lastCheck",
+  "cashu.npubcash.address",
+  "cashu.npubcash.mintUrl",
+  "cashu.npubcash.baseHost",
+  "cashu.settings.getBitcoinPrice",
+  "cashu.settings.bitcoinPriceCurrency",
+  "cashu.settings.checkSentTokens",
+  "cashu.settings.checkIncomingInvoices",
+  "cashu.settings.periodicallyCheckIncomingInvoices",
+  "cashu.settings.checkInvoicesOnStartup",
+  "cashu.settings.useWebsockets",
+  "cashu.settings.defaultNostrRelays",
+  "cashu.settings.includeFeesInSendAmount",
+  "cashu.settings.nfcEncoding",
+  "cashu.settings.useNumericKeyboard",
+  "cashu.settings.enableReceiveSwaps",
+  "cashu.settings.autoPasteEcashReceive",
+  "cashu.settings.auditorEnabled",
+  "cashu.settings.auditorUrl",
+  "cashu.settings.auditorApiUrl",
+  "cashu.settings.bip177",
+  "cashu.settings.multinutEnabled",
+  "cashu.settings.nostrMintBackupEnabled",
+  "cashu.settings.fetchOnchainMetadata",
+  "cashu.ui.hideBalance",
+  "cashu.ui.tab",
+  "cashu.ui.expandHistory",
+  "cashu.ui.showNfcButtonInDrawer",
+  "cashu.theme",
+  "cashu.darkMode",
+  "cashu.dexie.migrated",
+  "cashu.welcome.showWelcome",
+  "cashu.welcome.termsAccepted",
+]);
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function deriveBackupAesKey(
+  passphrase: string,
+  salt: Uint8Array,
+  iterations: number,
+  usage: KeyUsage[]
+): Promise<CryptoKey> {
+  const baseKey = await globalThis.crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(passphrase),
+    "PBKDF2",
+    false,
+    ["deriveKey"]
+  );
+  return globalThis.crypto.subtle.deriveKey(
+    {
+      name: "PBKDF2",
+      salt,
+      iterations,
+      hash: "SHA-256",
+    },
+    baseKey,
+    { name: "AES-GCM", length: 256 },
+    false,
+    usage
+  );
+}
+
+export async function encryptBackupPayload(
+  plaintext: string,
+  passphrase: string
+): Promise<EncryptedBackupEnvelope> {
+  const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveBackupAesKey(
+    passphrase,
+    salt,
+    BACKUP_PBKDF2_ITERATIONS,
+    ["encrypt"]
+  );
+  const encrypted = await globalThis.crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    key,
+    new TextEncoder().encode(plaintext)
+  );
+  return {
+    format: ENCRYPTED_BACKUP_FORMAT,
+    version: ENCRYPTED_BACKUP_VERSION,
+    kdf: "PBKDF2-SHA256",
+    iterations: BACKUP_PBKDF2_ITERATIONS,
+    cipher: "AES-256-GCM",
+    salt: bytesToBase64(salt),
+    iv: bytesToBase64(iv),
+    ciphertext: bytesToBase64(new Uint8Array(encrypted)),
+  };
+}
+
+export async function decryptBackupPayload(
+  envelope: EncryptedBackupEnvelope,
+  passphrase: string
+): Promise<string> {
+  if (
+    envelope.format !== ENCRYPTED_BACKUP_FORMAT ||
+    envelope.version !== ENCRYPTED_BACKUP_VERSION ||
+    envelope.kdf !== "PBKDF2-SHA256" ||
+    envelope.cipher !== "AES-256-GCM" ||
+    !Number.isInteger(envelope.iterations) ||
+    envelope.iterations < MIN_BACKUP_PBKDF2_ITERATIONS ||
+    envelope.iterations > MAX_BACKUP_PBKDF2_ITERATIONS ||
+    typeof envelope.salt !== "string" ||
+    typeof envelope.iv !== "string" ||
+    typeof envelope.ciphertext !== "string"
+  ) {
+    throw new Error("Unsupported encrypted backup format");
+  }
+  const salt = base64ToBytes(envelope.salt);
+  const iv = base64ToBytes(envelope.iv);
+  const ciphertext = base64ToBytes(envelope.ciphertext);
+  if (salt.length !== BACKUP_SALT_BYTES || iv.length !== BACKUP_IV_BYTES) {
+    throw new Error("Invalid encrypted backup cryptographic parameters");
+  }
+  const key = await deriveBackupAesKey(
+    passphrase,
+    salt,
+    envelope.iterations,
+    ["decrypt"]
+  );
+  const decrypted = await globalThis.crypto.subtle.decrypt(
+    { name: "AES-GCM", iv },
+    key,
+    ciphertext
+  );
+  return new TextDecoder().decode(decrypted);
+}
+
+export function validateRestoredLocalStorageEntry(
+  key: string,
+  value: unknown
+): boolean {
+  if (!ALLOWED_RESTORE_LOCALSTORAGE_KEYS.has(key) || typeof value !== "string") {
+    return false;
+  }
+  if (key === "cashu.mints") {
+    try {
+      const parsed = JSON.parse(value);
+      if (!Array.isArray(parsed)) return false;
+      for (const mint of parsed) {
+        if (!mint || typeof mint.url !== "string") return false;
+        assertSafeHttpsUrl(mint.url, {
+          allowLocalHttp: true,
+          allowOnionHttp: true,
+        });
+      }
+    } catch {
+      return false;
+    }
+  } else if (key === "cashu.activeMintUrl") {
+    if (value.trim() !== "") {
+      try {
+        assertSafeHttpsUrl(value, {
+          allowLocalHttp: true,
+          allowOnionHttp: true,
+        });
+      } catch {
+        return false;
+      }
+    }
+  } else if (key === "cashu.npubcash.mintUrl") {
+    if (value.trim() !== "" && value.trim() !== "null") {
+      try {
+        assertSafeHttpsUrl(value, {
+          allowLocalHttp: true,
+          allowOnionHttp: true,
+        });
+      } catch {
+        return false;
+      }
+    }
+  } else if (
+    key === "cashu.settings.auditorUrl" ||
+    key === "cashu.settings.auditorApiUrl"
+  ) {
+    try {
+      assertSafeHttpsUrl(value);
+    } catch {
+      return false;
+    }
+  } else if (key === "cashu.nostr.relays" || key === "cashu.settings.defaultNostrRelays") {
+    try {
+      const parsed = JSON.parse(value);
+      if (
+        !Array.isArray(parsed) ||
+        !parsed.every(
+          (r) => typeof r === "string" && /^wss:\/\/[^\s]+$/i.test(r.trim())
+        )
+      ) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
 
 export function stringifyBackupTable(rows: unknown[]): string {
   const serialized = JSONInt.stringify(rows);
@@ -40,73 +308,138 @@ export const useStorageStore = defineStore("storage", {
     ),
   }),
   actions: {
-    restoreFromBackup: async function (backup: any) {
+    restoreFromBackup: async function (backup: any, passphrase?: string) {
       const proofsStore = useProofsStore();
-      if (!backup) {
+      if (!backup || typeof backup !== "object" || Array.isArray(backup)) {
         notifyError("Unrecognized Backup Format!");
-      } else {
-        const keys = Object.keys(backup);
-        for (const key of keys) {
-          // we treat some keys differently *magic*
-          if (key === "cashu.dexie.db.proofs") {
-            const proofs = deserializeProofs(backup[key]);
-            await proofsStore.addProofs(proofs);
-          } else if (key === "cashu.dexie.db.paymentHistory") {
-            await cashuDb.paymentHistory.bulkPut(parseBackupTable(backup[key]));
-          } else if (key === "cashu.dexie.db.mintQuotes") {
-            await cashuDb.mintQuotes.bulkPut(
-              parseBackupTable(backup[key]).map(normalizeCashuQuoteAmounts)
-            );
-          } else if (key === "cashu.dexie.db.meltQuotes") {
-            await cashuDb.meltQuotes.bulkPut(
-              parseBackupTable(backup[key]).map(normalizeCashuQuoteAmounts)
-            );
-          } else if (key === "cashu.dexie.db.ecashHistory") {
-            await cashuDb.ecashHistory.bulkPut(parseBackupTable(backup[key]));
-          } else if (key === "cashu.invoiceHistory") {
-            const rows = (
-              JSON.parse(backup[key]) as LegacyInvoiceHistory[]
-            ).map((invoice) => buildPaymentRowsFromLegacyInvoice(invoice));
-            await cashuDb.transaction(
-              "rw",
-              cashuDb.paymentHistory,
-              cashuDb.mintQuotes,
-              cashuDb.meltQuotes,
-              async () => {
-                for (const row of rows) {
-                  if (row.mintQuote)
-                    await cashuDb.mintQuotes.put(row.mintQuote);
-                  if (row.meltQuote)
-                    await cashuDb.meltQuotes.put(row.meltQuote);
-                  await cashuDb.paymentHistory.put(row.payment);
-                }
-              }
-            );
-          } else if (key === "cashu.historyTokens") {
-            const historyTokens = (
-              JSON.parse(backup[key]) as HistoryToken[]
-            ).map((historyToken) => ({
-              ...historyToken,
-              id:
-                historyToken.id ||
-                (globalThis.crypto?.randomUUID
-                  ? globalThis.crypto.randomUUID()
-                  : `${Date.now()}-${Math.random()}`),
-            }));
-            await cashuDb.ecashHistory.bulkPut(historyTokens);
-          } else {
-            localStorage.setItem(key, backup[key]);
-          }
-        }
-        notifySuccess("Backup restored");
-        window.location.reload();
+        return;
       }
+
+      let resolvedBackup = backup;
+      if (backup.format === ENCRYPTED_BACKUP_FORMAT) {
+        const secret =
+          passphrase ??
+          (await prompt("Enter the passphrase to decrypt this wallet backup"));
+        if (!secret) {
+          notifyError("Backup decryption cancelled");
+          return;
+        }
+        try {
+          const decryptedText = await decryptBackupPayload(backup, secret);
+          resolvedBackup = JSON.parse(decryptedText);
+        } catch {
+          notifyError("Failed to decrypt backup. Check your passphrase.");
+          return;
+        }
+      } else if (
+        typeof window !== "undefined" &&
+        typeof window.confirm === "function" &&
+        !window.confirm(
+          "This backup file is NOT encrypted. Only restore unencrypted backups you trust. Continue?"
+        )
+      ) {
+        notifyError("Backup restore cancelled");
+        return;
+      }
+
+      if (
+        !resolvedBackup ||
+        typeof resolvedBackup !== "object" ||
+        Array.isArray(resolvedBackup)
+      ) {
+        notifyError("Unrecognized Backup Format!");
+        return;
+      }
+
+      const keys = Object.keys(resolvedBackup);
+      for (const key of keys) {
+        if (key === "__proto__" || key === "constructor" || key === "prototype") {
+          continue;
+        }
+        // we treat some keys differently *magic*
+        if (key === "cashu.dexie.db.proofs") {
+          const proofs = deserializeProofs(resolvedBackup[key]);
+          await proofsStore.addProofs(proofs);
+        } else if (key === "cashu.dexie.db.paymentHistory") {
+          await cashuDb.paymentHistory.bulkPut(
+            parseBackupTable(resolvedBackup[key])
+          );
+        } else if (key === "cashu.dexie.db.mintQuotes") {
+          await cashuDb.mintQuotes.bulkPut(
+            parseBackupTable(resolvedBackup[key]).map(
+              normalizeCashuQuoteAmounts
+            )
+          );
+        } else if (key === "cashu.dexie.db.meltQuotes") {
+          await cashuDb.meltQuotes.bulkPut(
+            parseBackupTable(resolvedBackup[key]).map(
+              normalizeCashuQuoteAmounts
+            )
+          );
+        } else if (key === "cashu.dexie.db.ecashHistory") {
+          await cashuDb.ecashHistory.bulkPut(
+            parseBackupTable(resolvedBackup[key])
+          );
+        } else if (key === "cashu.invoiceHistory") {
+          const rows = (
+            JSON.parse(resolvedBackup[key]) as LegacyInvoiceHistory[]
+          ).map((invoice) => buildPaymentRowsFromLegacyInvoice(invoice));
+          await cashuDb.transaction(
+            "rw",
+            cashuDb.paymentHistory,
+            cashuDb.mintQuotes,
+            cashuDb.meltQuotes,
+            async () => {
+              for (const row of rows) {
+                if (row.mintQuote)
+                  await cashuDb.mintQuotes.put(row.mintQuote);
+                if (row.meltQuote)
+                  await cashuDb.meltQuotes.put(row.meltQuote);
+                await cashuDb.paymentHistory.put(row.payment);
+              }
+            }
+          );
+        } else if (key === "cashu.historyTokens") {
+          const historyTokens = (
+            JSON.parse(resolvedBackup[key]) as HistoryToken[]
+          ).map((historyToken) => ({
+            ...historyToken,
+            id:
+              historyToken.id ||
+              (globalThis.crypto?.randomUUID
+                ? globalThis.crypto.randomUUID()
+                : bytesToBase64(
+                    globalThis.crypto.getRandomValues(new Uint8Array(16))
+                  )),
+          }));
+          await cashuDb.ecashHistory.bulkPut(historyTokens);
+        } else if (
+          validateRestoredLocalStorageEntry(key, resolvedBackup[key])
+        ) {
+          localStorage.setItem(key, resolvedBackup[key]);
+        }
+      }
+      notifySuccess("Backup restored");
+      window.location.reload();
     },
-    exportWalletState: async function () {
+    exportWalletState: async function (passphrase?: string) {
+      const secret =
+        typeof passphrase === "string"
+          ? passphrase
+          : prompt(
+              "Enter a strong passphrase to encrypt your wallet backup (required):"
+            );
+      if (!secret || secret.length < 8) {
+        notifyError(
+          "Export cancelled: a passphrase of at least 8 characters is required to encrypt wallet backups."
+        );
+        return;
+      }
+
       const jsonToSave: any = {};
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (!k) {
+        if (!k || !ALLOWED_RESTORE_LOCALSTORAGE_KEYS.has(k)) {
           continue;
         }
         const v = localStorage.getItem(k);
@@ -128,24 +461,27 @@ export const useStorageStore = defineStore("storage", {
         await cashuDb.ecashHistory.toArray()
       );
 
-      const textToSave = JSON.stringify(jsonToSave);
+      const plaintext = JSON.stringify(jsonToSave);
+      const encryptedEnvelope = await encryptBackupPayload(plaintext, secret);
+      const textToSave = JSON.stringify(encryptedEnvelope);
       const textToSaveAsBlob = new Blob([textToSave], {
-        type: "text/plain",
+        type: "application/json",
       });
       const textToSaveAsURL = window.URL.createObjectURL(textToSaveAsBlob);
 
-      const fileName = `cashu_me_backup_${currentDateStr()}.json`;
+      const fileName = `cashu_me_backup_${currentDateStr()}.enc.json`;
       const downloadLink = document.createElement("a");
       downloadLink.download = fileName;
-      downloadLink.innerHTML = "Download File";
+      downloadLink.textContent = "Download File";
       downloadLink.href = textToSaveAsURL;
-      downloadLink.onclick = function () {
-        document.body.removeChild(event.target);
-      };
       downloadLink.style.display = "none";
       document.body.appendChild(downloadLink);
       downloadLink.click();
-      notifySuccess("Wallet backup exported");
+      downloadLink.remove();
+      setTimeout(() => {
+        window.URL.revokeObjectURL(textToSaveAsURL);
+      }, 1000);
+      notifySuccess("Encrypted wallet backup exported");
     },
     checkLocalStorage: async function () {
       const needsCleanup = this.checkLocalStorageQuota();

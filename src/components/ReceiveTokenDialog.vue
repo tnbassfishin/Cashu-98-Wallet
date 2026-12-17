@@ -351,9 +351,10 @@ export default defineComponent({
     },
     tokenMint: {
       async handler(newMintUrl) {
-        if (newMintUrl && !this.mints.find((m: any) => m.url === newMintUrl)) {
-          // This is an untrusted mint, try to fetch its info
-          await this.fetchUntrustedMintInfo(newMintUrl);
+        // Do not automatically fetch info from untrusted mints on preview to avoid
+        // zero-click IP deanonymization and unsolicited outbound network requests.
+        if (!newMintUrl || !this.mints.find((m: any) => m.url === newMintUrl)) {
+          this.untrustedMintInfo = null;
         }
         this.syncSwapTargetWithDefaults();
       },

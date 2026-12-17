@@ -346,7 +346,7 @@ import {
   Nfc as NfcIcon,
   Share as ShareIcon,
   Nut as NutIcon,
-} from "lucide-vue-next";
+} from "@lucide/vue";
 
 declare const windowMixin: any;
 

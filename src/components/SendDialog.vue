@@ -112,7 +112,7 @@ import {
   Scan as ScanIcon,
   Coins as CoinsIcon,
   Bitcoin as BitcoinIcon,
-} from "lucide-vue-next";
+} from "@lucide/vue";
 import { PaymentMethod } from "src/stores/walletTypes";
 import { notifyWarning } from "src/js/notify";
 import {

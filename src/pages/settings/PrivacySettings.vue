@@ -104,6 +104,78 @@
           <q-toggle v-model="useWebsockets" color="primary" />
         </q-item-section>
       </q-item>
+      <!-- on-chain explorer metadata -->
+      <q-item tag="label">
+        <q-item-section>
+          <q-item-label>On-chain explorer lookups</q-item-label>
+          <q-item-label caption>
+            Fetch on-chain confirmation status from mempool.space /
+            mutinynet.com. Disable to avoid sharing deposit addresses and TXIDs
+            with third-party explorers.
+          </q-item-label>
+        </q-item-section>
+        <q-item-section side>
+          <q-toggle v-model="fetchOnchainMetadata" color="primary" />
+        </q-item-section>
+      </q-item>
+    </SettingsSection>
+
+    <!-- encrypted vault -->
+    <SettingsSection
+      title="Encrypted Vault Lock"
+      caption="Encrypt your seed phrase, P2PK, Nostr, and NWC keys at rest with a passphrase (PBKDF2-SHA256 + AES-256-GCM)."
+    >
+      <q-item v-if="!vaultEnabled">
+        <q-item-section>
+          <q-item-label>Passphrase Vault</q-item-label>
+          <q-item-label caption>
+            Disabled — wallet keys are stored unencrypted in browser storage.
+          </q-item-label>
+        </q-item-section>
+        <q-item-section side>
+          <q-btn
+            size="sm"
+            rounded
+            outline
+            color="primary"
+            :loading="vaultBusy"
+            @click="onEnableVault"
+            >Enable</q-btn
+          >
+        </q-item-section>
+      </q-item>
+      <template v-else>
+        <q-item>
+          <q-item-section>
+            <q-item-label>Passphrase Vault Enabled</q-item-label>
+            <q-item-label caption>
+              Plaintext keys are scrubbed when locked or when closing the tab.
+            </q-item-label>
+          </q-item-section>
+          <q-item-section side>
+            <div class="row q-gutter-xs">
+              <q-btn
+                size="sm"
+                rounded
+                outline
+                color="primary"
+                :loading="vaultBusy"
+                @click="onLockVault"
+                >Lock Now</q-btn
+              >
+              <q-btn
+                size="sm"
+                rounded
+                outline
+                color="negative"
+                :loading="vaultBusy"
+                @click="onDisableVault"
+                >Disable</q-btn
+              >
+            </div>
+          </q-item-section>
+        </q-item>
+      </template>
     </SettingsSection>
 
     <!-- bitcoin price -->
@@ -157,6 +229,7 @@ import { mapActions, mapState, mapWritableState } from "pinia";
 import { useSettingsStore } from "src/stores/settings";
 import { useNostrMintBackupStore } from "src/stores/nostrMintBackup";
 import { usePriceStore } from "src/stores/price";
+import { useVaultStore } from "src/stores/vault";
 import { i18n } from "src/boot/i18n";
 import SettingsPageShell from "./SettingsPageShell.vue";
 import SettingsSection from "./SettingsSection.vue";
@@ -170,6 +243,7 @@ export default defineComponent({
   },
   data: function () {
     return {
+      vaultBusy: false,
       currencyOptions: [
         { label: "US Dollar (USD)", value: "USD" },
         { label: "Euro (EUR)", value: "EUR" },
@@ -205,6 +279,7 @@ export default defineComponent({
     // Disable the backup toggle while a backup is being published, so a
     // second toggle can't race the first one's result.
     ...mapState(useNostrMintBackupStore, ["backupInProgress"]),
+    ...mapState(useVaultStore, { vaultEnabled: "enabled" }),
     ...mapWritableState(useSettingsStore, [
       "getBitcoinPrice",
       "bitcoinPriceCurrency",
@@ -214,6 +289,7 @@ export default defineComponent({
       "checkIncomingInvoices",
       "checkInvoicesOnStartup",
       "nostrMintBackupEnabled",
+      "fetchOnchainMetadata",
     ]),
   },
   methods: {
@@ -246,6 +322,55 @@ export default defineComponent({
         this.notifySuccess(
           t("Settings.experimental.nostr_mint_backup.notifications.disabled")
         );
+      }
+    },
+    onEnableVault: async function () {
+      const passphrase = window.prompt(
+        "Enter a strong passphrase (at least 8 characters) to encrypt wallet keys at rest:"
+      );
+      if (!passphrase) return;
+      if (passphrase.length < 8) {
+        this.notifyError("Passphrase must be at least 8 characters long.");
+        return;
+      }
+      const confirmPass = window.prompt("Confirm your vault passphrase:");
+      if (confirmPass !== passphrase) {
+        this.notifyError("Passphrases do not match.");
+        return;
+      }
+      this.vaultBusy = true;
+      try {
+        await useVaultStore().enableVault(passphrase);
+        this.notifySuccess("Encrypted vault enabled.");
+      } catch (error) {
+        this.notifyError(
+          (error as Error)?.message || "Failed to enable encrypted vault."
+        );
+      } finally {
+        this.vaultBusy = false;
+      }
+    },
+    onLockVault: async function () {
+      this.vaultBusy = true;
+      try {
+        await useVaultStore().lockVault();
+      } finally {
+        this.vaultBusy = false;
+      }
+    },
+    onDisableVault: async function () {
+      const passphrase = window.prompt(
+        "Enter your current vault passphrase to disable encryption:"
+      );
+      if (!passphrase) return;
+      this.vaultBusy = true;
+      try {
+        await useVaultStore().disableVault(passphrase);
+        this.notifySuccess("Encrypted vault disabled.");
+      } catch {
+        this.notifyError("Incorrect passphrase.");
+      } finally {
+        this.vaultBusy = false;
       }
     },
     onCurrencyChange: async function (currency) {

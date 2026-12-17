@@ -154,10 +154,14 @@ describe("nostrStore.parseMessageForEcash with a payment payload", () => {
     );
   });
 
-  test("auto-receives a payment for a request stored elsewhere", async () => {
-    const { check, autoReceive } = await receive("other-device", false);
+  test("does not auto-receive a payment for an unrecognized request id", async () => {
+    const { check, autoReceive, receiveStore } = await receive(
+      "other-device",
+      false
+    );
     expect(check).not.toHaveBeenCalled();
-    expect(autoReceive).toHaveBeenCalled();
+    expect(autoReceive).not.toHaveBeenCalled();
+    expect(receiveStore.showReceiveTokens).toBe(true);
     expect(notifyWarning).not.toHaveBeenCalled();
   });
 });

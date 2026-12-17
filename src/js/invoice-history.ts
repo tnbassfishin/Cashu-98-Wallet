@@ -16,7 +16,7 @@ function randomId(): string {
     );
   }
 
-  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  throw new Error("Cryptographically secure random generator unavailable");
 }
 
 export function createSubpaymentHistoryQuote(): string {

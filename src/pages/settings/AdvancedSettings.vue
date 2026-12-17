@@ -352,7 +352,7 @@ export default defineComponent({
         this.activeUnit
       );
       const proofs = this.activeProofs.flat();
-      console.log("Checking proofs", proofs);
+      console.log(`Checking ${proofs.length} proofs`);
       const allSpentProofs = [];
       const batch_size = 50;
       for (let i = 0; i < proofs.length; i += batch_size) {
@@ -363,7 +363,7 @@ export default defineComponent({
       }
       const spentProofs = allSpentProofs.flat();
       if (spentProofs.length > 0) {
-        console.log("Spent proofs", spentProofs);
+        console.log(`Removed ${spentProofs.length} spent proofs`);
         this.notifySuccess("Removed " + spentProofs.length + " spent proofs");
       } else {
         this.notifySuccess("No spent proofs found");
@@ -380,8 +380,7 @@ export default defineComponent({
       this.$router.push("/welcome");
     },
     nukeWallet: async function () {
-      // create a backup just in case
-      await this.exportWalletState();
+      // Do not silently export plaintext secrets to disk when the user explicitly resets the wallet.
       // clear dexie tables
       await this.deleteAllTables();
       // clear nostr user databases

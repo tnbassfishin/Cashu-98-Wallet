@@ -2,6 +2,8 @@ import { defineStore } from "pinia";
 import NDK, { NDKEvent, NDKFilter, NDKKind } from "@nostr-dev-kit/ndk";
 import { useLocalStorage } from "@vueuse/core";
 import { useNostrStore } from "./nostr";
+import { verifyNdkEventSignature } from "src/js/nostr-utils";
+import { safeHttpsImageUrl } from "src/js/url-validation";
 import Dexie from "dexie";
 
 type NostrProfile = {
@@ -146,13 +148,24 @@ export const useNostrUserStore = defineStore("nostrUser", {
         const events = await ndk.fetchEvents(filter);
         let latest: NDKEvent | undefined;
         events.forEach((e) => {
+          if (
+            e.kind !== NDKKind.Metadata ||
+            e.pubkey !== this.pubkey ||
+            !verifyNdkEventSignature(e)
+          ) {
+            return;
+          }
           if (!latest || (e.created_at || 0) > (latest.created_at || 0))
             latest = e;
         });
         if (latest) {
           try {
-            const content = JSON.parse(latest.content || "{}");
-            this.profile = content as NostrProfile;
+            const content = JSON.parse(latest.content || "{}") as NostrProfile;
+            this.profile = {
+              ...content,
+              picture: safeHttpsImageUrl(content.picture),
+              image: safeHttpsImageUrl(content.image),
+            };
           } catch {}
         }
       } catch {}
@@ -169,6 +182,13 @@ export const useNostrUserStore = defineStore("nostrUser", {
         const events = await ndk.fetchEvents(filter);
         let latest: NDKEvent | undefined;
         events.forEach((e) => {
+          if (
+            e.kind !== NDKKind.Contacts ||
+            e.pubkey !== pk ||
+            !verifyNdkEventSignature(e)
+          ) {
+            return;
+          }
           if (!latest || (e.created_at || 0) > (latest.created_at || 0))
             latest = e;
         });

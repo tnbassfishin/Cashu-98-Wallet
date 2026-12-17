@@ -176,7 +176,7 @@ import {
   Bitcoin as BitcoinIcon,
   Coins as CoinsIcon,
   Zap as ZapIcon,
-} from "lucide-vue-next";
+} from "@lucide/vue";
 import { PaymentMethod, UnifiedTransactionType } from "src/stores/walletTypes";
 import { mintQuoteForHistoryInvoice } from "src/js/invoice-history";
 

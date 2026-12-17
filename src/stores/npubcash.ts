@@ -6,6 +6,8 @@ import { date } from "quasar";
 import { nip19 } from "nostr-tools";
 import { markRaw } from "vue";
 import { notifyApiError, notifyError } from "src/js/notify";
+import { assertSafeHttpsUrl } from "src/js/url-validation";
+import { createVerifiedNdk } from "src/js/nostr-utils";
 import { useTransactionWorkerStore } from "src/stores/transactionWorker";
 import { useMintsStore } from "src/stores/mints";
 import { useNostrStore } from "src/stores/nostr";
@@ -313,13 +315,22 @@ export const useNpubCashStore = defineStore("npubCash", {
           }
           this.address = usernameAddress;
         }
-        if (mintsStore.mints.map((mint) => mint.url).includes(info.mintUrl)) {
+        if (
+          info.mintUrl &&
+          mintsStore.mints.map((mint) => mint.url).includes(info.mintUrl)
+        ) {
           this.mintUrl = info.mintUrl;
         } else if (mintsStore.activeMintUrl) {
           await this.changeMintUrl(mintsStore.activeMintUrl);
-        } else {
-          await mintsStore.addMint({ url: info.mintUrl });
-          this.mintUrl = info.mintUrl;
+        } else if (info.mintUrl) {
+          // Validate remote-suggested mint URL before adding
+          const safeMintUrl = assertSafeHttpsUrl(info.mintUrl, {
+            disallowPrivateHosts: true,
+          })
+            .toString()
+            .replace(/\/+$/, "");
+          await mintsStore.addMint({ url: safeMintUrl });
+          this.mintUrl = safeMintUrl;
         }
       } catch (error) {
         if (error instanceof Error) {
@@ -471,7 +482,31 @@ export const useNpubCashStore = defineStore("npubCash", {
         }
         let latestQuoteTime: number | undefined;
         let queuedQuotes = false;
+        const trustedMintUrls = new Set(
+          useMintsStore().mints.map((m) => m.url.replace(/\/+$/, ""))
+        );
         for (const quote of quotes) {
+          if (
+            !quote ||
+            typeof quote.mintUrl !== "string" ||
+            typeof quote.quoteId !== "string" ||
+            !quote.quoteId.trim() ||
+            typeof quote.request !== "string" ||
+            !quote.request.trim() ||
+            !Number.isSafeInteger(quote.amount) ||
+            quote.amount <= 0
+          ) {
+            console.warn("Skipping malformed npub.cash quote");
+            continue;
+          }
+          const normalizedQuoteMintUrl = quote.mintUrl.trim().replace(/\/+$/, "");
+          if (!trustedMintUrls.has(normalizedQuoteMintUrl)) {
+            console.warn(
+              "Skipping npub.cash quote for untrusted mint:",
+              normalizedQuoteMintUrl
+            );
+            continue;
+          }
           const paidAt = quote.paidAt || quote.createdAt;
           if (!latestQuoteTime || latestQuoteTime < paidAt) {
             latestQuoteTime = paidAt;
@@ -480,14 +515,14 @@ export const useNpubCashStore = defineStore("npubCash", {
             walletStore.invoiceHistory.find(
               (invoice) =>
                 invoice.quote === quote.quoteId &&
-                invoice.mint === quote.mintUrl
+                invoice.mint === normalizedQuoteMintUrl
             )
           ) {
             continue;
           }
           const invoice = {
             label: "Zap",
-            mint: quote.mintUrl,
+            mint: normalizedQuoteMintUrl,
             memo: "",
             request: quote.request,
             amount: quote.amount,
@@ -602,15 +637,19 @@ export const useNpubCashStore = defineStore("npubCash", {
           const method = usesPayloadProtocol ? payload.method : "GET";
           const parsedAuthUrl = new URL(authUrl);
           const expectedAuthUrl = new URL(websocketUrl);
+          const normalizedMethod = String(method || "GET").toUpperCase();
           if (
+            normalizedMethod !== "GET" ||
             !["https:", "wss:"].includes(parsedAuthUrl.protocol) ||
             parsedAuthUrl.hostname !== expectedAuthUrl.hostname ||
             parsedAuthUrl.port !== expectedAuthUrl.port ||
-            parsedAuthUrl.pathname !== expectedAuthUrl.pathname
+            parsedAuthUrl.pathname !== expectedAuthUrl.pathname ||
+            parsedAuthUrl.search !== "" ||
+            parsedAuthUrl.hash !== ""
           ) {
             throw new Error("Refusing an unexpected npub.cash auth URL");
           }
-          const token = await this.generateNip98Event(authUrl, method || "GET");
+          const token = await this.generateNip98Event(authUrl, "GET");
           if (
             this.quoteSocket !== socket ||
             socket.readyState !== WebSocket.OPEN
@@ -760,7 +799,7 @@ export const useNpubCashStore = defineStore("npubCash", {
     ): Promise<string> {
       const nostrStore = useNostrStore();
       await nostrStore.initSignerIfNotSet();
-      const nip98Event = new NDKEvent(new NDK());
+      const nip98Event = new NDKEvent(createVerifiedNdk());
       nip98Event.kind = NIP_98_KIND;
       nip98Event.content = "";
       nip98Event.tags = [

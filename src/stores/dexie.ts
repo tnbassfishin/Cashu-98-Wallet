@@ -105,9 +105,7 @@ export const useDexieStore = defineStore("dexie", {
         this.migratedToDexie = true;
         return;
       }
-      // start migration
-      const { useStorageStore } = await import("./storage");
-      await useStorageStore().exportWalletState();
+      // start migration (do not silently dump unencrypted wallet secrets to Downloads)
       parsedProofs.forEach((proof) => {
         cashuDb.proofs.add(proof);
       });

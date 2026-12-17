@@ -60,7 +60,9 @@
         <div class="detail-name">Transaction ID</div>
       </div>
       <div class="detail-value detail-value-with-action">
-        <a :href="onchainTxUrl" target="_blank">{{ shortTxid(txidValue) }}</a>
+        <a :href="onchainTxUrl" target="_blank" rel="noopener noreferrer">{{
+          shortTxid(txidValue)
+        }}</a>
         <q-btn
           flat
           dense
@@ -133,11 +135,13 @@ import { defineComponent, PropType } from "vue";
 import { mapState } from "pinia";
 import { getShortUrl } from "src/js/wallet-helpers";
 import { useMintsStore } from "stores/mints";
+import { useSettingsStore } from "stores/settings";
 import { MeltQuoteBolt11Response } from "@cashu/cashu-ts";
 import { copyToClipboard } from "quasar";
 import { PaymentMethod } from "src/stores/walletTypes";
 import {
   fetchTxMetadata,
+  isValidTxid,
   onchainNetwork,
   onchainNetworkDisplay,
   type MempoolTxMetadata,
@@ -152,7 +156,7 @@ import {
   Info as InfoIcon,
   Fingerprint as FingerprintIcon,
   Hash as HashIcon,
-} from "lucide-vue-next";
+} from "@lucide/vue";
 
 declare const windowMixin: any;
 declare const formatCurrency: any;
@@ -365,17 +369,19 @@ export default defineComponent({
     txidValue(): string {
       const outpoint = (this.meltQuote as any)?.outpoint;
       if (typeof outpoint !== "string" || !outpoint) return "";
-      return outpoint.split(":")[0];
+      const candidate = outpoint.split(":")[0].trim();
+      return isValidTxid(candidate) ? candidate : "";
     },
     hasTxid(): boolean {
       return this.txidValue.length > 0;
     },
     onchainTxUrl(): string {
+      if (!this.txidValue) return "";
       return (
         this.onchainMetadata?.url ||
         `${
           this.isMutinynet ? "https://mutinynet.com" : "https://mempool.space"
-        }/tx/${this.txidValue}`
+        }/tx/${encodeURIComponent(this.txidValue)}`
       );
     },
     isMutinynet(): boolean {
@@ -409,6 +415,11 @@ export default defineComponent({
     },
     async loadOnchainMetadata() {
       if (!this.hasTxid) return;
+      try {
+        if (!useSettingsStore().fetchOnchainMetadata) return;
+      } catch {
+        // Proceed if Pinia settings store is unavailable in isolated unit tests
+      }
       this.loadingOnchainMetadata = true;
       this.onchainMetadata = null;
       try {

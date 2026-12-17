@@ -4,6 +4,22 @@ import { useSettingsStore } from "./settings";
 import { useNostrStore } from "./nostr";
 import { useLocalStorage } from "@vueuse/core";
 import Dexie from "dexie";
+import { assertSafeHttpsUrl } from "src/js/url-validation";
+import {
+  createVerifiedNdk,
+  verifyNdkEventSignature,
+} from "src/js/nostr-utils";
+
+function normalizePublicMintUrl(rawUrl: unknown): string | null {
+  if (typeof rawUrl !== "string") return null;
+  try {
+    return assertSafeHttpsUrl(rawUrl, { disallowPrivateHosts: true })
+      .toString()
+      .replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+}
 
 export type MintReview = {
   eventId: string;
@@ -75,7 +91,7 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
       if (!nostr.ndk || !(nostr.ndk as any).pool) nostr.initNdkReadOnly();
       this.ndk =
         nostr.ndk ||
-        new NDK({ explicitRelayUrls: settings.defaultNostrRelays });
+        createVerifiedNdk({ explicitRelayUrls: settings.defaultNostrRelays });
       this.ndk.connect();
       this.connected = true;
       this.ensureDbInitialized();
@@ -191,15 +207,8 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
       );
       subInfos.on("event", async (ev: NDKEvent) => {
         await this.handleMintInfoEvent(ev);
-        try {
-          const u = ev.tags.find(
-            (t) => t[0] === "u" && (t[2] === "cashu" || t.length >= 2)
-          )?.[1];
-          if (typeof u === "string" && u.startsWith("http")) {
-            // Kick off HTTP info fetch (concurrency-limited via scheduler)
-            void this.scheduleHttpInfoFetches([u], 20, 100, this.infoTimeoutMs);
-          }
-        } catch {}
+        // Do not auto-fetch untrusted mint URLs on live Nostr events to avoid
+        // zero-click IP deanonymization and client-side SSRF beacons.
         void this.rebuildAggregates();
       });
       const subReviews = this.ndk.subscribe(
@@ -213,6 +222,9 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
       this.subsActive = true;
     },
     requestMintHttpInfo: async function (url: string, timeoutMs?: number) {
+      const safeUrl = normalizePublicMintUrl(url);
+      if (!safeUrl) return;
+      url = safeUrl;
       try {
         await this.ensureDbInitialized();
         const existing = await (this.db as MintReviewsDB).httpInfo.get(url);
@@ -306,8 +318,9 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
         const interval = this.httpInfoFetchIntervalSeconds || 0;
         const seen = new Set<string>();
         const toFetch: string[] = [];
-        for (const u of urls) {
-          if (typeof u !== "string" || !u.startsWith("http")) continue;
+        for (const rawUrl of urls) {
+          const u = normalizePublicMintUrl(rawUrl);
+          if (!u) continue;
           if (seen.has(u)) continue;
           seen.add(u);
           // Skip if a fetch is already in-flight for this URL
@@ -356,11 +369,12 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
     },
     handleMintInfoEvent: async function (ev: NDKEvent) {
       try {
-        if (ev.kind !== 38172) return;
-        const u = ev.tags.find(
+        if (ev.kind !== 38172 || !verifyNdkEventSignature(ev)) return;
+        const rawU = ev.tags.find(
           (t) => t[0] === "u" && (t[2] === "cashu" || t.length >= 2)
         )?.[1];
-        if (!u || typeof u !== "string" || !u.startsWith("http")) return;
+        const u = normalizePublicMintUrl(rawU);
+        if (!u) return;
         let content: any = undefined;
         try {
           content = ev.content ? JSON.parse(ev.content) : undefined;
@@ -389,7 +403,7 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
     },
     handleReviewEvent: async function (ev: NDKEvent) {
       try {
-        if (ev.kind !== 38000) return;
+        if (ev.kind !== 38000 || !verifyNdkEventSignature(ev)) return;
         const kTag = ev.tags.find((t) => t[0] === "k");
         if (!kTag || kTag[1] !== "38172") return;
         const uTags = ev.tags.filter(
@@ -406,8 +420,8 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
           raw: ev.rawEvent(),
         };
         for (const u of uTags) {
-          const url = u[1];
-          if (typeof url === "string" && url.startsWith("http")) {
+          const url = normalizePublicMintUrl(u[1]);
+          if (url) {
             await this.upsertReviewForUrl(url, review);
           }
         }

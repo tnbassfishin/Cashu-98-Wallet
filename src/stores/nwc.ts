@@ -7,14 +7,26 @@ import NDK, {
   NDKSubscription,
 } from "@nostr-dev-kit/ndk";
 import { useLocalStorage } from "@vueuse/core";
-import { bytesToHex } from "@noble/hashes/utils.js"; // already an installed dependency
-import { nip04, generateSecretKey, getPublicKey } from "nostr-tools";
+import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js"; // already an installed dependency
+import {
+  nip04,
+  nip44,
+  generateSecretKey,
+  getPublicKey,
+  verifyEvent,
+} from "nostr-tools";
 import { useMintsStore } from "./mints";
 import { useWalletStore, InvoiceHistory } from "./wallet";
 import { useProofsStore } from "./proofs";
 import { notifyWarning } from "../js/notify";
 import { useNostrStore } from "./nostr";
 import { decode as decodeBolt11 } from "light-bolt11-decoder";
+import { createVerifiedNdk } from "src/js/nostr-utils";
+
+type ProcessedNWCRequest = {
+  id: string;
+  seenAt: number;
+};
 
 type NWCConnection = {
   walletPublicKey: string;
@@ -23,7 +35,10 @@ type NWCConnection = {
   connectionPublicKey: string;
   allowanceLeft: number;
   processedRequestIds?: string[];
+  processedRequests?: ProcessedNWCRequest[];
 };
+
+const inFlightNwcEventIds = new Set<string>();
 
 type NWCCommand = {
   method: string;
@@ -82,7 +97,8 @@ export const useNWCStore = defineStore("nwc", {
       "lookup_invoice",
     ],
     blocking: false,
-    ndk: new NDK(),
+    listeningInFlight: false,
+    ndk: createVerifiedNdk(),
     subscriptions: [] as NDKSubscription[],
     showNWCDialog: false,
     showNWCData: { connection: {} as NWCConnection, connectionString: "" },
@@ -90,14 +106,17 @@ export const useNWCStore = defineStore("nwc", {
   getters: {},
   actions: {
     // ––––---------- NWC Command Handlers ––––----------
-    handleGetInfo: async function (nwcCommand: NWCCommand) {
-      console.log("### get_info", nwcCommand.method);
+    handleGetInfo: async function (
+      nwcCommand: NWCCommand,
+      conn?: NWCConnection
+    ) {
+      const activeConn = conn ?? this.connections[0];
       return {
         result_type: "get_info",
         result: {
           alias: "Cashu.me",
           color: "#FF0000",
-          pubkey: this.connections[0].walletPublicKey,
+          pubkey: activeConn.walletPublicKey,
           network: "mainnet",
           block_height: 1,
           block_hash: "blockchain disrespectoor",
@@ -107,7 +126,6 @@ export const useNWCStore = defineStore("nwc", {
     },
     handleGetBalance: async function (nwcCommand: NWCCommand) {
       const mintsStore = useMintsStore() as any;
-      console.log("### get_balance", nwcCommand.method);
       return {
         result_type: "get_balance",
         result: {
@@ -115,29 +133,121 @@ export const useNWCStore = defineStore("nwc", {
         },
       };
     },
-    handlePayInvoice: async function (nwcCommand: NWCCommand) {
-      const invoice = nwcCommand.params.invoice;
-      const amountMsat = nwcCommand.params.amount;
-      console.log("### pay_invoice", nwcCommand.method);
-      console.log("### invoice", invoice);
-      console.log("### amountMsat", amountMsat);
-      // pay invoice
-      const walletStore = useWalletStore();
-      const proofsStore = useProofsStore();
-      const mintStore = useMintsStore();
-      try {
-        await walletStore.decodeRequest(invoice);
-      } catch (e) {
-        console.log("### error decoding invoice", e);
+    handlePayInvoice: async function (
+      nwcCommand: NWCCommand,
+      conn?: NWCConnection
+    ) {
+      const activeConn = conn ?? this.connections[0];
+      const invoice = nwcCommand.params?.invoice;
+      const amountMsat = nwcCommand.params?.amount;
+      if (typeof invoice !== "string" || !invoice.trim()) {
         return {
           result_type: nwcCommand.method,
           error: { code: "INTERNAL", message: "Invalid invoice" },
         } as NWCError;
       }
-      // expect that the melt quote was requested
+      const trimmedInvoice = invoice.trim();
+      const lowerInvoice = trimmedInvoice.toLowerCase();
       if (
-        walletStore.payInvoiceData.meltQuote.response.amount == 0 ||
-        walletStore.payInvoiceData.meltQuote.error
+        !(
+          lowerInvoice.startsWith("lnbc") ||
+          lowerInvoice.startsWith("lntb") ||
+          lowerInvoice.startsWith("lntbs") ||
+          lowerInvoice.startsWith("lnbcrt")
+        )
+      ) {
+        return {
+          result_type: nwcCommand.method,
+          error: { code: "INTERNAL", message: "Only BOLT11 invoices are supported" },
+        } as NWCError;
+      }
+      let decodedInvoice: any;
+      try {
+        decodedInvoice = decodeBolt11(trimmedInvoice);
+      } catch {
+        return {
+          result_type: nwcCommand.method,
+          error: { code: "INTERNAL", message: "Invalid invoice" },
+        } as NWCError;
+      }
+      const invoiceAmountSection = decodedInvoice.sections?.find(
+        (s: any) => s.name === "amount"
+      );
+      const decodedMsat = invoiceAmountSection
+        ? parseInt(invoiceAmountSection.value, 10)
+        : 0;
+      if (
+        amountMsat !== undefined &&
+        amountMsat !== null &&
+        decodedMsat > 0 &&
+        Number(amountMsat) !== decodedMsat
+      ) {
+        return {
+          result_type: nwcCommand.method,
+          error: { code: "INTERNAL", message: "Invoice amount mismatch" },
+        } as NWCError;
+      }
+
+      const walletStore = useWalletStore();
+      const proofsStore = useProofsStore();
+      const mintStore = useMintsStore();
+      if (mintStore.activeUnit != "sat") {
+        notifyWarning("NWC: Active unit must be sats");
+        return {
+          result_type: nwcCommand.method,
+          error: { code: "INTERNAL", message: "Your active unit must be sats" },
+        } as NWCError;
+      }
+      const decodedPaymentHash = decodedInvoice.sections?.find(
+        (s: any) => s.name === "payment_hash"
+      )?.value;
+      if (
+        walletStore.invoiceHistory.find((i: InvoiceHistory) => {
+          if (i.amount >= 0 || i.status !== "paid" || !i.request) return false;
+          if (i.request.trim().toLowerCase() === lowerInvoice) return true;
+          if (!decodedPaymentHash) return false;
+          try {
+            const histDecoded: any = decodeBolt11(i.request.trim());
+            const histHash = histDecoded?.sections?.find(
+              (s: any) => s.name === "payment_hash"
+            )?.value;
+            return histHash && histHash === decodedPaymentHash;
+          } catch {
+            return false;
+          }
+        })
+      ) {
+        return {
+          result_type: nwcCommand.method,
+          error: { code: "INTERNAL", message: "Invoice already paid" },
+        } as NWCError;
+      }
+
+      let mintWallet;
+      let meltQuote;
+      try {
+        mintWallet = await walletStore.mintWallet(
+          mintStore.activeMintUrl,
+          mintStore.activeUnit,
+          true
+        );
+        meltQuote = await walletStore.meltQuoteBolt11(
+          mintWallet,
+          trimmedInvoice
+        );
+      } catch {
+        notifyWarning("NWC: Error requesting melt quote");
+        return {
+          result_type: nwcCommand.method,
+          error: { code: "INTERNAL", message: "Error requesting melt quote" },
+        } as NWCError;
+      }
+      if (
+        !meltQuote ||
+        !Number.isFinite(meltQuote.amount) ||
+        meltQuote.amount <= 0 ||
+        !Number.isFinite(meltQuote.fee_reserve) ||
+        meltQuote.fee_reserve < 0
       ) {
         notifyWarning("NWC: Error requesting melt quote");
         return {
@@ -145,17 +255,15 @@ export const useNWCStore = defineStore("nwc", {
           error: { code: "INTERNAL", message: "Error requesting melt quote" },
         } as NWCError;
       }
-      const maximumAmount =
-        walletStore.payInvoiceData.meltQuote.response.amount +
-        walletStore.payInvoiceData.meltQuote.response.fee_reserve;
-      if (mintStore.activeUnit != "sat") {
-        notifyWarning("NWC: Active unit must be sats");
-        return {
-          result_type: nwcCommand.method,
-          error: { code: "INTERNAL", message: "Your active must be sats" },
-        } as NWCError;
-      }
-      if (maximumAmount > this.connections[0].allowanceLeft) {
+      const maximumAmount = meltQuote.amount + meltQuote.fee_reserve;
+      const allowanceLeft = Number(activeConn.allowanceLeft);
+      if (
+        !Number.isFinite(maximumAmount) ||
+        maximumAmount <= 0 ||
+        !Number.isFinite(allowanceLeft) ||
+        allowanceLeft <= 0 ||
+        maximumAmount > allowanceLeft
+      ) {
         notifyWarning("NWC: Allowance exceeded");
         return {
           result_type: nwcCommand.method,
@@ -163,19 +271,27 @@ export const useNWCStore = defineStore("nwc", {
         } as NWCError;
       }
       try {
-        const meltData = await walletStore.meltInvoiceData();
-        const paidAmount =
-          walletStore.payInvoiceData.meltQuote.response.amount +
-          walletStore.payInvoiceData.meltQuote.response.fee_reserve -
-          proofsStore.sumProofs(meltData.change ?? []);
-        this.connections[0].allowanceLeft -= paidAmount;
+        const meltData = await walletStore.meltBolt11(
+          mintStore.activeProofs,
+          meltQuote,
+          mintWallet,
+          true
+        );
+        const paidAmount = Math.max(
+          0,
+          meltQuote.amount +
+            meltQuote.fee_reserve -
+            proofsStore.sumProofs(meltData.change ?? [])
+        );
+        activeConn.allowanceLeft = Math.max(0, allowanceLeft - paidAmount);
+        this.connections = [...this.connections];
         return {
           result_type: nwcCommand.method,
           result: {
-            // preimage: meltData.preimage,
+            preimage: meltData.quote?.payment_preimage ?? undefined,
           },
         };
-      } catch (e) {
+      } catch {
         return {
           result_type: nwcCommand.method,
           error: { code: "INTERNAL", message: "Could not pay invoice" },
@@ -183,11 +299,22 @@ export const useNWCStore = defineStore("nwc", {
       }
     },
     handleMakeInvoice: async function (nwcCommand: NWCCommand) {
-      const { amount, description, expiry } = nwcCommand.params;
-      console.log("### make_invoice");
-      console.log("### amount", amount); // msats
-      console.log("### description", description);
-      console.log("### expiry", expiry); // seconds
+      const { amount, description } = nwcCommand.params ?? {};
+      if (
+        typeof amount !== "number" ||
+        !Number.isFinite(amount) ||
+        !Number.isInteger(amount) ||
+        amount < 1000 ||
+        amount % 1000 !== 0
+      ) {
+        return {
+          result_type: nwcCommand.method,
+          error: {
+            code: "OTHER",
+            message: "amount must be a positive integer multiple of 1000 msats",
+          },
+        } as NWCError;
+      }
       // make invoice
       const walletStore = useWalletStore();
       const wallet = await walletStore.activeWallet();
@@ -220,12 +347,31 @@ export const useNWCStore = defineStore("nwc", {
     handleListTransactions: async function (nwcCommand: NWCCommand) {
       console.log("### list_transactions", nwcCommand.method);
       const walletStore = useWalletStore();
-      const from = nwcCommand.params.from || 0;
-      const until = nwcCommand.params.until || Math.floor(Date.now() / 1000);
-      const limit = nwcCommand.params.limit || 10;
-      const offset = nwcCommand.params.offset || 0;
-      const unpaid = nwcCommand.params.unpaid || false;
-      const type = nwcCommand.params.type || undefined;
+      const params =
+        nwcCommand.params && typeof nwcCommand.params === "object"
+          ? nwcCommand.params
+          : {};
+      const from = Number.isFinite(Number(params.from))
+        ? Math.max(0, Math.floor(Number(params.from)))
+        : 0;
+      const until = Number.isFinite(Number(params.until))
+        ? Math.max(0, Math.floor(Number(params.until)))
+        : Math.floor(Date.now() / 1000);
+      const rawLimit = Number(params.limit);
+      const limit =
+        Number.isFinite(rawLimit) && rawLimit > 0
+          ? Math.min(100, Math.floor(rawLimit))
+          : 10;
+      const rawOffset = Number(params.offset);
+      const offset =
+        Number.isFinite(rawOffset) && rawOffset >= 0
+          ? Math.floor(rawOffset)
+          : 0;
+      const unpaid = Boolean(params.unpaid);
+      const type =
+        params.type === "incoming" || params.type === "outgoing"
+          ? params.type
+          : undefined;
 
       const invoiceHistory = walletStore.invoiceHistory;
       const transactionsHistory = invoiceHistory
@@ -270,12 +416,16 @@ export const useNWCStore = defineStore("nwc", {
       };
     },
     handleLookupInvoice: async function (nwcCommand: NWCCommand) {
-      let hash = nwcCommand.params.payment_hash;
+      let hash = nwcCommand.params?.payment_hash;
       if (!hash) {
-        const bolt11 = nwcCommand.params.invoice;
-        const decoded = bolt11 ? decodeBolt11(bolt11) : null;
-        // @ts-ignore
-        hash = decoded?.sections.find((s) => s.name === "payment_hash")?.value;
+        const bolt11 = nwcCommand.params?.invoice;
+        try {
+          const decoded = bolt11 ? decodeBolt11(bolt11) : null;
+          // @ts-ignore
+          hash = decoded?.sections.find((s) => s.name === "payment_hash")?.value;
+        } catch {
+          hash = undefined;
+        }
       }
       if (!hash) {
         return {
@@ -284,21 +434,25 @@ export const useNWCStore = defineStore("nwc", {
         };
       }
 
-      console.log("### lookup_invoice");
       const walletStore = useWalletStore();
       const invoiceHistory = walletStore.invoiceHistory;
 
       for (const inv of invoiceHistory) {
-        const decoded = decodeBolt11(nwcCommand.params.invoice);
-        // @ts-ignore
-        const invHash = decoded.sections.find(
-          (s) => s.name === "payment_hash"
-        )?.value;
-        if (invHash === hash) {
-          return {
-            result_type: nwcCommand.method,
-            result: this.mapToNwcTransaction(inv),
-          };
+        if (!inv.request) continue;
+        try {
+          const decoded = decodeBolt11(inv.request);
+          // @ts-ignore
+          const invHash = decoded.sections.find(
+            (s) => s.name === "payment_hash"
+          )?.value;
+          if (invHash === hash) {
+            return {
+              result_type: nwcCommand.method,
+              result: this.mapToNwcTransaction(inv),
+            };
+          }
+        } catch {
+          continue;
         }
       }
 
@@ -332,38 +486,52 @@ export const useNWCStore = defineStore("nwc", {
     replyNWC: async function (
       result: NWCResult | NWCError,
       event: NDKEvent,
-      conn: NWCConnection
+      conn: NWCConnection,
+      encryption: "nip44_v2" | "nip04" = "nip04"
     ) {
       // reply to NWC with result
       const replyEvent = new NDKEvent(event.ndk);
       replyEvent.kind = 23195;
-      console.log("### replying with", JSON.stringify(result));
-      replyEvent.content = await nip04.encrypt(
-        conn.walletPrivateKey,
-        event.author.pubkey,
-        JSON.stringify(result)
-      );
+      const serialized = JSON.stringify(result);
+      if (encryption === "nip44_v2") {
+        const conversationKey = nip44.v2.utils.getConversationKey(
+          hexToBytes(conn.walletPrivateKey),
+          conn.connectionPublicKey
+        );
+        replyEvent.content = nip44.v2.encrypt(serialized, conversationKey);
+      } else {
+        replyEvent.content = await nip04.encrypt(
+          conn.walletPrivateKey,
+          conn.connectionPublicKey,
+          serialized
+        );
+      }
       replyEvent.tags = [
-        ["p", event.author.pubkey],
+        ["p", conn.connectionPublicKey],
         ["e", event.id],
       ];
-      console.log("### replyEvent", replyEvent);
-      console.log("### replying to", event.id);
-      // await this.ndk.publish(replyEvent);
       await replyEvent.publish();
     },
     parseNWCCommand: async function (
       command: string,
       event: NDKEvent,
-      conn: NWCConnection
+      conn: NWCConnection,
+      encryption: "nip44_v2" | "nip04" = "nip04"
     ) {
       // parse command to JSON object {method: 'pay_invoice', params: {invoice: '1234'}}
-      const nwcCommand: NWCCommand = JSON.parse(command);
+      let nwcCommand: NWCCommand;
+      try {
+        nwcCommand = JSON.parse(command);
+      } catch {
+        return;
+      }
+      if (!nwcCommand || typeof nwcCommand.method !== "string") {
+        return;
+      }
       let result: NWCResult | NWCError;
-      console.log("### nwcCommand", nwcCommand);
       // parse "get_info" without params
       if (nwcCommand.method == "get_info") {
-        result = await this.handleGetInfo(nwcCommand);
+        result = await this.handleGetInfo(nwcCommand, conn);
       } else if (nwcCommand.method == "get_balance") {
         result = await this.handleGetBalance(nwcCommand);
       } else if (nwcCommand.method == "pay_invoice") {
@@ -378,7 +546,7 @@ export const useNWCStore = defineStore("nwc", {
         } else {
           this.blocking = true;
           try {
-            result = await this.handlePayInvoice(nwcCommand);
+            result = await this.handlePayInvoice(nwcCommand, conn);
           } catch (e) {
             return;
           } finally {
@@ -392,13 +560,16 @@ export const useNWCStore = defineStore("nwc", {
       } else if (nwcCommand.method === "lookup_invoice") {
         result = await this.handleLookupInvoice(nwcCommand);
       } else {
-        console.log("### method not supported", nwcCommand.method);
         result = {
           result_type: nwcCommand.method,
           error: { code: "NOT_IMPLEMENTED", message: "Method not supported" },
         } as NWCError;
       }
-      await this.replyNWC(result, event, conn);
+      if (encryption === "nip44_v2") {
+        await this.replyNWC(result, event, conn, encryption);
+      } else {
+        await this.replyNWC(result, event, conn);
+      }
     },
     getConnectionString: function (connection: NWCConnection) {
       const walletPublicKeyHex = connection.walletPublicKey;
@@ -435,7 +606,7 @@ export const useNWCStore = defineStore("nwc", {
       // close and delete all old subscriptions
       this.unsubscribeNWC();
       const nostrStore = useNostrStore();
-      this.ndk = new NDK({
+      this.ndk = createVerifiedNdk({
         explicitRelayUrls: nostrStore.relays,
         signer: walletSigner,
       });
@@ -444,6 +615,7 @@ export const useNWCStore = defineStore("nwc", {
       const nip47InfoEvent = new NDKEvent(this.ndk as NDK);
       nip47InfoEvent.kind = NWCKind.NWCInfo;
       nip47InfoEvent.content = this.supportedMethods.join(" ");
+      nip47InfoEvent.tags = [["encryption", "nip44_v2 nip04"]];
       try {
         // let's fetch the info event from the relay to see if we need to republish it
         // use NWCKind.NWCInfo as an integer here
@@ -464,10 +636,15 @@ export const useNWCStore = defineStore("nwc", {
       }
     },
     listenToNWCCommands: async function () {
-      // if (!this.connections.length) {
-      //   await this.generateNWCConnection()
-      // }
-      await this.generateNWCConnection();
+      if (this.listeningInFlight) {
+        return;
+      }
+      this.listeningInFlight = true;
+      try {
+        await this.generateNWCConnection();
+      } finally {
+        this.listeningInFlight = false;
+      }
       // we only support one connection for now
       const conn = this.connections[0];
 
@@ -480,8 +657,6 @@ export const useNWCStore = defineStore("nwc", {
         "#p": [conn.walletPublicKey],
       } as NDKFilter;
       const sub = this.ndk.subscribe(filter);
-      const nostrStore = useNostrStore();
-      console.log("### subscribing to NWC on relays: ", nostrStore.relays);
       this.subscriptions.push(sub);
 
       sub.on("eose", () =>
@@ -490,54 +665,99 @@ export const useNWCStore = defineStore("nwc", {
       sub.on("close", () => console.log("Subscription closed"));
 
       sub.on("event", async (event) => {
-        // console.log("### event", event)
-        // console.log('### event.kind', event.kind)
-        // console.log('### event.id', event.id)
-        // console.log('### event.author.pubkey', event.author.pubkey)
-        // console.log("### event.tagValue('p')", event.tagValue("p"))
-        // console.log("### event.tagValue('e')", event.tagValue("e"))
-        // console.log("### event.content", event.content)
         if (event.kind != NWCKind.NWCRequest) {
           return; // ignore non-NWC events
         }
         if (!this.nwcEnabled) {
-          console.log("### Received NWC command but NWC is disabled");
           return;
         }
+        // Explicitly verify sender pubkey, target tag, and Schnorr signature client-side
         if (
-          event.created_at <
-          currentUnitTime - NWC_SUBSCRIPTION_WINDOW_SECONDS
+          event.pubkey !== conn.connectionPublicKey ||
+          event.tagValue("p") !== conn.walletPublicKey
+        ) {
+          return;
+        }
+        try {
+          const raw = event.rawEvent();
+          if (!raw.id || !raw.sig || !verifyEvent(raw as any)) {
+            return;
+          }
+        } catch {
+          return;
+        }
+
+        const nowSeconds = Math.floor(Date.now() / 1000);
+        if (
+          !event.created_at ||
+          event.created_at < nowSeconds - NWC_SUBSCRIPTION_WINDOW_SECONDS
         ) {
           return; // ignore events older than 24 hours
         }
 
-        // Initialize processedRequestIds array if not present on connection
-        if (!conn.processedRequestIds) {
-          conn.processedRequestIds = [];
+        // Prune replay-tracking records strictly by the 24-hour window (never evict active entries)
+        if (!conn.processedRequests) {
+          conn.processedRequests = (conn.processedRequestIds ?? []).map(
+            (id) => ({ id, seenAt: nowSeconds })
+          );
+          conn.processedRequestIds = undefined;
         }
+        conn.processedRequests = conn.processedRequests.filter(
+          (entry) => nowSeconds - entry.seenAt <= NWC_SUBSCRIPTION_WINDOW_SECONDS
+        );
 
-        // Check if we have already processed this event ID for this connection
-        if (conn.processedRequestIds.includes(event.id)) {
+        // Synchronous in-flight + persisted replay check before any async decryption
+        if (
+          inFlightNwcEventIds.has(event.id) ||
+          conn.processedRequests.some((entry) => entry.id === event.id)
+        ) {
+          return;
+        }
+        if (conn.processedRequests.length >= NWC_MAX_TRACKED_REQUEST_IDS) {
+          return;
+        }
+        inFlightNwcEventIds.add(event.id);
+
+        // Decrypt and validate payload BEFORE persisting to processedRequests
+        // so unauthenticated/malformed events cannot consume replay-tracking capacity.
+        let decryptedContent: string;
+        let encryption: "nip44_v2" | "nip04" = "nip04";
+        try {
+          const encryptionTag = event.tagValue("encryption");
+          const useNip44 =
+            encryptionTag === "nip44_v2" ||
+            (!event.content.includes("?iv=") && encryptionTag !== "nip04");
+          if (useNip44) {
+            encryption = "nip44_v2";
+            const conversationKey = nip44.v2.utils.getConversationKey(
+              hexToBytes(conn.walletPrivateKey),
+              conn.connectionPublicKey
+            );
+            decryptedContent = nip44.v2.decrypt(event.content, conversationKey);
+          } else {
+            encryption = "nip04";
+            decryptedContent = await nip04.decrypt(
+              conn.walletPrivateKey,
+              conn.connectionPublicKey,
+              event.content
+            );
+          }
+          JSON.parse(decryptedContent);
+        } catch {
+          inFlightNwcEventIds.delete(event.id);
           return;
         }
 
-        // Track the processed request ID
-        conn.processedRequestIds.push(event.id);
-        if (conn.processedRequestIds.length > NWC_MAX_TRACKED_REQUEST_IDS) {
-          conn.processedRequestIds.shift();
-        }
-        // Re-assign to trigger Vue/Pinia LocalStorage watch
-        this.connections = [...this.connections];
+        try {
+          // Track the authenticated processed request ID
+          conn.processedRequests.push({ id: event.id, seenAt: nowSeconds });
+          // Re-assign to trigger Vue/Pinia LocalStorage watch
+          this.connections = [...this.connections];
 
-        console.log("### NWC request!");
-        console.log("### event", event);
-        const decryptedContent = await nip04.decrypt(
-          conn.connectionSecret,
-          conn.walletPublicKey,
-          event.content
-        );
-        // console.log("### decryptedContent", decryptedContent)
-        await this.parseNWCCommand(decryptedContent, event, conn);
+          await this.parseNWCCommand(decryptedContent, event, conn, encryption);
+        } finally {
+          inFlightNwcEventIds.delete(event.id);
+        }
       });
     },
     unsubscribeNWC: function () {
@@ -546,6 +766,18 @@ export const useNWCStore = defineStore("nwc", {
         sub.stop();
       }
       this.subscriptions = [];
+    },
+    resetNWCConnection: async function () {
+      this.unsubscribeNWC();
+      this.connections = [];
+      this.showNWCDialog = false;
+      this.showNWCData = {
+        connection: {} as NWCConnection,
+        connectionString: "",
+      };
+      if (this.nwcEnabled) {
+        await this.listenToNWCCommands();
+      }
     },
   },
 });

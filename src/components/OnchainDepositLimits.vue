@@ -10,7 +10,7 @@
 <script lang="ts">
 import { defineComponent } from "vue";
 import { mapState } from "pinia";
-import { Info as InfoIcon } from "lucide-vue-next";
+import { Info as InfoIcon } from "@lucide/vue";
 import { useMintsStore } from "src/stores/mints";
 import { PaymentMethod } from "src/stores/walletTypes";
 import { mintPaymentMethodLimits } from "src/js/mint-payment-methods";

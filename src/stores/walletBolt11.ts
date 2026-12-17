@@ -132,7 +132,7 @@ export async function mintBolt11(
     ) {
       this.syncPaymentHistoryCache?.();
     }
-    console.log("### mintBolt11(): mintQuote", mintQuote);
+    console.log("### mintBolt11(): mintQuote state", mintQuote.state);
     switch (mintQuote.state) {
       case MintQuoteState.PAID:
         break;
@@ -406,6 +406,7 @@ export async function handleBolt11InvoiceBolt11(this: any) {
     expireDate: "",
     expired: false,
   };
+  let expirySeconds = 3600; // BOLT11 default expiry is 3600s when omitted
   _.each(invoice.sections, (tag: any) => {
     if (_.isObject(tag) && _.has(tag, "name")) {
       if (tag.name === "amount") {
@@ -419,17 +420,18 @@ export async function handleBolt11InvoiceBolt11(this: any) {
       } else if (tag.name === "timestamp") {
         cleanInvoice.timestamp = tag.value;
       } else if (tag.name === "expiry") {
-        const expireDate = new Date(
-          (cleanInvoice.timestamp + tag.value) * 1000
-        );
-        cleanInvoice.expireDate = date.formatDate(
-          expireDate,
-          "YYYY-MM-DDTHH:mm:ss.SSSZ"
-        );
-        cleanInvoice.expired = false; // TODO
+        expirySeconds = Number(tag.value) || 3600;
       }
     }
   });
+  if (cleanInvoice.timestamp > 0) {
+    const expireDate = new Date((cleanInvoice.timestamp + expirySeconds) * 1000);
+    cleanInvoice.expireDate = date.formatDate(
+      expireDate,
+      "YYYY-MM-DDTHH:mm:ss.SSSZ"
+    );
+    cleanInvoice.expired = Date.now() > expireDate.getTime();
+  }
 
   const mintResult = await ensurePaymentMethodMintActive(
     mintStore.mints,
