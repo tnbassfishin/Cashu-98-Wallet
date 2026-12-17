@@ -486,7 +486,6 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
       options?: { direction?: PaymentDirection }
     ) {
       assertVaultUnlockedForHistoryWrite();
-      markVaultEnvelopeDirty();
       // Read inside the transaction so an update that overlaps
       // removePaymentByQuote cannot write back a quote row it just deleted.
       const updated = await cashuDb.transaction(
@@ -503,6 +502,7 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
             ? allPayments.filter((p) => p.direction === options.direction)
             : allPayments;
           if (payments.length === 0) return false;
+          markVaultEnvelopeDirty();
           for (const payment of payments) {
             const { mintQuote, meltQuote, ...paymentUpdates } = updates;
             await cashuDb.paymentHistory.update(payment.id, paymentUpdates);
@@ -538,7 +538,6 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
       options?: { direction?: PaymentDirection }
     ) {
       assertVaultUnlockedForHistoryWrite();
-      markVaultEnvelopeDirty();
       const removed = await cashuDb.transaction(
         "rw",
         [
@@ -556,6 +555,7 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
             ? allRows.filter((r) => r.direction === options.direction)
             : allRows;
           if (rows.length === 0) return false;
+          markVaultEnvelopeDirty();
           await cashuDb.paymentHistory.bulkDelete(rows.map((row) => row.id));
           // Every row with this `quote` is gone, so only a `parentQuote`
           // reference can remain.
@@ -582,13 +582,13 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
       updates?: { amount?: number; mintQuote?: any; meltQuote?: any }
     ) {
       assertVaultUnlockedForHistoryWrite();
-      markVaultEnvelopeDirty();
       const rows = await cashuDb.paymentHistory
         .where("quote")
         .equals(quote)
         .toArray();
       const row = rows.find((payment) => !payment.parentQuote) || rows[0];
       if (!row) return;
+      markVaultEnvelopeDirty();
       const paidDate = currentDateStr();
       await cashuDb.transaction(
         "rw",
@@ -675,8 +675,8 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
       keepQuotes: Iterable<string> = []
     ) {
       assertVaultUnlockedForHistoryWrite();
-      markVaultEnvelopeDirty();
       const keep = new Set(keepQuotes);
+      let mutated = false;
       await cashuDb.transaction(
         "rw",
         [
@@ -723,7 +723,11 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
             Math.max(0, paid.length - maxHistory)
           );
           const deleteIds = new Set(deleteRows.map((row) => row.id));
-          await cashuDb.paymentHistory.bulkDelete([...deleteIds]);
+          if (deleteIds.size > 0) {
+            markVaultEnvelopeDirty();
+            mutated = true;
+            await cashuDb.paymentHistory.bulkDelete([...deleteIds]);
+          }
           const settled = new Set<string>();
           for (const payment of payments) {
             const target = deleteIds.has(payment.id) ? settled : keep;
@@ -753,19 +757,32 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
               await cashuDb.proofs.where("quote").anyOf(candidates).toArray()
             ).map((proof) => proof.quote)
           );
-          await cashuDb.mintQuotes.bulkDelete(
-            mintQuotes
-              .map((quote) => quote.quote)
-              .filter((id) => !reservedFor.has(id))
-          );
-          await cashuDb.meltQuotes.bulkDelete(
-            meltQuotes
-              .map((quote) => quote.quote)
-              .filter((id) => !reservedFor.has(id))
-          );
+          const mintQuoteIdsToDelete = mintQuotes
+            .map((quote) => quote.quote)
+            .filter((id) => !reservedFor.has(id));
+          const meltQuoteIdsToDelete = meltQuotes
+            .map((quote) => quote.quote)
+            .filter((id) => !reservedFor.has(id));
+          if (
+            mintQuoteIdsToDelete.length > 0 ||
+            meltQuoteIdsToDelete.length > 0
+          ) {
+            if (!mutated) {
+              markVaultEnvelopeDirty();
+              mutated = true;
+            }
+            if (mintQuoteIdsToDelete.length > 0) {
+              await cashuDb.mintQuotes.bulkDelete(mintQuoteIdsToDelete);
+            }
+            if (meltQuoteIdsToDelete.length > 0) {
+              await cashuDb.meltQuotes.bulkDelete(meltQuoteIdsToDelete);
+            }
+          }
         }
       );
-      await this.refreshFromDexie();
+      if (mutated) {
+        await this.refreshFromDexie();
+      }
     },
     async migrateLegacyInvoiceHistoryFromLocalStorage() {
       assertVaultUnlockedForHistoryWrite();

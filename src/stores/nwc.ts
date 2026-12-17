@@ -509,7 +509,11 @@ export const useNWCStore = defineStore("nwc", {
             const maxAllowed = Math.max(0, liveAllowanceLeft - userReduction);
             nextAllowance = Math.min(maxAllowed, current + refundAmount);
           } else {
-            nextAllowance = Math.min(liveAllowanceLeft, current + refundAmount);
+            const userIncrease = current - expectedAfterReserve;
+            nextAllowance = Math.min(
+              liveAllowanceLeft + userIncrease,
+              current + refundAmount
+            );
           }
           if (nextAllowance === current) return;
           liveConn.allowanceLeft = nextAllowance;

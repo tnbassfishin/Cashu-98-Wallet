@@ -1282,13 +1282,18 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
             ? "Bolt12 Subpayment"
             : "On-chain Subpayment";
 
-        if (entry.invoice.status === "paid") {
+        const latestInvoice =
+          walletStore.invoiceHistory.find(
+            (item: any) => item.quote === entry.invoice.quote
+          ) ?? entry.invoice;
+
+        if (latestInvoice.status === "paid") {
           await walletStore.addPaymentHistory({
-            ...entry.invoice,
+            ...latestInvoice,
             id: createSubpaymentHistoryQuote(),
             amount: entry.mintAmount,
-            quote: entry.invoice.quote,
-            parentQuote: entry.invoice.quote,
+            quote: latestInvoice.quote,
+            parentQuote: latestInvoice.quote,
             date: paidAt,
             paidDate: paidAt,
             status: "paid",
@@ -1297,7 +1302,7 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
             type: subpaymentType,
           });
         } else {
-          await walletStore.setInvoicePaid(entry.invoice.quote, {
+          await walletStore.setInvoicePaid(latestInvoice.quote, {
             amount: entry.mintAmount,
             mintQuote: quote,
           });

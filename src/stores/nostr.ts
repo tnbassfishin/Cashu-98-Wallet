@@ -310,16 +310,20 @@ export const useNostrStore = defineStore("nostr", {
         } catch {}
         return;
       }
-      markVaultEnvelopeDirty();
-      this.nip46Token = normalizedBunkerToken;
+      if (this.nip46Token !== normalizedBunkerToken) {
+        markVaultEnvelopeDirty();
+        this.nip46Token = normalizedBunkerToken;
+      }
       this.signerType = SignerType.NIP46;
       this.setSigner(signer);
       alert("You are now logged in as " + loggedinUser.npub);
       this.setPubkey(loggedinUser.pubkey);
     },
     resetNip46Signer: async function () {
-      markVaultEnvelopeDirty();
-      this.nip46Token = "";
+      if (this.nip46Token) {
+        markVaultEnvelopeDirty();
+        this.nip46Token = "";
+      }
       await this.initWalletSeedPrivateKeySigner();
     },
     initPrivateKeySigner: async function (nsec?: string) {
@@ -379,8 +383,11 @@ export const useNostrStore = defineStore("nostr", {
       if (isVaultLockedState()) {
         return;
       }
-      markVaultEnvelopeDirty();
-      this.privateKeySignerPrivateKey = bytesToHex(privateKeyBytes);
+      const normalizedKey = bytesToHex(privateKeyBytes);
+      if (this.privateKeySignerPrivateKey !== normalizedKey) {
+        markVaultEnvelopeDirty();
+        this.privateKeySignerPrivateKey = normalizedKey;
+      }
       this.privateKeySigner = new NDKPrivateKeySigner(
         this.privateKeySignerPrivateKey
       );
@@ -390,8 +397,10 @@ export const useNostrStore = defineStore("nostr", {
       this.setPubkey(publicKeyHex);
     },
     resetPrivateKeySigner: async function () {
-      markVaultEnvelopeDirty();
-      this.privateKeySignerPrivateKey = "";
+      if (this.privateKeySignerPrivateKey) {
+        markVaultEnvelopeDirty();
+        this.privateKeySignerPrivateKey = "";
+      }
       await this.initWalletSeedPrivateKeySigner();
     },
     walletSeedGenerateKeyPair: async function () {

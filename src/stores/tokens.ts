@@ -129,7 +129,6 @@ export const useTokensStore = defineStore("tokens", {
       changes: Partial<HistoryToken>
     ): Promise<HistoryToken | undefined> {
       assertVaultUnlockedForTokenWrite();
-      markVaultEnvelopeDirty();
       const cached = this.historyTokens.find((t) => t.id === id);
       if (!cached) return undefined;
       const expectedToken = cached.token;
@@ -141,6 +140,7 @@ export const useTokensStore = defineStore("tokens", {
           async () => {
             const stored = await cashuDb.ecashHistory.get(id);
             if (!stored || stored.token !== expectedToken) return false;
+            markVaultEnvelopeDirty();
             await cashuDb.ecashHistory.put(
               toStorable({ ...stored, ...changes })
             );
@@ -346,7 +346,6 @@ export const useTokensStore = defineStore("tokens", {
       unspent: { amount: number; token: string }
     ): Promise<HistoryToken | undefined> {
       assertVaultUnlockedForTokenWrite();
-      markVaultEnvelopeDirty();
       const original = this.historyTokens.find((t) => t.token === tokenToSplit);
       if (!original) return undefined;
       const id = original.id;
@@ -363,6 +362,7 @@ export const useTokensStore = defineStore("tokens", {
             const stored: HistoryToken | undefined =
               await cashuDb.ecashHistory.get(id);
             if (!stored || stored.token !== tokenToSplit) return undefined;
+            markVaultEnvelopeDirty();
             // The sign tells whether the entry is incoming or outgoing.
             const sign = Math.sign(stored.amount);
             const spentPart = {
@@ -403,9 +403,9 @@ export const useTokensStore = defineStore("tokens", {
     },
     async deleteToken(token: string) {
       assertVaultUnlockedForTokenWrite();
-      markVaultEnvelopeDirty();
       const index = this.historyTokens.findIndex((t) => t.token === token);
       if (index >= 0) {
+        markVaultEnvelopeDirty();
         const id = this.historyTokens[index].id;
         // Remove the entry from the cache only once the delete has committed:
         // the transaction worker drops tokens that are missing from the cache.
@@ -424,13 +424,13 @@ export const useTokensStore = defineStore("tokens", {
     },
     async redactOldPaidTokens(maxHistory = 200) {
       assertVaultUnlockedForTokenWrite();
-      markVaultEnvelopeDirty();
       const paidTokens = this.historyTokens
         .filter((t) => t.status == "paid")
         .sort((a, b) => {
           return new Date(a.date).getTime() - new Date(b.date).getTime();
         });
       if (paidTokens.length <= maxHistory) return;
+      markVaultEnvelopeDirty();
       const redactTokens = paidTokens.slice(0, paidTokens.length - maxHistory);
       const redactIds = new Set(redactTokens.map((token) => token.id));
       this.historyTokens

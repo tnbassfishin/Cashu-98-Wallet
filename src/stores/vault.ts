@@ -1706,12 +1706,12 @@ export const useVaultStore = defineStore("vault", {
             return;
           }
           committedEnable = true;
+          this.registerLifecycleHooks();
           try {
             if (useWalletStore().mnemonic) {
               void useNostrStore().initSigner();
             }
           } catch {}
-          this.registerLifecycleHooks();
         } finally {
           if (persistedNewEnvelope && !committedEnable && !this.enabled) {
             await clearPersistedVaultEnvelopes();
@@ -2139,12 +2139,12 @@ export const useVaultStore = defineStore("vault", {
           lastObservedProtectedSecretsFingerprint = fingerprintProtectedSecrets(
             collectLiveLocalStorageSecrets(true)
           );
+          this.registerLifecycleHooks();
           try {
             if (useWalletStore().mnemonic) {
               void useNostrStore().initSigner();
             }
           } catch {}
-          this.registerLifecycleHooks();
         } finally {
           if (!unlockedSuccessfully) {
             await releaseUnlockedSessionLock();
