@@ -14,6 +14,92 @@ import {
 import { getDecodedTokenBinary, getEncodedToken } from "@cashu/cashu-ts";
 import { useSwapStore } from "./swap";
 
+export const MAX_NFC_TOKEN_BYTES = 256 * 1024;
+
+export function extractCashuTokenFromNdefMessage(message: {
+  records?: Array<{
+    recordType?: string;
+    mediaType?: string;
+    data?: ArrayBufferView | ArrayBuffer;
+  }>;
+}): string {
+  if (
+    !message ||
+    !Array.isArray(message.records) ||
+    message.records.length === 0
+  ) {
+    throw new Error("Empty NFC message");
+  }
+  const record = message.records[0];
+  if (!record || !record.data) {
+    throw new Error("Empty NFC record");
+  }
+  const byteLength = record.data.byteLength;
+  if (
+    typeof byteLength !== "number" ||
+    byteLength <= 0 ||
+    byteLength > MAX_NFC_TOKEN_BYTES
+  ) {
+    throw new Error("NFC payload size is invalid or exceeds limit");
+  }
+  const recordType = record.recordType;
+  let tokenStr = "";
+  switch (recordType) {
+    case "text": {
+      const text = new TextDecoder().decode(record.data).trim();
+      if (!text.startsWith("cashu")) {
+        throw new Error("text does not contain a cashu token");
+      }
+      tokenStr = text;
+      break;
+    }
+    case "url": {
+      const url = new TextDecoder().decode(record.data);
+      const i = url.indexOf("#token=cashu");
+      if (i === -1) {
+        throw new Error("URL does not contain a cashu token");
+      }
+      tokenStr = url
+        .substring(i + 7)
+        .split(/[&#\s]/)[0]
+        .trim();
+      if (!tokenStr.startsWith("cashu")) {
+        throw new Error("URL does not contain a valid cashu token");
+      }
+      break;
+    }
+    case "mime": {
+      if (record.mediaType !== "application/octet-stream") {
+        throw new Error("binary data expected");
+      }
+      const data =
+        record.data instanceof ArrayBuffer
+          ? new Uint8Array(record.data)
+          : new Uint8Array(
+              record.data.buffer,
+              record.data.byteOffset,
+              record.data.byteLength
+            );
+      if (data.length < 4) {
+        throw new Error("binary data does not contain a cashu token");
+      }
+      const prefix = String.fromCharCode(...data.slice(0, 4));
+      if (prefix !== "craw") {
+        throw new Error("binary data does not contain a cashu token");
+      }
+      const decoded = getDecodedTokenBinary(data);
+      tokenStr = getEncodedToken(decoded);
+      break;
+    }
+    default:
+      throw new Error(`unsupported recordType ${recordType}`);
+  }
+  if (!tokenStr || !token.decodeMeta(tokenStr)) {
+    throw new Error("NFC record does not contain a valid cashu token");
+  }
+  return tokenStr;
+}
+
 export const useReceiveTokensStore = defineStore("receiveTokensStore", {
   state: () => ({
     showReceiveTokens: false,
@@ -154,51 +240,7 @@ export const useReceiveTokensStore = defineStore("receiveTokensStore", {
                 "reading",
                 ({ message, serialNumber }) => {
                   try {
-                    const record = message.records[0];
-                    const recordType = record.recordType;
-                    let tokenStr = "";
-                    switch (recordType) {
-                      case "text": {
-                        const text = new TextDecoder().decode(record.data);
-                        if (!text.startsWith("cashu")) {
-                          throw new Error(
-                            "text does not contain a cashu token"
-                          );
-                        }
-                        tokenStr = text;
-                        break;
-                      }
-                      case "url": {
-                        const url = new TextDecoder().decode(record.data);
-                        const i = url.indexOf("#token=cashu");
-                        if (i === -1) {
-                          throw new Error("URL does not contain a cashu token");
-                        }
-                        tokenStr = url.substring(i + 7);
-                        break;
-                      }
-                      case "mime": {
-                        if (record.mediaType !== "application/octet-stream") {
-                          throw new Error("binary data expected");
-                        }
-                        const data = new Uint8Array(
-                          record.data.buffer,
-                          record.data.byteOffset,
-                          record.data.byteLength
-                        );
-                        const prefix = String.fromCharCode(...data.slice(0, 4));
-                        if (prefix !== "craw") {
-                          throw new Error(
-                            "binary data does not contain a cashu token"
-                          );
-                        }
-                        const token = getDecodedTokenBinary(data);
-                        tokenStr = getEncodedToken(token);
-                        break;
-                      }
-                      default:
-                        throw new Error(`unsupported recordType ${recordType}`);
-                    }
+                    const tokenStr = extractCashuTokenFromNdefMessage(message);
                     const historyToken =
                       tokenStore.tokenAlreadyInHistory(tokenStr);
                     if (!historyToken || historyToken.status === "pending") {

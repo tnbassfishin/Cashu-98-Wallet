@@ -23,6 +23,7 @@ import { defineComponent } from "vue";
 import MintRatingsComponent from "src/components/MintRatingsComponent.vue";
 import { useMintRecommendationsStore } from "src/stores/mintRecommendations";
 import { useMintsStore } from "src/stores/mints";
+import { assertSafeHttpsUrl } from "src/js/url-validation";
 
 export default defineComponent({
   name: "MintRatingsPage",
@@ -63,8 +64,20 @@ export default defineComponent({
   },
   created() {
     // Get data from route query params
-    if (this.$route.query.mintUrl) {
-      this.mintUrl = this.$route.query.mintUrl as string;
+    const rawMintUrl = Array.isArray(this.$route.query.mintUrl)
+      ? this.$route.query.mintUrl[0]
+      : this.$route.query.mintUrl;
+    if (typeof rawMintUrl === "string" && rawMintUrl.trim()) {
+      try {
+        this.mintUrl = assertSafeHttpsUrl(rawMintUrl, {
+          disallowPrivateHosts: true,
+        })
+          .toString()
+          .replace(/\/+$/, "");
+      } catch {
+        this.$router.push("/");
+        return;
+      }
       this.allowCreateReview = this.$route.query.allowCreateReview !== "false";
 
       // Load mint info from store

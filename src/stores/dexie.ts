@@ -99,28 +99,55 @@ export const useDexieStore = defineStore("dexie", {
         this.migratedToDexie = true;
         return;
       }
-      parsedProofs = JSON.parse(proofs) as WalletProof[];
+      try {
+        const parsed = JSON.parse(proofs);
+        if (!Array.isArray(parsed)) {
+          console.error(
+            "Invalid cashu.proofs payload in localStorage; aborting Dexie migration without deleting source data"
+          );
+          return;
+        }
+        parsedProofs = parsed as WalletProof[];
+      } catch (e) {
+        console.error(
+          "Failed to parse cashu.proofs from localStorage; aborting Dexie migration without deleting source data",
+          e
+        );
+        return;
+      }
       if (!parsedProofs.length) {
         console.log("No proofs to migrate");
         this.migratedToDexie = true;
+        localStorage.removeItem("cashu.proofs");
         return;
       }
-      // start migration (do not silently dump unencrypted wallet secrets to Downloads)
-      parsedProofs.forEach((proof) => {
-        cashuDb.proofs.add(proof);
-      });
+      // Atomically persist all proofs to IndexedDB before clearing localStorage
+      // (do not silently dump unencrypted wallet secrets to Downloads)
+      try {
+        await cashuDb.transaction("rw", cashuDb.proofs, async () => {
+          await cashuDb.proofs.bulkPut(parsedProofs);
+        });
+      } catch (e) {
+        console.error(
+          "Failed to commit proofs to Dexie; preserving localStorage backup",
+          e
+        );
+        throw e;
+      }
+      const [countAfter, proofsAfter] = await Promise.all([
+        cashuDb.proofs.count(),
+        proofsStore.getProofs(),
+      ]);
       console.log(
-        `Migrated ${cashuDb.proofs.count()} proofs. Before: ${
-          parsedProofs.length
-        } proofs, After: ${(await proofsStore.getProofs()).length} proofs`
+        `Migrated ${countAfter} proofs. Before: ${parsedProofs.length} proofs, After: ${proofsAfter.length} proofs`
       );
       console.log(
         `Proofs sum before: ${proofsStore.sumProofs(
           parsedProofs
-        )}, after: ${proofsStore.sumProofs(await proofsStore.getProofs())}`
+        )}, after: ${proofsStore.sumProofs(proofsAfter)}`
       );
       this.migratedToDexie = true;
-      // remove proofs from localstorage
+      // remove proofs from localstorage only after atomic IndexedDB commit
       localStorage.removeItem("cashu.proofs");
     },
     deleteAllTables: async function () {

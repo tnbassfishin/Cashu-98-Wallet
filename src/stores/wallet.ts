@@ -477,6 +477,14 @@ export const useWalletStore = defineStore("wallet", {
       this.keysetCounters = [];
       this.sharedCounterSource = null; // force re-creation on next wallet init
       this.mnemonic = generateMnemonic(wordlist);
+      // Clear cached seed-derived backup keys so future backups use the new seed
+      import("./nostrMintBackup")
+        .then(({ useNostrMintBackupStore }) => {
+          try {
+            useNostrMintBackupStore().clearBackupKeys();
+          } catch {}
+        })
+        .catch(() => {});
     },
     retryOnceOnRecoverableError: async function <T>(
       keysetId: string,

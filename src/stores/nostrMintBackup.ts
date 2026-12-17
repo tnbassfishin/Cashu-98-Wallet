@@ -8,7 +8,10 @@ import {
   deriveDomainSeparatedSecp256k1Key,
   isValidSecp256k1PrivateKey,
 } from "src/js/crypto-utils";
-import { assertSafeHttpsUrl } from "src/js/url-validation";
+import {
+  assertSafeHttpsUrl,
+  filterSafeWssRelayUrls,
+} from "src/js/url-validation";
 import {
   createVerifiedNdk,
   verifyNdkEventSignature,
@@ -102,9 +105,18 @@ export const useNostrMintBackupStore = defineStore("nostrMintBackup", {
   },
 
   actions: {
+    clearBackupKeys(): void {
+      this.mintBackupPrivateKey = "";
+      this.mintBackupPublicKey = "";
+    },
+
     // Initialize backup keys from wallet seed
     async initializeBackupKeys(): Promise<void> {
       const walletStore = useWalletStore();
+      if (!walletStore.mnemonic) {
+        this.clearBackupKeys();
+        throw new Error("Wallet mnemonic not initialized");
+      }
       // Derive a deterministic private key from wallet seed for mint backup
       const { privateKeyHex, publicKeyHex } =
         await this.initializeBackupKeysFromMnemonic(walletStore.mnemonic);
@@ -173,20 +185,23 @@ export const useNostrMintBackupStore = defineStore("nostrMintBackup", {
 
       this.backupInProgress = true;
 
+      let ndk: NDK | null = null;
       try {
-        // Initialize keys if not already done
-        if (!this.mintBackupPrivateKey) {
-          await this.initializeBackupKeys();
-        }
+        // Always derive from the current wallet mnemonic so seed rotations never reuse a stale key
+        await this.initializeBackupKeys();
 
         const settingsStore = useSettingsStore();
+        const nostrStore = useNostrStore();
         const mintsStore = useMintsStore();
 
+        const relayUrls = filterSafeWssRelayUrls(
+          nostrStore.relays?.length
+            ? nostrStore.relays
+            : settingsStore.defaultNostrRelays
+        );
+
         // Check if relays are configured
-        if (
-          !settingsStore.defaultNostrRelays ||
-          settingsStore.defaultNostrRelays.length === 0
-        ) {
+        if (relayUrls.length === 0) {
           const errorMsg = "No Nostr relays configured";
           console.error(errorMsg);
           if (verbose) {
@@ -219,8 +234,8 @@ export const useNostrMintBackupStore = defineStore("nostrMintBackup", {
         );
 
         // Create NDK instance with strict signature verification
-        const ndk = createVerifiedNdk({
-          explicitRelayUrls: settingsStore.defaultNostrRelays,
+        ndk = createVerifiedNdk({
+          explicitRelayUrls: relayUrls,
           signer: new NDKPrivateKeySigner(this.mintBackupPrivateKey),
         });
 
@@ -258,6 +273,11 @@ export const useNostrMintBackupStore = defineStore("nostrMintBackup", {
         }
         throw error;
       } finally {
+        try {
+          for (const relay of ndk?.pool?.relays?.values() ?? []) {
+            relay.disconnect();
+          }
+        } catch {}
         this.backupInProgress = false;
       }
     },
@@ -267,8 +287,15 @@ export const useNostrMintBackupStore = defineStore("nostrMintBackup", {
       this.searchInProgress = true;
       this.discoveredMints = [];
 
+      let ndk: NDK | null = null;
       try {
         const settingsStore = useSettingsStore();
+        const nostrStore = useNostrStore();
+        const relayUrls = filterSafeWssRelayUrls(
+          nostrStore.relays?.length
+            ? nostrStore.relays
+            : settingsStore.defaultNostrRelays
+        );
 
         // Derive v2 (HKDF) and legacy v1 keys so older backups remain recoverable
         const v2Keys = await this.initializeBackupKeysFromMnemonic(mnemonic);
@@ -279,8 +306,8 @@ export const useNostrMintBackupStore = defineStore("nostrMintBackup", {
         ]);
 
         // Create read-only NDK instance with strict signature verification
-        const ndk = createVerifiedNdk({
-          explicitRelayUrls: settingsStore.defaultNostrRelays,
+        ndk = createVerifiedNdk({
+          explicitRelayUrls: relayUrls,
         });
 
         await ndk.connect();
@@ -384,6 +411,11 @@ export const useNostrMintBackupStore = defineStore("nostrMintBackup", {
         );
         throw error;
       } finally {
+        try {
+          for (const relay of ndk?.pool?.relays?.values() ?? []) {
+            relay.disconnect();
+          }
+        } catch {}
         this.searchInProgress = false;
       }
     },

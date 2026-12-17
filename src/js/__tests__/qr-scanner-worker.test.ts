@@ -22,16 +22,17 @@ afterEach(() => {
 });
 
 it("takes the local WASM URL from configuration rather than its script URL", async () => {
+  const localWasmUrl = `${self.location.origin}/assets/reader.wasm`;
   await send({
     type: "configure",
     options: {
-      wasmUrl: "https://wallet.example/assets/reader.wasm",
+      wasmUrl: localWasmUrl,
       tryInvert: false,
     },
   });
   const config = vi.mocked(prepareZXingModule).mock.calls[0][0]!;
   expect(config.overrides!.locateFile!("zxing_reader.wasm", "")).toBe(
-    "https://wallet.example/assets/reader.wasm"
+    localWasmUrl
   );
   await send({ type: "configure", options: { tryInvert: true } });
   expect(prepareZXingModule).toHaveBeenCalledTimes(1);
@@ -51,5 +52,19 @@ it("refuses to decode without local configuration instead of using the default C
   expect(post).toHaveBeenLastCalledWith({
     type: "error",
     message: "Missing local QR decoder configuration",
+  });
+});
+
+it("rejects cross-origin WASM URLs in configuration", async () => {
+  await send({
+    type: "configure",
+    options: {
+      wasmUrl: "https://attacker.example/evil.wasm",
+    },
+  });
+  expect(prepareZXingModule).not.toHaveBeenCalled();
+  expect(post).toHaveBeenLastCalledWith({
+    type: "error",
+    message: "Cross-origin WASM URL rejected",
   });
 });

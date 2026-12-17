@@ -9,8 +9,8 @@
         <div class="mint-header q-pa-md">
           <q-avatar size="56px" class="q-mb-sm">
             <img
-              v-if="mintInfo?.icon_url"
-              :src="mintInfo.icon_url"
+              v-if="safeMintIconUrl"
+              :src="safeMintIconUrl"
               alt="Mint Profile"
             />
             <q-icon v-else name="account_balance" size="36px" color="grey-7" />
@@ -338,6 +338,7 @@ import NDK from "@nostr-dev-kit/ndk";
 import { nip19 } from "nostr-tools";
 import { useMintRecommendationsStore } from "src/stores/mintRecommendations";
 import { useNostrUserStore } from "src/stores/nostrUser";
+import { safeHttpsImageUrl } from "src/js/url-validation";
 
 export default defineComponent({
   name: "MintRatingsComponent",
@@ -449,7 +450,9 @@ export default defineComponent({
           (user.profile as any)?.display_name ||
           "";
         const picture =
-          (user.profile as any)?.image || (user.profile as any)?.picture || "";
+          safeHttpsImageUrl(
+            (user.profile as any)?.image || (user.profile as any)?.picture
+          ) || "";
         this.profiles = { ...this.profiles, [pk]: { name, picture } };
       } catch (error) {
         console.warn(`Failed to fetch profile for ${pk}:`, error);
@@ -511,6 +514,9 @@ export default defineComponent({
     };
   },
   computed: {
+    safeMintIconUrl(): string {
+      return safeHttpsImageUrl((this.mintInfo as any)?.icon_url) || "";
+    },
     myPubkey(): string {
       try {
         const nostr = useNostrStore();

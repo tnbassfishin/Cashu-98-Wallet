@@ -99,7 +99,18 @@
                       </div>
                     </div>
                   </div>
-                  <div class="col-auto">
+                  <div class="col-auto row items-center no-wrap q-gutter-xs">
+                    <q-btn
+                      v-if="!hasHttpInfo(rec.url)"
+                      dense
+                      round
+                      flat
+                      icon="info_outline"
+                      @click="fetchSingleMintInfo(rec.url)"
+                      :disable="isFetchingMintInfo(rec.url)"
+                    >
+                      <q-tooltip>Load live mint info</q-tooltip>
+                    </q-btn>
                     <q-btn
                       dense
                       round
@@ -122,12 +133,12 @@
 </template>
 
 <script lang="ts">
-import { defineComponent, ref, computed, watch, onMounted } from "vue";
+import { defineComponent, ref, computed, onMounted } from "vue";
 import { useRouter } from "vue-router";
 import { useMintRecommendationsStore } from "src/stores/mintRecommendations";
-import { useMintsStore, MintClass } from "src/stores/mints";
+import { useMintsStore } from "src/stores/mints";
 import MintInfoContainer from "./MintInfoContainer.vue";
-import { notifyError, notifySuccess } from "src/js/notify";
+import { safeHttpsImageUrl } from "src/js/url-validation";
 
 export default defineComponent({
   name: "MintDiscovery",
@@ -165,34 +176,31 @@ export default defineComponent({
 
     // Use store-managed HTTP info (Dexie + in-memory), persist only error in localStorage
     const fetchingMintInfo = ref(new Set<string>());
-    const getRec = (url: string) =>
-      recommendations.value.find((r) => r.url === url);
+    const hasHttpInfo = (url: string) => recsStore.hasHttpInfo(url);
     const getMintIconUrlUrl = (url: string) =>
-      recsStore.getHttpInfoForUrl(url)?.icon_url || null;
+      safeHttpsImageUrl(recsStore.getHttpInfoForUrl(url)?.icon_url) || null;
     const getMintDisplayName = (url: string) =>
       recsStore.getHttpInfoForUrl(url)?.name || url.replace(/^https?:\/\//, "");
-    const isFetchingMintInfo = (url: string) => {
-      const rec = getRec(url);
-      return rec
-        ? !recsStore.hasHttpInfo(url) && !rec.error
-        : fetchingMintInfo.value.has(url);
-    };
+    const isFetchingMintInfo = (url: string) => fetchingMintInfo.value.has(url);
 
-    const fetchMintInfoForDiscovered = async () => {
-      const targets = discoverList.value
-        .filter((rec) => !fetchingMintInfo.value.has(rec.url))
-        .map((rec) => rec.url);
-      targets.forEach((u) => fetchingMintInfo.value.add(u));
-      await recsStore.scheduleHttpInfoFetches(
-        targets,
-        10,
-        100,
-        (defineComponent as any).props?.infoTimeoutMs?.default ?? 5000
-      );
+    // Only probe an untrusted discovered mint's /v1/info endpoint when the user
+    // explicitly requests it (avoid zero-click IP leaks / outbound probing).
+    const fetchSingleMintInfo = async (url: string) => {
+      if (fetchingMintInfo.value.has(url)) return;
+      fetchingMintInfo.value = new Set(fetchingMintInfo.value).add(url);
+      try {
+        await recsStore.scheduleHttpInfoFetches(
+          [url],
+          1,
+          0,
+          props.infoTimeoutMs
+        );
+      } finally {
+        const next = new Set(fetchingMintInfo.value);
+        next.delete(url);
+        fetchingMintInfo.value = next;
+      }
     };
-    watch(discoverList, () => fetchMintInfoForDiscovered(), {
-      immediate: true,
-    });
 
     const discover = async () => {
       discovering.value = true;
@@ -239,7 +247,9 @@ export default defineComponent({
       avgFor: (url: string) => recsStore.getAverageForUrl(url),
       countFor: (url: string) => recsStore.getCountForUrl(url),
       getMintIconUrlUrl,
+      hasHttpInfo,
       isFetchingMintInfo,
+      fetchSingleMintInfo,
       getMintDisplayName,
       isExistingMint,
       addDiscovered,

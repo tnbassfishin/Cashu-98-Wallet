@@ -78,4 +78,6 @@ jobs:
           cache: npm
 
       - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high
+        run: |
+          npm audit --omit=dev --audit-level=moderate
+          npm audit --prefix src-pwa --omit=dev --audit-level=moderate

@@ -7,8 +7,8 @@
           <div class="mint-header q-pa-md">
             <q-avatar size="56px" class="q-mb-sm">
               <img
-                v-if="mintInfo?.icon_url"
-                :src="mintInfo.icon_url"
+                v-if="safeMintIconUrl"
+                :src="safeMintIconUrl"
                 alt="Mint Profile"
               />
               <q-icon
@@ -132,6 +132,8 @@ import { notifyError, notifySuccess } from "src/js/notify";
 import { nip19 } from "nostr-tools";
 import { useMintRecommendationsStore } from "src/stores/mintRecommendations";
 import { useMintsStore } from "src/stores/mints";
+import { verifyNdkEventSignature } from "src/js/nostr-utils";
+import { assertSafeHttpsUrl, safeHttpsImageUrl } from "src/js/url-validation";
 
 export default defineComponent({
   name: "CreateMintReviewPage",
@@ -166,6 +168,10 @@ export default defineComponent({
       if (!v) return "";
       return `${v.slice(0, 12)}…${v.slice(-6)}`;
     });
+
+    const safeMintIconUrl = computed(
+      () => safeHttpsImageUrl(mintInfo.value?.icon_url) || ""
+    );
 
     const canPublish = computed(
       () => rating.value >= 1 && rating.value <= 5 && !!mintUrl.value
@@ -243,6 +249,13 @@ export default defineComponent({
         const events = await ndk.fetchEvents(filter);
         let latest: any = null;
         for (const ev of events) {
+          if (
+            ev.kind !== 38000 ||
+            ev.pubkey !== nostr.pubkey ||
+            !verifyNdkEventSignature(ev as any)
+          ) {
+            continue;
+          }
           if (!latest || (ev.created_at || 0) > (latest.created_at || 0))
             latest = ev;
         }
@@ -276,7 +289,9 @@ export default defineComponent({
           (user.profile as any)?.display_name ||
           "";
         publisherPicture.value =
-          (user.profile as any)?.image || (user.profile as any)?.picture || "";
+          safeHttpsImageUrl(
+            (user.profile as any)?.image || (user.profile as any)?.picture
+          ) || "";
       } catch {}
     };
 
@@ -301,8 +316,21 @@ export default defineComponent({
     onMounted(async () => {
       // Get mint URL from route query params
       const route = router.currentRoute.value;
-      if (route.query.mintUrl) {
-        mintUrl.value = route.query.mintUrl as string;
+      const rawMintUrl = Array.isArray(route.query.mintUrl)
+        ? route.query.mintUrl[0]
+        : route.query.mintUrl;
+      if (typeof rawMintUrl === "string" && rawMintUrl.trim()) {
+        try {
+          mintUrl.value = assertSafeHttpsUrl(rawMintUrl, {
+            disallowPrivateHosts: true,
+          })
+            .toString()
+            .replace(/\/+$/, "");
+        } catch {
+          notifyError("Invalid mint URL");
+          router.push("/");
+          return;
+        }
         loadMintInfo();
         await loadPublisherProfile();
         await prefillExisting();
@@ -326,6 +354,7 @@ export default defineComponent({
       publisherPicture,
       mintUrl,
       mintInfo,
+      safeMintIconUrl,
       copyText: (t: string) => {
         try {
           navigator.clipboard.writeText(t);

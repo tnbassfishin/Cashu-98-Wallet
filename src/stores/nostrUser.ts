@@ -6,6 +6,43 @@ import { verifyNdkEventSignature } from "src/js/nostr-utils";
 import { safeHttpsImageUrl } from "src/js/url-validation";
 import Dexie from "dexie";
 
+const HEX_PUBKEY_RE = /^[0-9a-f]{64}$/i;
+export const MAX_FOLLOWS_PER_AUTHOR = 2000;
+export const MAX_WOT_ENTRIES = 50_000;
+
+function isValidHexPubkey(pk: unknown): pk is string {
+  return typeof pk === "string" && HEX_PUBKEY_RE.test(pk);
+}
+
+function mergeWotHops(
+  existing: Record<string, number>,
+  additions: Record<string, number>
+): {
+  merged: Record<string, number>;
+  upserts: Array<{ pubkey: string; hop: number }>;
+} {
+  const merged: Record<string, number> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(existing || {})) {
+    if (!isValidHexPubkey(k) || typeof v !== "number" || count >= MAX_WOT_ENTRIES)
+      continue;
+    merged[k.toLowerCase()] = v;
+    count++;
+  }
+  const upserts: Array<{ pubkey: string; hop: number }> = [];
+  for (const [rawKey, v] of Object.entries(additions || {})) {
+    if (!isValidHexPubkey(rawKey) || typeof v !== "number") continue;
+    const k = rawKey.toLowerCase();
+    const hasKey = Object.prototype.hasOwnProperty.call(merged, k);
+    if (!hasKey && count >= MAX_WOT_ENTRIES) continue;
+    const nextHop = hasKey ? Math.min(merged[k], v) : v;
+    if (!hasKey) count++;
+    merged[k] = nextHop;
+    upserts.push({ pubkey: k, hop: nextHop });
+  }
+  return { merged, upserts };
+}
+
 type NostrProfile = {
   name?: string;
   display_name?: string;
@@ -62,12 +99,32 @@ export const useNostrUserStore = defineStore("nostrUser", {
     isInWebOfTrust:
       (state) =>
       (pk: string): boolean => {
-        return pk in state.wotHopsByPubkey;
+        if (!isValidHexPubkey(pk)) return false;
+        const normalized = pk.toLowerCase();
+        return (
+          Object.prototype.hasOwnProperty.call(
+            state.wotHopsByPubkey,
+            normalized
+          ) || Object.prototype.hasOwnProperty.call(state.wotHopsByPubkey, pk)
+        );
       },
     getHop:
       (state) =>
       (pk: string): number | null => {
-        return state.wotHopsByPubkey[pk] ?? null;
+        if (!isValidHexPubkey(pk)) return null;
+        const normalized = pk.toLowerCase();
+        if (
+          Object.prototype.hasOwnProperty.call(
+            state.wotHopsByPubkey,
+            normalized
+          )
+        ) {
+          return state.wotHopsByPubkey[normalized];
+        }
+        if (Object.prototype.hasOwnProperty.call(state.wotHopsByPubkey, pk)) {
+          return state.wotHopsByPubkey[pk];
+        }
+        return null;
       },
     hasCrawlCheckpoint(state): boolean {
       return (
@@ -95,10 +152,27 @@ export const useNostrUserStore = defineStore("nostrUser", {
         db.meta.get("wot.crawl.nextIndex"),
         db.meta.get("wot.crawl.hop1"),
       ]);
-      this.follows = follows.map((f) => f.pubkey);
-      this.wotHopsByPubkey = Object.fromEntries(
-        wot.map((e) => [e.pubkey, e.hop])
-      );
+      this.follows = follows
+        .map((f) => f.pubkey)
+        .filter((pk) => isValidHexPubkey(pk))
+        .map((pk) => pk.toLowerCase())
+        .slice(0, MAX_FOLLOWS_PER_AUTHOR);
+      const hydratedWot: Record<string, number> = {};
+      let hydratedCount = 0;
+      for (const e of wot) {
+        if (
+          isValidHexPubkey(e.pubkey) &&
+          typeof e.hop === "number" &&
+          hydratedCount < MAX_WOT_ENTRIES
+        ) {
+          const normalized = e.pubkey.toLowerCase();
+          if (!Object.prototype.hasOwnProperty.call(hydratedWot, normalized)) {
+            hydratedCount++;
+          }
+          hydratedWot[normalized] = e.hop;
+        }
+      }
+      this.wotHopsByPubkey = hydratedWot;
       this.lastUpdatedAt = (last?.value as number) || 0;
       this.crawlCheckpointNextIndex = (nextIdx?.value as number) || 0;
       this.crawlCheckpointTotal = Array.isArray(hop1Saved?.value)
@@ -193,11 +267,20 @@ export const useNostrUserStore = defineStore("nostrUser", {
             latest = e;
         });
         if (!latest) return [];
-        const follows = (latest.tags || [])
-          .filter((t) => t[0] === "p" && typeof t[1] === "string")
-          .map((t) => t[1]);
-        console.log(`[nostrUser] Fetched ${follows.length} follows for ${pk}`);
-        return Array.from(new Set(follows));
+        const uniqueFollows: string[] = [];
+        const seen = new Set<string>();
+        for (const t of latest.tags || []) {
+          if (t[0] !== "p" || !isValidHexPubkey(t[1])) continue;
+          const normalized = t[1].toLowerCase();
+          if (seen.has(normalized)) continue;
+          seen.add(normalized);
+          uniqueFollows.push(normalized);
+          if (uniqueFollows.length >= MAX_FOLLOWS_PER_AUTHOR) break;
+        }
+        console.log(
+          `[nostrUser] Fetched ${uniqueFollows.length} follows for ${pk}`
+        );
+        return uniqueFollows;
       } catch {
         return [];
       }
@@ -217,18 +300,21 @@ export const useNostrUserStore = defineStore("nostrUser", {
           await db.follows.bulkPut(follows.map((pk) => ({ pubkey: pk })));
         }
         // Immediately reflect 1-hop WOT with follows
-        const next: Record<string, number> = { ...this.wotHopsByPubkey };
+        const additions: Record<string, number> = Object.create(null);
+        const selfNormalized = this.pubkey.toLowerCase();
         for (const pk of follows) {
-          if (pk && pk !== this.pubkey) next[pk] = 1;
+          if (isValidHexPubkey(pk) && pk.toLowerCase() !== selfNormalized) {
+            additions[pk.toLowerCase()] = 1;
+          }
         }
-        this.wotHopsByPubkey = next;
-        if (Object.keys(next).length) {
+        const { merged, upserts } = mergeWotHops(
+          this.wotHopsByPubkey,
+          additions
+        );
+        this.wotHopsByPubkey = merged;
+        if (upserts.length) {
           // Upsert WOT entries with hop=1
-          const wotRows = Object.entries(next).map(([pubkey]) => ({
-            pubkey,
-            hop: next[pubkey],
-          }));
-          await db.wot.bulkPut(wotRows);
+          await db.wot.bulkPut(upserts);
         }
       } catch {}
     },
@@ -287,10 +373,13 @@ export const useNostrUserStore = defineStore("nostrUser", {
           await db.meta.put({ key: "wot.crawl.nextIndex", value: 0 });
         }
 
-        const wot: Record<string, number> = {};
+        const wot: Record<string, number> = Object.create(null);
+        const sourceNormalized = source.toLowerCase();
         // Ensure 1 hop are reflected immediately
         for (const pk of hop1) {
-          if (pk && pk !== source) wot[pk] = 1;
+          if (isValidHexPubkey(pk) && pk.toLowerCase() !== sourceNormalized) {
+            wot[pk.toLowerCase()] = 1;
+          }
         }
         // Update progress counters for UI
         this.crawlTotal = hop1.length;
@@ -298,32 +387,31 @@ export const useNostrUserStore = defineStore("nostrUser", {
         this.crawlCheckpointTotal = hop1.length;
         this.crawlCheckpointNextIndex = startIndex;
         // Commit 1-hop immediately, keeping shortest hop in both state and DB
-        const mergedInitial: Record<string, number> = {
-          ...this.wotHopsByPubkey,
-        };
-        for (const [k, v] of Object.entries(wot)) {
-          mergedInitial[k] = Math.min(mergedInitial[k] ?? v, v);
-        }
-        this.wotHopsByPubkey = mergedInitial;
-        if (Object.keys(wot).length) {
-          await db.wot.bulkPut(
-            Object.keys(wot).map((pubkey) => ({
-              pubkey,
-              hop: this.wotHopsByPubkey[pubkey],
-            }))
-          );
+        const initialMerge = mergeWotHops(this.wotHopsByPubkey, wot);
+        this.wotHopsByPubkey = initialMerge.merged;
+        if (initialMerge.upserts.length) {
+          await db.wot.bulkPut(initialMerge.upserts);
         }
 
         if (maxHops >= 2 && hop1.length) {
           // Sequentially fetch to avoid blocking the UI; short delay between requests
           const stepDelayMs = 20; // ~1 frame
+          let wotSize = Object.keys(wot).length;
           for (let i = startIndex; i < hop1.length; i++) {
             if (this.wotCancelRequested) break;
             const pk1 = hop1[i];
             const followsOfFollow = await this.fetchFollowsOf(pk1);
             for (const pk2 of followsOfFollow) {
-              if (!pk2 || pk2 === source) continue;
-              if (!(pk2 in wot)) wot[pk2] = 2;
+              if (!isValidHexPubkey(pk2)) continue;
+              const normalized = pk2.toLowerCase();
+              if (normalized === sourceNormalized) continue;
+              if (
+                !Object.prototype.hasOwnProperty.call(wot, normalized) &&
+                wotSize < MAX_WOT_ENTRIES
+              ) {
+                wot[normalized] = 2;
+                wotSize++;
+              }
             }
             this.crawlProcessed = i + 1;
             // Persist checkpoint so we can resume later
@@ -331,36 +419,20 @@ export const useNostrUserStore = defineStore("nostrUser", {
             this.crawlCheckpointNextIndex = i + 1;
             if (this.crawlProcessed % 3 === 0) {
               // Periodically update state so UI reflects progress
-              const merged: Record<string, number> = {
-                ...this.wotHopsByPubkey,
-              };
-              for (const [k, v] of Object.entries(wot)) {
-                merged[k] = Math.min(merged[k] ?? v, v);
+              const periodicMerge = mergeWotHops(this.wotHopsByPubkey, wot);
+              this.wotHopsByPubkey = periodicMerge.merged;
+              if (periodicMerge.upserts.length) {
+                await db.wot.bulkPut(periodicMerge.upserts);
               }
-              this.wotHopsByPubkey = merged;
-              await db.wot.bulkPut(
-                Object.keys(wot).map((pubkey) => ({
-                  pubkey,
-                  hop: this.wotHopsByPubkey[pubkey],
-                }))
-              );
             }
             await this.sleep(stepDelayMs);
           }
         }
         // Merge with existing to retain shorter hops and previous entries
-        const merged: Record<string, number> = { ...this.wotHopsByPubkey };
-        for (const [k, v] of Object.entries(wot)) {
-          merged[k] = Math.min(merged[k] ?? v, v);
-        }
-        this.wotHopsByPubkey = merged;
-        if (Object.keys(wot).length) {
-          await db.wot.bulkPut(
-            Object.keys(wot).map((pubkey) => ({
-              pubkey,
-              hop: this.wotHopsByPubkey[pubkey],
-            }))
-          );
+        const finalMerge = mergeWotHops(this.wotHopsByPubkey, wot);
+        this.wotHopsByPubkey = finalMerge.merged;
+        if (finalMerge.upserts.length) {
+          await db.wot.bulkPut(finalMerge.upserts);
         }
         if (!this.wotCancelRequested) {
           console.log(

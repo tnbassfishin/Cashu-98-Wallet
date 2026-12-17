@@ -29,13 +29,34 @@ self.onmessage = async (event: MessageEvent<ScannerMessage>) => {
   }
   const { data } = event;
   if (data.type === "configure") {
-    const { wasmUrl, ...readerOptions } = data.options;
-    if (wasmUrl) {
-      // Camera workers have a separate ZXing instance from the main thread.
-      prepareZXingModule({ overrides: { locateFile: () => wasmUrl } });
-      configured = true;
+    try {
+      const { wasmUrl, ...readerOptions } = data.options;
+      if (wasmUrl) {
+        let resolvedUrl: URL;
+        try {
+          resolvedUrl = new URL(wasmUrl, self.location.href);
+        } catch {
+          throw new Error("Invalid WASM URL");
+        }
+        if (
+          resolvedUrl.origin !== self.location.origin ||
+          (resolvedUrl.protocol !== "https:" &&
+            resolvedUrl.protocol !== "http:")
+        ) {
+          throw new Error("Cross-origin WASM URL rejected");
+        }
+        const safeHref = resolvedUrl.href;
+        // Camera workers have a separate ZXing instance from the main thread.
+        prepareZXingModule({ overrides: { locateFile: () => safeHref } });
+        configured = true;
+      }
+      options = { ...defaults, ...readerOptions, formats: ["QRCode"] };
+    } catch (error) {
+      self.postMessage({
+        type: "error",
+        message: error instanceof Error ? error.message : String(error),
+      });
     }
-    options = { ...defaults, ...readerOptions, formats: ["QRCode"] };
   } else if (data.type === "decode") {
     try {
       if (!configured)

@@ -12,6 +12,8 @@ import { mapActions, mapState } from "pinia";
 import { useUiStore } from "src/stores/ui";
 
 // Keep the worker message cloneable when Vue makes the scanner instance reactive.
+const MAX_QR_TEXT_BYTES = 256 * 1024;
+const MAX_UR_CBOR_BYTES = 256 * 1024;
 const decoderOptions = Object.freeze({
   tryHarder: true,
   wasmUrl: new URL(zxingReaderWasmUrl, document.baseURI).href,
@@ -79,16 +81,44 @@ export default {
   methods: {
     ...mapActions(useCameraStore, ["closeCamera", "showCamera"]),
     handleResult(result: ScanResult) {
+      if (
+        typeof result?.data !== "string" ||
+        !result.data ||
+        result.data.length > MAX_QR_TEXT_BYTES
+      ) {
+        return;
+      }
       // if this is a multipart-qr code, do not yet emit
       if (result.data.toLowerCase().startsWith("ur:")) {
-        this.urDecoder?.receivePart(result.data);
-        this.urDecoderProgress =
-          this.urDecoder?.estimatedPercentComplete() || 0;
-        if (this.urDecoder?.isComplete() && this.urDecoder?.isSuccess()) {
-          const ur = this.urDecoder?.resultUR();
-          const decoded = ur.decodeCBOR();
-          this.$emit("decode", decoded.toString());
-          this.qrScanner?.stop();
+        try {
+          if (!this.urDecoder) {
+            this.urDecoder = new URDecoder();
+          }
+          this.urDecoder.receivePart(result.data);
+          if (this.urDecoder.isError()) {
+            this.urDecoder = new URDecoder();
+            this.urDecoderProgress = 0;
+            return;
+          }
+          this.urDecoderProgress =
+            this.urDecoder.estimatedPercentComplete() || 0;
+          if (this.urDecoder.isComplete() && this.urDecoder.isSuccess()) {
+            const ur = this.urDecoder.resultUR();
+            if (!ur?.cbor || ur.cbor.length > MAX_UR_CBOR_BYTES) {
+              throw new Error("UR CBOR payload exceeds maximum allowed size");
+            }
+            const decoded = ur.decodeCBOR();
+            this.$emit("decode", decoded.toString());
+            this.qrScanner?.stop();
+            this.urDecoder = new URDecoder();
+            this.urDecoderProgress = 0;
+          }
+        } catch (err) {
+          console.warn(
+            "Invalid animated UR QR frame; resetting decoder:",
+            err
+          );
+          this.urDecoder = new URDecoder();
           this.urDecoderProgress = 0;
         }
       } else {

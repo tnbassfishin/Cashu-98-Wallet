@@ -91,7 +91,8 @@ export const useMigrationsStore = defineStore("migrations", {
       }
     },
 
-    // Migration v2: add "wss://relay.primal.net " relay, enable nostrMintBackup, clear mint recs cache
+    // Migration v2: add "wss://relay.primal.net" relay and clear mint recs cache
+    // (preserves user opt-in preference for nostrMintBackupEnabled)
     async migrateAddPrimalRelayAndEnableBackupAndClearMintRecs() {
       const { useSettingsStore } = await import("./settings");
       const settings = useSettingsStore();
@@ -121,23 +122,7 @@ export const useMigrationsStore = defineStore("migrations", {
         );
       }
 
-      // 2) Ensure nostrMintBackupEnabled is true
-      try {
-        if (!settings.nostrMintBackupEnabled) {
-          settings.nostrMintBackupEnabled = true;
-          console.log("Enabled nostrMintBackupEnabled setting");
-          // kick off a backup
-          const { useNostrMintBackupStore } = await import("./nostrMintBackup");
-          useNostrMintBackupStore().forceBackup();
-        } else {
-          console.log("nostrMintBackupEnabled already true");
-        }
-      } catch (e) {
-        console.error(
-          "Failed to enable nostrMintBackupEnabled during migration v2",
-          e
-        );
-      }
+      // 2) Respect user opt-in for nostrMintBackupEnabled (never silently publish mint lists)
 
       // 3) Clear cached mint recommendations
       try {
@@ -212,9 +197,9 @@ export const useMigrationsStore = defineStore("migrations", {
       // Register migration v2
       this.registerMigration({
         version: 2,
-        name: "Add wss://relay.primal.net relay; enable mint backup; clear recs",
+        name: "Add wss://relay.primal.net relay and clear mint recs cache",
         description:
-          "Adds 'wss://relay.primal.net ' to defaultNostrRelays, enables nostrMintBackupEnabled, clears cashu.ndk.mintRecommendations",
+          "Adds 'wss://relay.primal.net' to defaultNostrRelays and clears cashu.ndk.mintRecommendations",
         execute: async () =>
           await this.migrateAddPrimalRelayAndEnableBackupAndClearMintRecs(),
       });

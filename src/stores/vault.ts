@@ -8,10 +8,12 @@ import { useProofsStore } from "./proofs";
 import { useMintsStore } from "./mints";
 import { useTokensStore } from "./tokens";
 import { usePaymentHistoryStore } from "./paymentHistory";
+import { useNostrMintBackupStore } from "./nostrMintBackup";
 import { cashuDb } from "./dexie";
 
 export const VAULT_ENABLED_KEY = "cashu.vault.enabled";
 export const VAULT_ENVELOPE_KEY = "cashu.vault.envelope";
+export const VAULT_DEXIE_SCRUBBED_KEY = "cashu.vault.dexieScrubbed";
 
 const VAULT_FORMAT = "cashu-encrypted-vault";
 const VAULT_VERSION = 2;
@@ -446,6 +448,9 @@ function clearInMemorySecrets(): void {
       nostr.initialized = false;
     } catch {}
     try {
+      useNostrMintBackupStore().clearBackupKeys();
+    } catch {}
+    try {
       useProofsStore().proofs = [];
       useMintsStore().activeProofs = [];
     } catch {}
@@ -545,6 +550,9 @@ export const useVaultStore = defineStore("vault", {
       watchStore(() => useP2PKStore());
       watchStore(() => useNWCStore());
       watchStore(() => useNostrStore());
+      watchStore(() => useProofsStore());
+      watchStore(() => useTokensStore());
+      watchStore(() => usePaymentHistoryStore());
     },
 
     registerLifecycleHooks() {
@@ -647,6 +655,9 @@ export const useVaultStore = defineStore("vault", {
       await Promise.resolve();
       scrubPlaintextSecretsFromStorage();
       await scrubDexieSecrets();
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem(VAULT_DEXIE_SCRUBBED_KEY, "true");
+      }
     },
 
     async unlockVault(passphrase: string): Promise<void> {
@@ -663,7 +674,17 @@ export const useVaultStore = defineStore("vault", {
       cachedVaultSalt = envelope.salt;
       cachedVaultIterations = envelope.iterations;
       await hydrateStoresFromSecrets(payload.localStorageSecrets, true);
-      await restoreDexieSecrets(payload.dexieSecrets);
+      // Only restore IndexedDB rows from the vault envelope if lockVault()
+      // actually scrubbed IndexedDB; otherwise IndexedDB already holds the
+      // latest live proofs/history and restoring an older snapshot would
+      // resurrect already-spent proofs.
+      const dexieWasScrubbed =
+        typeof localStorage !== "undefined" &&
+        localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY) === "true";
+      if (dexieWasScrubbed) {
+        await restoreDexieSecrets(payload.dexieSecrets);
+        localStorage.removeItem(VAULT_DEXIE_SCRUBBED_KEY);
+      }
       this.enabled = true;
       this.locked = false;
       this.registerLifecycleHooks();
@@ -679,6 +700,9 @@ export const useVaultStore = defineStore("vault", {
       const { payload } = await decryptEnvelopePayload(rawEnvelope, passphrase);
 
       const wasLocked = this.locked;
+      const dexieWasScrubbed =
+        typeof localStorage !== "undefined" &&
+        localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY) === "true";
       const secretsToPersist = wasLocked
         ? payload.localStorageSecrets
         : collectLiveLocalStorageSecrets(true);
@@ -687,10 +711,11 @@ export const useVaultStore = defineStore("vault", {
       cachedVaultSalt = null;
       localStorage.removeItem(VAULT_ENVELOPE_KEY);
       localStorage.removeItem(VAULT_ENABLED_KEY);
+      localStorage.removeItem(VAULT_DEXIE_SCRUBBED_KEY);
       this.enabled = false;
       this.locked = false;
 
-      if (wasLocked && payload.dexieSecrets) {
+      if (wasLocked && dexieWasScrubbed && payload.dexieSecrets) {
         await restoreDexieSecrets(payload.dexieSecrets);
       }
       await hydrateStoresFromSecrets(secretsToPersist, false);
@@ -702,6 +727,7 @@ export const useVaultStore = defineStore("vault", {
       if (typeof localStorage !== "undefined") {
         localStorage.removeItem(VAULT_ENVELOPE_KEY);
         localStorage.removeItem(VAULT_ENABLED_KEY);
+        localStorage.removeItem(VAULT_DEXIE_SCRUBBED_KEY);
       }
       this.enabled = false;
       this.locked = false;

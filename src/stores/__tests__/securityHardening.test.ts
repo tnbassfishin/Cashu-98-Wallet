@@ -19,7 +19,16 @@ import {
   filterValidRestoredPaymentRows,
   validateRestoredLocalStorageEntry,
 } from "src/stores/storage";
-import { cashuDb } from "src/stores/dexie";
+import { cashuDb, useDexieStore } from "src/stores/dexie";
+import { useMigrationsStore } from "src/stores/migrations";
+import { useNostrMintBackupStore } from "src/stores/nostrMintBackup";
+import { MAX_FOLLOWS_PER_AUTHOR, useNostrUserStore } from "src/stores/nostrUser";
+import {
+  extractCashuTokenFromNdefMessage,
+  MAX_NFC_TOKEN_BYTES,
+} from "src/stores/receiveTokensStore";
+import { useSettingsStore } from "src/stores/settings";
+import { getEncodedToken } from "@cashu/cashu-ts";
 import { useP2PKStore } from "src/stores/p2pk";
 import { usePriceStore } from "src/stores/price";
 import { normalizeNpubCashBaseHost } from "src/stores/npubcash";
@@ -37,6 +46,7 @@ import { useNpubCashStore } from "src/stores/npubcash";
 import { useWalletStore } from "src/stores/wallet";
 import {
   useVaultStore,
+  VAULT_DEXIE_SCRUBBED_KEY,
   VAULT_ENABLED_KEY,
   VAULT_ENVELOPE_KEY,
   VAULT_PROTECTED_KEYS,
@@ -606,6 +616,195 @@ describe("Security hardening regressions", () => {
       ).toBe(false);
 
       expect(utilSplitAmount(2 ** 33)).toEqual([2 ** 33]);
+    });
+  });
+
+  describe("Third-pass hardening regressions", () => {
+    it("does not resurrect spent IndexedDB proofs after an unclean tab close and clears backup keys on lock/rotation", async () => {
+      localStorage.setItem(
+        "cashu.mnemonic",
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+      );
+      await cashuDb.proofs.clear();
+      await cashuDb.proofs.put({
+        id: "00ad268c4d1f5826",
+        amount: 32,
+        secret: "spent-before-crash",
+        C: "02" + "22".repeat(32),
+        reserved: false,
+      } as any);
+
+      const vault = useVaultStore();
+      await vault.enableVault("strong-passphrase-123");
+
+      // Derive Nostr mint backup key while unlocked
+      const backupStore = useNostrMintBackupStore();
+      await backupStore.initializeBackupKeys();
+      expect(backupStore.mintBackupPrivateKey).toBeTruthy();
+
+      // Simulate spending the proof in IndexedDB followed by an unclean tab close
+      // (VAULT_DEXIE_SCRUBBED_KEY is NOT set because lockVault() did not run).
+      await cashuDb.proofs.delete("spent-before-crash");
+      expect(await cashuDb.proofs.count()).toBe(0);
+      expect(localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY)).toBeNull();
+
+      // Simulate fresh boot: vault is locked in memory, then user unlocks
+      vault.locked = true;
+      await vault.unlockVault("strong-passphrase-123");
+      // Spent proof must NOT be resurrected from stale snapshot
+      expect(await cashuDb.proofs.count()).toBe(0);
+
+      // Lock cleanly -> clears backup key and sets VAULT_DEXIE_SCRUBBED_KEY
+      await backupStore.initializeBackupKeys();
+      expect(backupStore.mintBackupPrivateKey).toBeTruthy();
+      await vault.lockVault();
+      expect(backupStore.mintBackupPrivateKey).toBe("");
+      expect(localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY)).toBe("true");
+
+      // Unlock & disable cleanly, then rotate mnemonic -> clears cached backup key
+      await vault.disableVault("strong-passphrase-123");
+      await backupStore.initializeBackupKeys();
+      expect(backupStore.mintBackupPrivateKey).toBeTruthy();
+      useWalletStore().newMnemonic();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(backupStore.mintBackupPrivateKey).toBe("");
+    });
+
+    it("migrates legacy localStorage proofs to Dexie atomically and preserves corrupt source data", async () => {
+      const dexieStore = useDexieStore();
+      await cashuDb.proofs.clear();
+
+      // Corrupt JSON must NOT delete cashu.proofs or mark migrated
+      dexieStore.migratedToDexie = false;
+      localStorage.setItem("cashu.proofs", "{corrupt");
+      await dexieStore.migrateToDexie();
+      expect(dexieStore.migratedToDexie).toBe(false);
+      expect(localStorage.getItem("cashu.proofs")).toBe("{corrupt");
+
+      // Valid array commits atomically via transaction before removing localStorage
+      const legacyProofs = [
+        {
+          id: "00ad268c4d1f5826",
+          amount: 8,
+          secret: "legacy-s1",
+          C: "02" + "33".repeat(32),
+          reserved: false,
+        },
+        {
+          id: "00ad268c4d1f5826",
+          amount: 16,
+          secret: "legacy-s2",
+          C: "02" + "44".repeat(32),
+          reserved: false,
+        },
+      ];
+      localStorage.setItem("cashu.proofs", JSON.stringify(legacyProofs));
+      await dexieStore.migrateToDexie();
+      expect(dexieStore.migratedToDexie).toBe(true);
+      expect(localStorage.getItem("cashu.proofs")).toBeNull();
+      expect(await cashuDb.proofs.count()).toBe(2);
+    });
+
+    it("does not silently enable Nostr mint backup during migration v2", async () => {
+      const settings = useSettingsStore();
+      const migrations = useMigrationsStore();
+      settings.nostrMintBackupEnabled = false;
+      settings.defaultNostrRelays = ["wss://relay.damus.io "];
+      localStorage.setItem("cashu.ndk.mintRecommendations", "stale");
+
+      await migrations.migrateAddPrimalRelayAndEnableBackupAndClearMintRecs();
+
+      expect(settings.nostrMintBackupEnabled).toBe(false);
+      expect(settings.defaultNostrRelays).toContain("wss://relay.damus.io");
+      expect(settings.defaultNostrRelays).toContain("wss://relay.primal.net");
+      expect(localStorage.getItem("cashu.ndk.mintRecommendations")).toBeNull();
+    });
+
+    it("rejects prototype keys and non-hex pubkeys in WoT lookups and bounds follows per author", async () => {
+      const nostrUser = useNostrUserStore();
+      nostrUser.wotHopsByPubkey = {};
+
+      expect(nostrUser.isInWebOfTrust("constructor")).toBe(false);
+      expect(nostrUser.isInWebOfTrust("toString")).toBe(false);
+      expect(nostrUser.isInWebOfTrust("__proto__")).toBe(false);
+      expect(nostrUser.getHop("constructor")).toBeNull();
+      expect(nostrUser.getHop("toString")).toBeNull();
+
+      const validPk = "a".repeat(64);
+      nostrUser.wotHopsByPubkey = { [validPk]: 1 };
+      expect(nostrUser.isInWebOfTrust(validPk)).toBe(true);
+      expect(nostrUser.isInWebOfTrust(validPk.toUpperCase())).toBe(true);
+      expect(nostrUser.getHop(validPk)).toBe(1);
+
+      // Signed kind:3 contact list with invalid tags and > MAX_FOLLOWS_PER_AUTHOR entries
+      const sk = generateSecretKey();
+      const tags: string[][] = [
+        ["p", "constructor"],
+        ["p", "not-hex"],
+        ["p", "AA".repeat(32)],
+      ];
+      for (let i = 0; i < MAX_FOLLOWS_PER_AUTHOR + 25; i++) {
+        tags.push(["p", i.toString(16).padStart(64, "0")]);
+      }
+      const signed = finalizeEvent(
+        {
+          kind: 3,
+          created_at: Math.floor(Date.now() / 1000),
+          tags,
+          content: "",
+        },
+        sk
+      );
+      vi.spyOn(nostrUser, "ensureNdk").mockReturnValue({
+        fetchEvents: vi.fn().mockResolvedValue(new Set([signed])),
+      } as any);
+
+      const follows = await nostrUser.fetchFollowsOf(signed.pubkey);
+      expect(follows.length).toBe(MAX_FOLLOWS_PER_AUTHOR);
+      expect(follows).toContain("aa".repeat(32));
+      expect(follows).not.toContain("constructor");
+      expect(follows).not.toContain("not-hex");
+    });
+
+    it("validates NFC NDEF records, enforces byte caps, and strips trailing URL parameters", () => {
+      expect(() => extractCashuTokenFromNdefMessage({ records: [] })).toThrow(
+        "Empty NFC message"
+      );
+
+      const oversized = new Uint8Array(MAX_NFC_TOKEN_BYTES + 1);
+      expect(() =>
+        extractCashuTokenFromNdefMessage({
+          records: [{ recordType: "text", data: oversized }],
+        })
+      ).toThrow("exceeds limit");
+
+      const validToken = getEncodedToken({
+        mint: "https://mint.example",
+        proofs: [
+          {
+            id: "00ad268c4d1f5826",
+            amount: 1,
+            secret: "nfc-secret-1",
+            C: "02" + "55".repeat(32),
+          },
+        ],
+        unit: "sat",
+      });
+      const urlBytes = new TextEncoder().encode(
+        `https://wallet.example/#token=${validToken}&utm_source=nfc#frag`
+      );
+      expect(
+        extractCashuTokenFromNdefMessage({
+          records: [{ recordType: "url", data: urlBytes }],
+        })
+      ).toBe(validToken);
+
+      const badTokenBytes = new TextEncoder().encode("cashuNotARealToken!!!");
+      expect(() =>
+        extractCashuTokenFromNdefMessage({
+          records: [{ recordType: "text", data: badTokenBytes }],
+        })
+      ).toThrow();
     });
   });
 });
