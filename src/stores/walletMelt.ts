@@ -181,6 +181,7 @@ export async function meltGeneric(
   let holdsMutex = false;
   await uIStore.lockMutex(mutexPriority);
   holdsMutex = true;
+  let historyRowAdded = false;
   let meltAttemptStarted = false;
   try {
     try {
@@ -209,6 +210,7 @@ export async function meltGeneric(
       mintWallet.unit,
       method
     );
+    historyRowAdded = true;
     await proofsStore.setReserved(sendProofs, true, quote.quote);
     meltAttemptStarted = true;
 
@@ -290,7 +292,22 @@ export async function meltGeneric(
     }
     return data;
   } catch (error: any) {
-    if (isUnloading || !meltAttemptStarted) {
+    if (isUnloading) {
+      throw error;
+    }
+    if (!meltAttemptStarted) {
+      // No melt request was sent to the mint yet; roll back local proof
+      // reservations and any pending outgoing row so funds are not stranded.
+      if (sendProofs.length > 0) {
+        try {
+          await proofsStore.setReserved(sendProofs, false);
+        } catch {}
+      }
+      if (historyRowAdded) {
+        try {
+          await this.removeOutgoingInvoiceFromHistory(quote.quote);
+        } catch {}
+      }
       throw error;
     }
     let meltQuote: AppMeltQuote | null = null;
@@ -479,16 +496,20 @@ export async function finalizePaidMeltInvoice(
           .map((sig: any) => sig?.id)
           .filter((id: unknown): id is string => typeof id === "string")
       );
+      const mintsStore = useMintsStore();
+      const storedMint = mintsStore.mints.find((m) => m.url === invoice.mint);
       const cachedKeyIds = new Set(
-        (
-          useMintsStore().mints.find((m) => m.url === invoice.mint)?.keys ?? []
-        ).map((k: any) => k.id)
+        (storedMint?.keys ?? []).map((k: any) => k.id)
       );
       if (
+        storedMint &&
         requiredIds.size > 0 &&
         Array.from(requiredIds).some((id) => !cachedKeyIds.has(id))
       ) {
-        changeWallet = await this.mintWallet(invoice.mint, invoice.unit, true);
+        // Force-refresh keys past mintWallet's 1-hour cache throttle so newly
+        // rotated change keysets can be verified and recovered immediately.
+        await mintsStore.updateMintInfoAndKeys(storedMint);
+        changeWallet = await this.mintWallet(invoice.mint, invoice.unit, false);
       }
     } catch {}
     const changeProofs = changeWallet.createMeltChangeProofs(
@@ -527,7 +548,12 @@ export async function finalizePaidMeltInvoice(
     } else {
       // The outgoing invoice below is the ledger entry for this melt. Recording
       // its spent inputs as an ecash send as well would double-count it.
-      spentProofs = await this.checkProofsSpendable(proofs, mintWallet, false);
+      const checked = await this.checkProofsSpendable(
+        proofs,
+        mintWallet,
+        false
+      );
+      spentProofs = Array.isArray(checked) ? checked : [];
       const spentSecrets = new Set(spentProofs.map((p: any) => p.secret));
       const remainingUnspent = proofs.filter(
         (p) => !spentSecrets.has(p.secret)

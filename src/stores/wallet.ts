@@ -791,7 +791,7 @@ export const useWalletStore = defineStore("wallet", {
         if (!proofsToSend.length) {
           throw new Error(this.t("wallet.notifications.balance_too_low"));
         }
-        const { keep: keepProofs, send: sendProofs } =
+        const { keep, send: sendProofs } =
           await this.retryOnceOnRecoverableError(wallet.keysetId, async () =>
             wallet.ops
               .send(amount, toProofs(proofsToSend))
@@ -799,10 +799,19 @@ export const useWalletStore = defineStore("wallet", {
               .asLocked({ pubkey: normalizedPubkey })
               .run()
           );
+        // keep may mix fresh change proofs with unselected passthrough inputs
+        // already stored in Dexie. Diff secrets to avoid ConstraintError and
+        // preserve non-deterministic P2PK-locked sendProofs.
+        const inputSecrets = new Set(proofsToSend.map((p) => p.secret));
+        const keptSecrets = new Set(keep.map((p) => p.secret));
+        const keepProofs = keep.filter((p) => !inputSecrets.has(p.secret));
+        const swappedProofs = proofsToSend.filter(
+          (p) => !keptSecrets.has(p.secret)
+        );
         // Persist change proofs BEFORE removing spent inputs so a crash
         // between IndexedDB writes cannot destroy change proofs.
         await proofsStore.addProofs(keepProofs);
-        await proofsStore.removeProofs(proofsToSend);
+        await proofsStore.removeProofs(swappedProofs);
         return { keepProofs, sendProofs };
       } finally {
         uiStore.unlockMutex();

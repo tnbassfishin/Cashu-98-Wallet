@@ -182,7 +182,8 @@ export async function checkOnchainAndMint(
     const paymentHistoryStore = usePaymentHistoryStore();
     await paymentHistoryStore.upsertMintQuote(
       invoice.mintQuote,
-      PaymentMethod.Onchain
+      PaymentMethod.Onchain,
+      invoice.quote
     );
     if (
       paymentHistoryStore.paymentHistory.some((p) => p.quote === invoice.quote)
@@ -237,7 +238,8 @@ export async function checkOnchainAndMint(
     invoice.mintQuote = normalizedMintQuote;
     await paymentHistoryStore.upsertMintQuote(
       normalizedMintQuote,
-      PaymentMethod.Onchain
+      PaymentMethod.Onchain,
+      invoice.quote
     );
     if (
       paymentHistoryStore.paymentHistory.some((p) => p.quote === invoice.quote)

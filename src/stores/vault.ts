@@ -902,6 +902,7 @@ export const useVaultStore = defineStore("vault", {
           !this.enabled ||
           this.locked ||
           cachedVaultKey !== key ||
+          typeof localStorage === "undefined" ||
           localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY) === "true"
         ) {
           return;

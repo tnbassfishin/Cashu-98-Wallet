@@ -490,13 +490,19 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
             const { mintQuote, meltQuote, ...paymentUpdates } = updates;
             await cashuDb.paymentHistory.update(payment.id, paymentUpdates);
             if (mintQuote) {
+              if (mintQuote.quote && mintQuote.quote !== quote) {
+                throw new Error("Mismatched mint quote ID in updatePayment");
+              }
               await cashuDb.mintQuotes.put(
-                normalizeMintQuote(mintQuote, payment.method)
+                normalizeMintQuote({ ...mintQuote, quote }, payment.method)
               );
             }
             if (meltQuote) {
+              if (meltQuote.quote && meltQuote.quote !== quote) {
+                throw new Error("Mismatched melt quote ID in updatePayment");
+              }
               await cashuDb.meltQuotes.put(
-                normalizeMeltQuote(meltQuote, payment.method)
+                normalizeMeltQuote({ ...meltQuote, quote }, payment.method)
               );
             }
           }
@@ -580,13 +586,19 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
             })
           );
           if (updates?.mintQuote) {
+            if (updates.mintQuote.quote && updates.mintQuote.quote !== quote) {
+              throw new Error("Mismatched mint quote ID in setPaymentPaid");
+            }
             await cashuDb.mintQuotes.put(
-              normalizeMintQuote(updates.mintQuote, row.method)
+              normalizeMintQuote({ ...updates.mintQuote, quote }, row.method)
             );
           }
           if (updates?.meltQuote) {
+            if (updates.meltQuote.quote && updates.meltQuote.quote !== quote) {
+              throw new Error("Mismatched melt quote ID in setPaymentPaid");
+            }
             await cashuDb.meltQuotes.put(
-              normalizeMeltQuote(updates.meltQuote, row.method)
+              normalizeMeltQuote({ ...updates.meltQuote, quote }, row.method)
             );
           }
         }
@@ -594,12 +606,34 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
       await this.refreshFromDexie();
       return paidDate;
     },
-    async upsertMintQuote(quote: Record<string, any>, method: QuoteMethod) {
-      await cashuDb.mintQuotes.put(normalizeMintQuote(quote, method));
+    async upsertMintQuote(
+      quote: Record<string, any>,
+      method: QuoteMethod,
+      expectedQuoteId?: string
+    ) {
+      if (expectedQuoteId && quote?.quote && quote.quote !== expectedQuoteId) {
+        throw new Error("Mismatched mint quote ID in upsertMintQuote");
+      }
+      const normalized = normalizeMintQuote(
+        expectedQuoteId ? { ...quote, quote: expectedQuoteId } : quote,
+        method
+      );
+      await cashuDb.mintQuotes.put(normalized);
       await this.refreshFromDexie();
     },
-    async upsertMeltQuote(quote: Record<string, any>, method: QuoteMethod) {
-      await cashuDb.meltQuotes.put(normalizeMeltQuote(quote, method));
+    async upsertMeltQuote(
+      quote: Record<string, any>,
+      method: QuoteMethod,
+      expectedQuoteId?: string
+    ) {
+      if (expectedQuoteId && quote?.quote && quote.quote !== expectedQuoteId) {
+        throw new Error("Mismatched melt quote ID in upsertMeltQuote");
+      }
+      const normalized = normalizeMeltQuote(
+        expectedQuoteId ? { ...quote, quote: expectedQuoteId } : quote,
+        method
+      );
+      await cashuDb.meltQuotes.put(normalized);
       await this.refreshFromDexie();
     },
     findPaymentByQuote(quote: string) {
@@ -617,6 +651,7 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
       maxHistory = 200,
       keepQuotes: Iterable<string> = []
     ) {
+      markVaultEnvelopeDirty();
       const keep = new Set(keepQuotes);
       await cashuDb.transaction(
         "rw",
@@ -628,8 +663,35 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
         ],
         async () => {
           const payments = await cashuDb.paymentHistory.toArray();
+          const allMintQuotes = await cashuDb.mintQuotes.toArray();
+          const mintQuoteById = new Map(allMintQuotes.map((q) => [q.quote, q]));
+          const isProtectedParent = (payment: PaymentHistoryRow) => {
+            if (keep.has(payment.quote)) return true;
+            if (payment.parentQuote && keep.has(payment.parentQuote)) {
+              return true;
+            }
+            // Never automatically prune reusable Bolt12/Onchain parent rows
+            // carrying a non-seed NUT-20 privKey or non-final mint quotes.
+            if (payment.direction === "mint" && !payment.parentQuote) {
+              if (
+                payment.privKey &&
+                (payment.method === PaymentMethod.Bolt12 ||
+                  payment.method === PaymentMethod.Onchain)
+              ) {
+                return true;
+              }
+              const mq = mintQuoteById.get(payment.quote);
+              if (mq && !isFinalMintQuote(mq, true)) {
+                return true;
+              }
+            }
+            return false;
+          };
           const paid = sortPayments(
-            payments.filter((payment) => payment.status === "paid")
+            payments.filter(
+              (payment) =>
+                payment.status === "paid" && !isProtectedParent(payment)
+            )
           );
           const deleteRows = paid.slice(
             0,
@@ -645,7 +707,7 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
           }
           const isOrphan = (quote: MintQuoteRow | MeltQuoteRow) =>
             !keep.has(quote.quote);
-          const mintQuotes = (await cashuDb.mintQuotes.toArray()).filter(
+          const mintQuotes = allMintQuotes.filter(
             (quote) =>
               isOrphan(quote) &&
               isFinalMintQuote(quote, settled.has(quote.quote))

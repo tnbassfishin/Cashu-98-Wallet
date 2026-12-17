@@ -256,7 +256,8 @@ export async function mintBolt11(
     const paymentHistoryStore = usePaymentHistoryStore();
     await paymentHistoryStore.upsertMintQuote(
       invoice.mintQuote,
-      PaymentMethod.Bolt11
+      PaymentMethod.Bolt11,
+      invoice.quote
     );
     if (
       paymentHistoryStore.paymentHistory.some((p) => p.quote === invoice.quote)

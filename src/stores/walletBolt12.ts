@@ -256,7 +256,8 @@ export async function checkOfferAndMintBolt12(
     const paymentHistoryStore = usePaymentHistoryStore();
     await paymentHistoryStore.upsertMintQuote(
       normalizedMintQuote,
-      PaymentMethod.Bolt12
+      PaymentMethod.Bolt12,
+      invoice.quote
     );
     if (
       paymentHistoryStore.paymentHistory.some((p) => p.quote === invoice.quote)
