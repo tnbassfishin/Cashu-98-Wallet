@@ -614,6 +614,23 @@ function clearInMemorySecrets(): void {
   }
 }
 
+/**
+ * Halts background workers, network subscriptions, and vault sync writers
+ * before wiping IndexedDB and browser storage so in-flight async tasks cannot
+ * resurrect secrets during a wallet reset.
+ */
+export async function prepareForWalletWipe(): Promise<void> {
+  suppressReactiveSync = true;
+  cachedVaultKey = null;
+  cachedVaultSalt = null;
+  try {
+    await syncChain.catch(() => {});
+  } catch {}
+  try {
+    clearInMemorySecrets();
+  } catch {}
+}
+
 async function hydrateStoresFromSecrets(
   secrets: Record<string, string>,
   keepPlaintextOutOfStorage: boolean

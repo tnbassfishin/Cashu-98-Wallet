@@ -127,35 +127,53 @@ export const useReceiveTokensStore = defineStore("receiveTokensStore", {
         .map((m) => m.url)
         .includes(token.getMint(tokenJson));
     },
-    receiveToken: async function (encodedToken: string) {
+    receiveToken: async function (
+      encodedToken: string,
+      options?: { requireKnownMint?: boolean }
+    ) {
       const mintStore = useMintsStore();
       const walletStore = useWalletStore();
       const receiveStore = useReceiveTokensStore();
       const uiStore = useUiStore();
       const tokenStr = encodedToken || receiveStore.receiveData.tokensBase64;
+      const requireKnownMint = Boolean(options?.requireKnownMint);
 
       if (!tokenStr || tokenStr.length == 0) {
         throw new Error("no tokens provided.");
+      }
+
+      if (requireKnownMint) {
+        const meta = this.decodeToken(tokenStr);
+        if (!meta || !this.knowThisMintOfTokenJson(meta)) {
+          throw new Error(
+            "Refused automatic receive from untrusted or unknown mint."
+          );
+        }
       }
 
       // Resolve P2PK private key(s) locally instead of storing them in shared mutable state
       // across async operations (prevents TOCTOU races and supports multisig P2PK tokens).
       const p2pkPrivateKeys =
         await useP2PKStore().getPrivateKeysForP2PKEncodedToken(tokenStr, {
-          allowUntrustedMintFetch: true,
+          allowUntrustedMintFetch: !requireKnownMint,
         });
       const p2pkPrivateKey: string | string[] =
         p2pkPrivateKeys.length > 1 ? p2pkPrivateKeys : p2pkPrivateKeys[0] ?? "";
       receiveStore.receiveData.p2pkPrivateKey = "";
 
       const tokenJson = await token.decodeFull(tokenStr, {
-        allowUntrustedMintFetch: true,
+        allowUntrustedMintFetch: !requireKnownMint,
       });
       if (tokenJson == undefined) {
         throw new Error("no tokens provided.");
       }
       // check if we have all mints
       if (!this.knowThisMintOfTokenJson(tokenJson)) {
+        if (requireKnownMint) {
+          throw new Error(
+            "Refused automatic receive from untrusted or unknown mint."
+          );
+        }
         // add the mint
         await mintStore.addMint({ url: token.getMint(tokenJson) });
       }
@@ -166,13 +184,27 @@ export const useReceiveTokensStore = defineStore("receiveTokensStore", {
       }
       uiStore.closeDialogs();
     },
-    receiveIfDecodes: async function () {
+    receiveIfDecodes: async function (
+      encodedToken?: string,
+      options?: { requireKnownMint?: boolean }
+    ) {
       try {
-        const decodedToken = this.decodeToken(this.receiveData.tokensBase64);
+        const targetToken =
+          typeof encodedToken === "string"
+            ? encodedToken
+            : this.receiveData.tokensBase64;
+        const decodedToken = this.decodeToken(targetToken);
         if (decodedToken) {
-          await this.receiveToken(this.receiveData.tokensBase64);
+          if (
+            options?.requireKnownMint &&
+            !this.knowThisMintOfTokenJson(decodedToken)
+          ) {
+            return false;
+          }
+          await this.receiveToken(targetToken, options);
           return true;
         }
+        return false;
       } catch (error) {
         console.error(error);
         return false;

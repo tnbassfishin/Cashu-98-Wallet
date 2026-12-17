@@ -598,7 +598,14 @@ export default defineComponent({
       if (this.sendData.tokensBase64) {
         return this.sendData.tokensBase64;
       }
-      if (this.sendData.amount == null || this.sendData.amount <= 0) {
+      if (this.sendingEcash) {
+        return undefined;
+      }
+      if (
+        this.sendData.amount == null ||
+        !Number.isFinite(this.sendData.amount) ||
+        this.sendData.amount <= 0
+      ) {
         throw new Error(
           this.$t("SendTokenDialog.errors.amount_required") as string
         );
@@ -613,57 +620,74 @@ export default defineComponent({
       const sendAmount = Math.floor(
         this.sendData.amount * this.activeUnitCurrencyMultiplyer
       );
-      const mintWallet = await this.mintWallet(
-        this.activeMintUrl,
-        this.activeUnit,
-        true
-      );
-      const request = toPaymentRequest(paymentRequest);
-      const { sendProofs } = await this.sendToRequest(
-        this.activeProofs,
-        mintWallet,
-        request,
-        request.amount == null ? sendAmount : undefined
-      );
-      // History keeps the requested amount, as for ecash sends; the request's fees go in `fee`.
-      const requestedAmount = request.amount?.toNumber() ?? sendAmount;
-      const fee = sumProofAmounts(sendProofs) - requestedAmount;
-      const serialized = this.serializeProofs(sendProofs);
-      if (!serialized) {
+      if (!Number.isSafeInteger(sendAmount) || sendAmount <= 0) {
         throw new Error(
-          this.$t("SendTokenDialog.errors.serialization_failed") as string
+          this.$t("SendTokenDialog.errors.amount_required") as string
         );
       }
-      this.sendData.tokens = "";
-      this.sendData.tokensBase64 = serialized;
-      this.sendData.historyAmount = -requestedAmount;
-      const historyToken = {
-        amount: -requestedAmount,
-        fee,
-        token: serialized,
-        unit: this.activeUnit,
-        mint: this.activeMintUrl,
-        paymentRequest,
-        status: "pending",
-      };
-      // The proofs have already left the wallet: a failed history write must
-      // not stop the payment from being delivered.
+      const uiStore = useUiStore();
+      this.sendingEcash = true;
+      uiStore.beginForegroundPayment();
       try {
-        (historyToken as any).id = await this.addPendingToken(historyToken);
-      } catch (error: any) {
-        notifyApiError(
-          error,
-          this.$t("wallet.notifications.history_save_failed") as string
+        const mintWallet = await this.mintWallet(
+          this.activeMintUrl,
+          this.activeUnit,
+          true
         );
+        const request = toPaymentRequest(paymentRequest);
+        const { sendProofs } = await this.sendToRequest(
+          this.activeProofs,
+          mintWallet,
+          request,
+          request.amount == null ? sendAmount : undefined
+        );
+        // History keeps the requested amount, as for ecash sends; the request's fees go in `fee`.
+        const requestedAmount = request.amount?.toNumber() ?? sendAmount;
+        const fee = sumProofAmounts(sendProofs) - requestedAmount;
+        const serialized = this.serializeProofs(sendProofs);
+        if (!serialized) {
+          throw new Error(
+            this.$t("SendTokenDialog.errors.serialization_failed") as string
+          );
+        }
+        this.sendData.tokens = "";
+        this.sendData.tokensBase64 = serialized;
+        this.sendData.historyAmount = -requestedAmount;
+        const historyToken = {
+          amount: -requestedAmount,
+          fee,
+          token: serialized,
+          unit: this.activeUnit,
+          mint: this.activeMintUrl,
+          paymentRequest,
+          status: "pending",
+        };
+        // The proofs have already left the wallet: a failed history write must
+        // not stop the payment from being delivered.
+        try {
+          (historyToken as any).id = await this.addPendingToken(historyToken);
+        } catch (error: any) {
+          notifyApiError(
+            error,
+            this.$t("wallet.notifications.history_save_failed") as string
+          );
+        }
+        if (!this.g.offline) {
+          this.onTokenPaid(historyToken);
+        }
+        this.sendData.historyToken = historyToken as any;
+        return serialized;
+      } finally {
+        this.sendingEcash = false;
+        uiStore.endForegroundPayment();
       }
-      if (!this.g.offline) {
-        this.onTokenPaid(historyToken);
-      }
-      this.sendData.historyToken = historyToken as any;
-      return serialized;
     },
     lockTokens: async function (mutexPriority: MutexPriority = "normal") {
-      if (this.sendData.amount == null || this.sendData.amount <= 0) {
+      if (
+        this.sendData.amount == null ||
+        !Number.isFinite(this.sendData.amount) ||
+        this.sendData.amount <= 0
+      ) {
         throw new Error("Amount is required");
       }
       if (this.insufficientFunds) {
@@ -685,6 +709,9 @@ export default defineComponent({
       const sendAmount = Math.floor(
         this.sendData.amount * this.activeUnitCurrencyMultiplyer
       );
+      if (!Number.isSafeInteger(sendAmount) || sendAmount <= 0) {
+        throw new Error("Amount is required");
+      }
       try {
         // keep firstProofs, send scndProofs and delete them (invalidate=true)
         const mintWallet = await this.mintWallet(
@@ -738,6 +765,8 @@ export default defineComponent({
         }
       } catch (error: any) {
         console.error(error);
+        notifyApiError(error);
+        throw error;
       }
     },
     sendTokens: async function () {
@@ -745,19 +774,38 @@ export default defineComponent({
       calls send, displays token and kicks off the spendableWorker
       */
       if (this.sendingEcash) return;
+      // Do not bypass payment-request handling (e.g. via Enter key) with a plain bearer send.
+      if (this.sendData.paymentRequest) return;
+      if (
+        this.sendData.amount == null ||
+        !Number.isFinite(this.sendData.amount) ||
+        this.sendData.amount <= 0 ||
+        this.insufficientFunds
+      ) {
+        return;
+      }
+
+      // Fail closed if the user entered a non-empty P2PK pubkey that is invalid:
+      // NEVER silently downgrade a requested P2PK lock to an unlocked bearer token.
+      const rawP2pk =
+        typeof this.sendData.p2pkPubkey === "string"
+          ? this.sendData.p2pkPubkey.trim()
+          : "";
+      if (rawP2pk) {
+        const convertedP2pk = this.maybeConvertNpub(rawP2pk);
+        this.sendData.p2pkPubkey = convertedP2pk;
+        if (!this.isValidPubkey(convertedP2pk)) {
+          notifyApiError(new Error("Invalid P2PK public key"));
+          return;
+        }
+      }
 
       const uiStore = useUiStore();
       this.sendingEcash = true;
       uiStore.beginForegroundPayment();
 
       try {
-        this.sendData.p2pkPubkey = this.maybeConvertNpub(
-          this.sendData.p2pkPubkey
-        );
-        if (
-          this.sendData.p2pkPubkey &&
-          this.isValidPubkey(this.sendData.p2pkPubkey)
-        ) {
+        if (rawP2pk) {
           await this.lockTokens("foreground");
           return;
         }
@@ -765,6 +813,10 @@ export default defineComponent({
         const sendAmount = Math.floor(
           this.sendData.amount * this.activeUnitCurrencyMultiplyer
         );
+        if (!Number.isSafeInteger(sendAmount) || sendAmount <= 0) {
+          return;
+        }
+
         const mintWallet = await this.mintWallet(
           this.activeMintUrl,
           this.activeUnit,
@@ -781,8 +833,7 @@ export default defineComponent({
         );
 
         const tokensBase64 = this.serializeProofs(sendProofs);
-        const historyAmount =
-          -this.sendData.amount * this.activeUnitCurrencyMultiplyer;
+        const historyAmount = -sendAmount;
 
         const historyToken = {
           amount: -sendAmount,

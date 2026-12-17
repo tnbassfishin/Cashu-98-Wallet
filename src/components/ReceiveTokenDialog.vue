@@ -300,7 +300,7 @@ import { usePriceStore } from "src/stores/price";
 import { useSwapStore } from "src/stores/swap";
 import { useSettingsStore } from "src/stores/settings";
 import token from "src/js/token";
-import { safeHttpsImageUrl } from "src/js/url-validation";
+import { assertSafeHttpsUrl, safeHttpsImageUrl } from "src/js/url-validation";
 import { notifyApiError } from "src/js/notify";
 import { Mint, GetInfoResponse } from "@cashu/cashu-ts";
 import { Token } from "@cashu/cashu-ts";
@@ -380,6 +380,14 @@ export default defineComponent({
       if (!newVal) {
         this.fullToken = null;
         return;
+      }
+      // Normalize peanut-encoded emoji tokens in the watcher rather than mutating state inside a computed getter.
+      if (this.decodeToken(newVal) === undefined) {
+        const extracted = this.extractPeanutToken(newVal);
+        if (extracted && this.decodeToken(extracted) !== undefined) {
+          this.receiveData.tokensBase64 = extracted;
+          return;
+        }
       }
       try {
         const decoded = (await token.decodeFull(newVal)) ?? null;
@@ -598,50 +606,44 @@ export default defineComponent({
       }
     },
     // TOKEN METHODS
-    decodePeanut: function (peanut) {
+    extractPeanutToken: function (peanut: unknown): string | undefined {
+      const MAX_PEANUT_INPUT_LENGTH = 256 * 1024;
+      if (
+        typeof peanut !== "string" ||
+        peanut.length === 0 ||
+        peanut.length > MAX_PEANUT_INPUT_LENGTH
+      ) {
+        return undefined;
+      }
       try {
-        let decoded = [];
-        const chars = Array.from(peanut);
-        if (!chars.length) return undefined;
-        const fromVariationSelector = function (char) {
+        const decoded: string[] = [];
+        for (const char of peanut) {
           const codePoint = char.codePointAt(0);
-
+          if (codePoint === undefined) continue;
+          let byte: string | null = null;
           // Handle Variation Selectors (VS1-VS16): U+FE00 to U+FE0F
           if (codePoint >= 0xfe00 && codePoint <= 0xfe0f) {
-            // Maps FE00->0, FE01->1, ..., FE0F->15
-            const byteValue = codePoint - 0xfe00;
-            return String.fromCharCode(byteValue);
+            byte = String.fromCharCode(codePoint - 0xfe00);
+          } else if (codePoint >= 0xe0100 && codePoint <= 0xe01ef) {
+            // Handle Variation Selectors Supplement (VS17-VS256): U+E0100 to U+E01EF
+            byte = String.fromCharCode(codePoint - 0xe0100 + 16);
           }
-
-          // Handle Variation Selectors Supplement (VS17-VS256): U+E0100 to U+E01EF
-          if (codePoint >= 0xe0100 && codePoint <= 0xe01ef) {
-            // Maps E0100->16, E0101->17, ..., E01EF->255
-            const byteValue = codePoint - 0xe0100 + 16;
-            return String.fromCharCode(byteValue);
-          }
-
-          // No Variation Selector
-          return null;
-        };
-        // Check all input chars for peanut data
-        for (const char of chars) {
-          const byte = fromVariationSelector(char);
           if (byte === null && decoded.length > 0) {
             break;
           } else if (byte === null) {
             continue;
           }
-          decoded.push(byte); // got some
+          decoded.push(byte);
         }
-        // Switch out token if we found peanut data
-        decoded = decoded.join("");
-        if (decoded) {
-          this.receiveData.tokensBase64 = decoded;
-        }
-        return this.decodeToken(decoded);
-      } catch (error) {
+        return decoded.length > 0 ? decoded.join("") : undefined;
+      } catch {
         return undefined;
       }
+    },
+    decodePeanut: function (peanut: unknown) {
+      const decoded = this.extractPeanutToken(peanut);
+      if (!decoded) return undefined;
+      return this.decodeToken(decoded);
     },
     getProofs: function (decoded_token: Token) {
       return token.getProofs(decoded_token);
@@ -784,7 +786,11 @@ export default defineComponent({
     },
     fetchUntrustedMintInfo: async function (mintUrl: string) {
       try {
-        const mint = new Mint(mintUrl);
+        const safeUrl = assertSafeHttpsUrl(mintUrl, {
+          allowLocalHttp: true,
+          allowOnionHttp: true,
+        }).toString();
+        const mint = new Mint(safeUrl);
         const info = await mint.getInfo();
         this.untrustedMintInfo = info;
       } catch (error) {

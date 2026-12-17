@@ -10,7 +10,7 @@ import {
   PaymentRequestTransport,
   PaymentRequestTransportType,
 } from "@cashu/cashu-ts";
-import { useMintsStore } from "./mints";
+import { MintClass, useMintsStore } from "./mints";
 import { useSendTokensStore } from "./sendTokensStore";
 import { useNostrStore } from "./nostr";
 import { useTokensStore } from "./tokens";
@@ -323,6 +323,39 @@ export const usePRStore = defineStore("payment-request", {
       const ours = this.ourPaymentRequests.find((r) => r.id === payload.id);
       if (!ours) return false;
       try {
+        const decodedReq = decodePaymentRequest(ours.encoded);
+        // Reject replay against single-use requests that already recorded a payment.
+        if (
+          decodedReq.singleUse &&
+          Array.isArray(ours.receivedPaymentIds) &&
+          ours.receivedPaymentIds.length > 0
+        ) {
+          return false;
+        }
+        assertSafeHttpsUrl(payload.mint, {
+          allowLocalHttp: true,
+          allowOnionHttp: true,
+        });
+        // Reject unit or strict mint mismatches BEFORE contacting any mint endpoint.
+        if (
+          decodedReq.unit &&
+          payload.unit &&
+          decodedReq.unit !== payload.unit
+        ) {
+          return false;
+        }
+        if (
+          decodedReq.mints?.length &&
+          decodedReq.isMintListStrict &&
+          !decodedReq.includesMint(payload.mint)
+        ) {
+          return false;
+        }
+        // Only contact mints already trusted by the wallet.
+        const mintsStore = useMintsStore();
+        if (!mintsStore.mints.some((m) => m.url === payload.mint)) {
+          return false;
+        }
         const wallet = await useWalletStore().mintWallet(
           payload.mint,
           payload.unit,
@@ -330,12 +363,9 @@ export const usePRStore = defineStore("payment-request", {
         );
         const privkeys = useP2PKStore().p2pkKeys.map((k) => k.privateKey);
         // 0 is the floor for an amountless request; ignored when it sets one
-        return wallet.isPaymentRequestSatisfied(
-          decodePaymentRequest(ours.encoded),
-          payload.proofs,
-          0,
-          { privkeys }
-        );
+        return wallet.isPaymentRequestSatisfied(decodedReq, payload.proofs, 0, {
+          privkeys,
+        });
       } catch (e) {
         console.warn("Could not check payment against request:", e);
         return false;
@@ -352,6 +382,13 @@ export const usePRStore = defineStore("payment-request", {
     async decodePaymentRequest(pr: string) {
       const request: PaymentRequest = decodePaymentRequest(pr);
       this.getPaymentRequestTransport(request);
+      let validatedAmount: number | undefined;
+      if (request.amount != null) {
+        validatedAmount = Amount.from(request.amount).toNumber();
+        if (!Number.isSafeInteger(validatedAmount) || validatedAmount <= 0) {
+          throw new Error("Invalid amount in payment request");
+        }
+      }
       const mintsStore = useMintsStore();
       // switch to a listed mint unless the active one is listed already
       if (
@@ -370,15 +407,31 @@ export const usePRStore = defineStore("payment-request", {
         }
       }
 
-      // activate the unit in the payment request
+      // activate the unit in the payment request; fail closed on unsupported unit
+      // to avoid populating an amount in the wrong currency.
       if (request.unit) {
-        // if the activeMint() supports this unit, set it
-        if (mintsStore.activeMint().units.find((u) => u == request.unit)) {
+        const activeMintUnits = mintsStore.activeMint()?.units ?? [];
+        if (activeMintUnits.includes(request.unit)) {
           mintsStore.activeUnit = request.unit;
         } else {
-          notifyWarning(
-            `The mint does not support the unit in the payment request: ${request.unit}`
-          );
+          const eligibleMint = mintsStore.mints.find((m) => {
+            if (
+              request.mints?.length &&
+              request.isMintListStrict &&
+              !request.includesMint(m.url)
+            ) {
+              return false;
+            }
+            return new MintClass(m).units.includes(request.unit as string);
+          });
+          if (eligibleMint) {
+            mintsStore.activeMintUrl = eligibleMint.url;
+            mintsStore.activeUnit = request.unit;
+          } else {
+            const msg = `The mint does not support the unit in the payment request: ${request.unit}`;
+            notifyWarning(msg);
+            throw new Error(msg);
+          }
         }
       }
 
@@ -386,10 +439,9 @@ export const usePRStore = defineStore("payment-request", {
       // Always clear any existing send data so a new payment request starts fresh
       sendTokenStore.clearSendData();
       // if the payment request has an amount, set it
-      if (request.amount) {
+      if (validatedAmount != null) {
         sendTokenStore.sendData.amount =
-          Amount.from(request.amount).toNumber() /
-          mintsStore.activeUnitCurrencyMultiplyer;
+          validatedAmount / mintsStore.activeUnitCurrencyMultiplyer;
       }
       sendTokenStore.sendData.paymentRequest = request;
       if (!sendTokenStore.showSendTokens) {

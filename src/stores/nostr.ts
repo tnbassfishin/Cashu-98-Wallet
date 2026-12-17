@@ -13,7 +13,7 @@ import NDK, {
   NDKTag,
   ProfilePointer,
 } from "@nostr-dev-kit/ndk";
-import { nip19, nip44, verifyEvent } from "nostr-tools";
+import { nip19, nip44 } from "nostr-tools";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js"; // already an installed dependency
 import { useWalletStore } from "./wallet";
 import { generateSecretKey, getPublicKey } from "nostr-tools";
@@ -65,8 +65,24 @@ export enum SignerType {
 }
 
 const MAX_SEEN_NIP17_EVENTS = 1000;
+export const NIP17_REPLAY_WINDOW_SECONDS = 10 * 24 * 60 * 60;
+export const NIP17_MAX_FUTURE_SKEW_SECONDS = 2 * 24 * 60 * 60;
 const inFlightNip17EventIds = new Set<string>();
 let activeNip17Subscription: { stop: () => void } | null = null;
+let nip17ParseQueue: Promise<void> = Promise.resolve();
+
+export function isNip17WrapTimestampValid(
+  createdAt: unknown,
+  nowSec = Math.floor(Date.now() / 1000)
+): boolean {
+  if (typeof createdAt !== "number" || !Number.isFinite(createdAt)) {
+    return false;
+  }
+  return (
+    createdAt > nowSec - NIP17_REPLAY_WINDOW_SECONDS &&
+    createdAt <= nowSec + NIP17_MAX_FUTURE_SKEW_SECONDS
+  );
+}
 
 export const useNostrStore = defineStore("nostr", {
   state: () => {
@@ -515,14 +531,16 @@ export const useNostrStore = defineStore("nostr", {
       activeNip17Subscription = sub;
 
       sub.on("event", (wrapEvent: NDKEvent) => {
+        const nowSec = Math.floor(Date.now() / 1000);
         if (
           !wrapEvent.id ||
           wrapEvent.kind !== 1059 ||
           wrapEvent.tagValue("p") !== this.seedSignerPublicKey ||
+          !isNip17WrapTimestampValid(wrapEvent.created_at, nowSec) ||
           !verifyNdkEventSignature(wrapEvent)
         ) {
           console.warn(
-            "Rejected NIP-17 wrap event with invalid signature or target"
+            "Rejected NIP-17 wrap event with invalid signature, timestamp, or target"
           );
           return;
         }
@@ -544,13 +562,13 @@ export const useNostrStore = defineStore("nostr", {
             )
           );
           const sealEvent = JSON.parse(wappedContent) as NostrEvent;
-          // NIP-59 / NIP-17 verification: verify kind-13 seal signature before trusting inner rumor
+          // NIP-59 / NIP-17 verification: verify kind-13 seal signature with clean field reconstruction
           if (
             !sealEvent ||
             sealEvent.kind !== 13 ||
             typeof sealEvent.pubkey !== "string" ||
             typeof sealEvent.sig !== "string" ||
-            !verifyEvent(sealEvent as any)
+            !verifyNdkEventSignature(sealEvent)
           ) {
             console.warn("Rejected NIP-17 message with invalid seal event");
             return;
@@ -596,9 +614,9 @@ export const useNostrStore = defineStore("nostr", {
         // Persist seen event ID only after full cryptographic verification and cap size
         const eventLog = {
           id: wrapEvent.id,
-          created_at: wrapEvent.created_at ?? Math.floor(Date.now() / 1000),
+          created_at: wrapEvent.created_at ?? nowSec,
         } as NostrEventLog;
-        const tenDaysAgo = Math.floor(Date.now() / 1000) - 10 * 24 * 60 * 60;
+        const tenDaysAgo = nowSec - NIP17_REPLAY_WINDOW_SECONDS;
         const filtered = this.nip17EventIdsWeHaveSeen.filter(
           (e) => e.created_at > tenDaysAgo
         );
@@ -608,8 +626,13 @@ export const useNostrStore = defineStore("nostr", {
             ? filtered.slice(filtered.length - MAX_SEEN_NIP17_EVENTS)
             : filtered;
 
-        this.lastEventTimestamp = Math.floor(Date.now() / 1000);
-        this.parseMessageForEcash(content);
+        this.lastEventTimestamp = nowSec;
+        // Serialize DM processing to prevent concurrent DMs from racing over shared receive dialog state
+        nip17ParseQueue = nip17ParseQueue
+          .then(() => this.parseMessageForEcash(content))
+          .catch((error) => {
+            console.error("Failed to parse NIP-17 message for ecash:", error);
+          });
       });
     },
     parseMessageForEcash: async function (message: string) {
@@ -686,16 +709,21 @@ export const useNostrStore = defineStore("nostr", {
           } catch (e) {
             console.error("Failed to register incoming payment to PR:", e);
           }
-          receiveStore.receiveData.tokensBase64 = tokenStr;
           sendTokensStore.showSendTokens = false;
           if (prStore.receivePaymentRequestsAutomatically && satisfied) {
-            const success = await receiveStore.receiveIfDecodes();
+            // Pass tokenStr directly with requireKnownMint so a concurrent DM
+            // mutating receiveData.tokensBase64 cannot hijack auto-receive.
+            const success = await receiveStore.receiveIfDecodes(tokenStr, {
+              requireKnownMint: true,
+            });
             if (success) {
               prStore.showPRDialog = false;
             } else {
+              receiveStore.receiveData.tokensBase64 = tokenStr;
               notifyWarning("Could not receive incoming payment");
             }
           } else {
+            receiveStore.receiveData.tokensBase64 = tokenStr;
             prStore.showPRDialog = false;
             receiveStore.showReceiveTokens = true;
           }

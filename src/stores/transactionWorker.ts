@@ -895,17 +895,47 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
       return await mintWallet.checkMintQuoteBatch(method, quoteIds);
     },
 
-    mintableAmount(method: IncomingPaymentMethod, quote: Record<string, any>) {
+    mintableAmount(
+      method: IncomingPaymentMethod,
+      quote: Record<string, any>,
+      expectedAmount?: number
+    ) {
+      const safeAmount = (value: unknown): number | null => {
+        try {
+          const parsed = cashuAmountOrZero(value);
+          return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+        } catch {
+          return null;
+        }
+      };
       if (method === PaymentMethod.Bolt11) {
-        return quote.state === MintQuoteState.PAID
-          ? cashuAmountOrZero(quote.amount)
-          : 0;
+        if (quote.state !== MintQuoteState.PAID) {
+          return 0;
+        }
+        const reported = safeAmount(quote.amount);
+        if (reported == null || reported <= 0) {
+          return 0;
+        }
+        if (
+          typeof expectedAmount === "number" &&
+          Number.isSafeInteger(expectedAmount) &&
+          expectedAmount > 0 &&
+          reported !== expectedAmount
+        ) {
+          console.warn(
+            `Rejected Bolt11 batch mint quote with mismatched amount: expected ${expectedAmount}, got ${reported}`
+          );
+          return 0;
+        }
+        return reported;
       }
-      return Math.max(
-        0,
-        cashuAmountOrZero(quote.amount_paid) -
-          cashuAmountOrZero(quote.amount_issued)
-      );
+      const paid = safeAmount(quote.amount_paid);
+      const issued = safeAmount(quote.amount_issued);
+      if (paid == null || issued == null || paid < issued) {
+        return 0;
+      }
+      const diff = paid - issued;
+      return Number.isSafeInteger(diff) && diff > 0 ? diff : 0;
     },
 
     async persistCheckedMintQuote(
@@ -960,7 +990,11 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
           continue;
         }
 
-        const mintAmount = this.mintableAmount(job.method, response);
+        const mintAmount = this.mintableAmount(
+          job.method,
+          response,
+          entry.invoice.amount
+        );
         if (mintAmount > 0) {
           paidEntries.push({ ...entry, mintQuote: response, mintAmount });
         } else {
@@ -1032,7 +1066,11 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
             walletStore
           );
           entry.mintQuote = quote;
-          entry.mintAmount = this.mintableAmount(method, quote);
+          entry.mintAmount = this.mintableAmount(
+            method,
+            quote,
+            entry.invoice.amount
+          );
           if (
             method === PaymentMethod.Bolt11 &&
             quote.state === MintQuoteState.ISSUED
@@ -1085,7 +1123,7 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
           this.markEntryAttempt(entry.queueEntry, now);
         }
         if (proofs.length > 0) {
-          await useProofsStore().addProofs(proofs);
+          await useProofsStore().addMissingProofs(proofs);
         }
         if (method === PaymentMethod.Bolt11) {
           for (const entry of entriesToMint) {

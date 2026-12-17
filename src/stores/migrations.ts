@@ -143,24 +143,44 @@ export const useMigrationsStore = defineStore("migrations", {
         console.log("No invoiceHistory localStorage key to migrate");
         return;
       }
+      let invoiceHistory: unknown;
+      try {
+        invoiceHistory = JSON.parse(raw);
+      } catch (error) {
+        console.warn(
+          "Skipping malformed cashu.invoiceHistory JSON during request field migration:",
+          error
+        );
+        return;
+      }
+      if (!Array.isArray(invoiceHistory)) {
+        console.warn(
+          "Skipping non-array cashu.invoiceHistory during request field migration"
+        );
+        return;
+      }
       let updated = false;
 
-      const invoiceHistory = JSON.parse(raw);
-      const migrated = invoiceHistory.map((invoice) => {
-        const request = invoice.request || invoice.bolt11;
-        if (!request) {
-          return invoice;
-        }
-        if (invoice.request === request && !invoice.bolt11) {
-          return invoice;
-        }
-        updated = true;
-        const { bolt11, ...rest } = invoice as any;
-        return {
-          ...rest,
-          request,
-        };
-      });
+      const migrated = invoiceHistory
+        .filter(
+          (invoice): invoice is Record<string, any> =>
+            Boolean(invoice) && typeof invoice === "object"
+        )
+        .map((invoice) => {
+          const request = invoice.request || invoice.bolt11;
+          if (!request) {
+            return invoice;
+          }
+          if (invoice.request === request && !invoice.bolt11) {
+            return invoice;
+          }
+          updated = true;
+          const { bolt11, ...rest } = invoice;
+          return {
+            ...rest,
+            request,
+          };
+        });
 
       if (updated) {
         localStorage.setItem("cashu.invoiceHistory", JSON.stringify(migrated));

@@ -21,6 +21,7 @@ vi.mock("src/js/notify", async (importOriginal) => ({
 
 import { usePRStore } from "src/stores/payment-request";
 import { useWalletStore } from "src/stores/wallet";
+import { useMintsStore } from "src/stores/mints";
 import { useP2PKStore } from "src/stores/p2pk";
 import { useNostrStore } from "src/stores/nostr";
 import { useReceiveTokensStore } from "src/stores/receiveTokensStore";
@@ -36,6 +37,12 @@ describe("prStore.paymentSatisfiesRequest", () => {
         createdAt: "",
         receivedPaymentIds: [],
       },
+    ];
+    useMintsStore().mints = [
+      {
+        url: "https://mint.example",
+        keysets: [{ id: "009a1f293253e41e", unit: "sat", active: true }],
+      } as any,
     ];
     const isPaymentRequestSatisfied = vi.fn(check);
     const mintWallet = vi

@@ -636,7 +636,7 @@ describe("transaction worker", () => {
     ];
     vi.spyOn(usePaymentHistoryStore(), "upsertMintQuote").mockResolvedValue();
     const addProofs = vi
-      .spyOn(useProofsStore(), "addProofs")
+      .spyOn(useProofsStore(), "addMissingProofs")
       .mockResolvedValue();
     vi.spyOn(useUiStore(), "lockMutex").mockResolvedValue();
     vi.spyOn(useUiStore(), "unlockMutex").mockImplementation(() => {});
@@ -696,7 +696,7 @@ describe("transaction worker", () => {
 
       vi.spyOn(usePaymentHistoryStore(), "upsertMintQuote").mockResolvedValue();
       const addProofs = vi
-        .spyOn(useProofsStore(), "addProofs")
+        .spyOn(useProofsStore(), "addMissingProofs")
         .mockResolvedValue();
       vi.spyOn(useUiStore(), "lockMutex").mockResolvedValue();
       vi.spyOn(useUiStore(), "unlockMutex").mockImplementation(() => {});

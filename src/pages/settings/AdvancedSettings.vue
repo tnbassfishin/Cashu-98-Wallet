@@ -340,9 +340,16 @@ export default defineComponent({
       useUiStore().toggleDebugConsole();
     },
     unsetAllReservedProofs: async function () {
-      // mark all this.proofs as reserved=false
+      // Acquire global wallet mutex before clearing reservation flags so
+      // proofs belonging to an in-flight send/melt are not freed concurrently.
+      const uiStore = useUiStore();
       const proofsStore = useProofsStore();
-      await proofsStore.setReserved(await proofsStore.getProofs(), false);
+      await uiStore.lockMutex("foreground");
+      try {
+        await proofsStore.setReserved(await proofsStore.getProofs(), false);
+      } finally {
+        uiStore.unlockMutex();
+      }
       this.notifySuccess("All reserved proofs unset");
     },
     checkActiveProofsSpendable: async function () {
@@ -390,6 +397,12 @@ export default defineComponent({
     },
     nukeWallet: async function () {
       // Do not silently export plaintext secrets to disk when the user explicitly resets the wallet.
+      // First stop background workers, subscriptions, and vault sync writers so
+      // async callbacks cannot re-persist secrets while storage is being wiped.
+      try {
+        const { prepareForWalletWipe } = await import("src/stores/vault");
+        await prepareForWalletWipe();
+      } catch {}
       // clear dexie tables
       await this.deleteAllTables();
       // clear nostr user databases

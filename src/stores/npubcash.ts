@@ -1,4 +1,4 @@
-import type { MintQuoteState } from "@cashu/cashu-ts";
+import { decodePaymentRequest, type MintQuoteState } from "@cashu/cashu-ts";
 import NDK, { NDKEvent } from "@nostr-dev-kit/ndk";
 import { StorageSerializers, useLocalStorage } from "@vueuse/core";
 import { defineStore } from "pinia";
@@ -127,6 +127,35 @@ const legacyStorageKeys = [
   "cashu.npc.v2.mint",
   "cashu.npc.v2.baseURL",
 ];
+
+const NPUBCASH_USERNAME_REGEX = /^[a-z0-9._+-]{1,64}$/i;
+const MAX_XCASHU_HEADER_LENGTH = 16 * 1024;
+
+export function sanitizeNpubCashUsername(name: unknown): string | null {
+  if (typeof name !== "string") return null;
+  if (!NPUBCASH_USERNAME_REGEX.test(name)) return null;
+  return name;
+}
+
+export function validateXCashuPaymentHeader(header: unknown): string {
+  if (typeof header !== "string") {
+    throw new Error("Invalid X-Cashu payment request header");
+  }
+  const trimmed = header.trim();
+  if (
+    !trimmed ||
+    trimmed.length > MAX_XCASHU_HEADER_LENGTH ||
+    (!trimmed.startsWith("creqA") && !trimmed.startsWith("creqB"))
+  ) {
+    throw new Error("Invalid X-Cashu payment request header");
+  }
+  try {
+    decodePaymentRequest(trimmed);
+  } catch {
+    throw new Error("Invalid X-Cashu payment request header");
+  }
+  return trimmed;
+}
 
 function readStoredBoolean(key: string): boolean | undefined {
   const value = localStorage.getItem(key);
@@ -313,12 +342,17 @@ export const useNpubCashStore = defineStore("npubCash", {
       try {
         const previousAddress = this.address;
         const info = await this.getInfo();
-        if (info.name) {
-          const usernameAddress = info.name + "@" + addressHost;
+        const safeName = sanitizeNpubCashUsername(info.name);
+        if (safeName) {
+          const usernameAddress = safeName + "@" + addressHost;
           if (previousAddress !== usernameAddress) {
-            console.log(`[npub.cash] Logged in as ${info.name}`);
+            console.log(`[npub.cash] Logged in as ${safeName}`);
           }
           this.address = usernameAddress;
+        } else if (info.name) {
+          console.warn(
+            "[npub.cash] Ignored invalid remote username returned by server"
+          );
         }
         if (
           info.mintUrl &&
@@ -798,7 +832,10 @@ export const useNpubCashStore = defineStore("npubCash", {
           if (!paymentHeader) {
             throw new Error("Unexpected reply without payment request");
           }
-          return { username, creq: paymentHeader };
+          return {
+            username,
+            creq: validateXCashuPaymentHeader(paymentHeader),
+          };
         }
         throw new Error(data.message);
       }
@@ -818,8 +855,12 @@ export const useNpubCashStore = defineStore("npubCash", {
         if (data.error) {
           throw new Error(data.message);
         }
+        const safeName = sanitizeNpubCashUsername(data.data?.user?.name);
+        if (!safeName) {
+          throw new Error("Server returned an invalid username");
+        }
         const addressHost = new URL(npubCashHttpUrl(this.baseHost)).hostname;
-        this.address = `${data.data.user.name}@${addressHost}`;
+        this.address = `${safeName}@${addressHost}`;
       } catch (error) {
         console.log(error);
         if (error instanceof Error) {

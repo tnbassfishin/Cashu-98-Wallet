@@ -698,10 +698,7 @@
                   payInvoiceData.blocking ||
                   payInvoiceData.input.amount == null ||
                   payInvoiceData.input.amount <= 0 ||
-                  payInvoiceData.input.amount <
-                    payInvoiceData.lnurlpay.minSendable / 1000 ||
-                  payInvoiceData.input.amount >
-                    payInvoiceData.lnurlpay.maxSendable / 1000 ||
+                  lnurlAmountOutOfBounds ||
                   insufficientFunds
                 "
                 :loading="payInvoiceData.blocking"
@@ -851,9 +848,18 @@ export default defineComponent({
     },
     "payInvoiceData.lnurlpay": {
       handler: function (newVal) {
-        if (newVal && newVal.maxSendable == newVal.minSendable) {
-          // Set fixed amount
-          this.payInvoiceData.input.amount = newVal.minSendable / 1000;
+        if (
+          newVal &&
+          newVal.maxSendable == newVal.minSendable &&
+          newVal.minSendable > 0
+        ) {
+          // Preserve unit-converted fixed amount set by walletStore; otherwise convert msat to active display unit.
+          if (this.payInvoiceData.input.amount == null) {
+            const converted = this.msatToDisplayUnit(newVal.minSendable);
+            if (converted != null) {
+              this.payInvoiceData.input.amount = converted;
+            }
+          }
           this.showNumericKeyboard = false;
         } else {
           this.showNumericKeyboard = true;
@@ -1139,6 +1145,31 @@ export default defineComponent({
         this.payInvoiceData.input.amount * this.activeUnitCurrencyMultiplyer
       );
     },
+    lnurlAmountOutOfBounds: function (): boolean {
+      const lnurlpay = this.payInvoiceData?.lnurlpay;
+      const amount = this.payInvoiceData?.input?.amount;
+      if (
+        !lnurlpay ||
+        amount == null ||
+        !Number.isFinite(amount) ||
+        amount <= 0
+      ) {
+        return true;
+      }
+      if (
+        lnurlpay.minSendable > 0 &&
+        lnurlpay.minSendable === lnurlpay.maxSendable
+      ) {
+        return false;
+      }
+      const amountMsat = this.displayUnitToMsat(amount);
+      if (amountMsat == null) {
+        return true;
+      }
+      return (
+        amountMsat < lnurlpay.minSendable || amountMsat > lnurlpay.maxSendable
+      );
+    },
     maxAmountFromBalance: function (): number {
       if (!this.payInvoiceData.lnurlpay) return Infinity;
       // Convert balance to the unit being displayed (e.g., sats -> BTC)
@@ -1173,6 +1204,40 @@ export default defineComponent({
     ...mapActions(useCameraStore, ["closeCamera", "showCamera"]),
     formatCurrency(value: number, currency: string, showBalance = false) {
       return useUiStore().formatCurrency(value, currency, showBalance);
+    },
+    msatToDisplayUnit(msat: number): number | null {
+      if (!Number.isFinite(msat) || msat <= 0) return null;
+      if (this.activeUnit === "msat") return msat;
+      if (this.activeUnit === "sat") return msat / 1000;
+      if (this.activeUnit === "usd" || this.activeUnit === "eur") {
+        const prices = this.bitcoinPrices ?? {};
+        const rate = Number(
+          prices[this.activeUnit.toUpperCase()] ??
+            prices[this.activeUnit.toLowerCase()]
+        );
+        if (Number.isFinite(rate) && rate > 0) {
+          return (msat / 1000) * (rate / 1e8);
+        }
+        return null;
+      }
+      return null;
+    },
+    displayUnitToMsat(amount: number): number | null {
+      if (!Number.isFinite(amount) || amount <= 0) return null;
+      if (this.activeUnit === "msat") return Math.round(amount);
+      if (this.activeUnit === "sat") return Math.round(amount * 1000);
+      if (this.activeUnit === "usd" || this.activeUnit === "eur") {
+        const prices = this.bitcoinPrices ?? {};
+        const rate = Number(
+          prices[this.activeUnit.toUpperCase()] ??
+            prices[this.activeUnit.toLowerCase()]
+        );
+        if (Number.isFinite(rate) && rate > 0) {
+          return Math.round((amount / (rate / 1e8)) * 1000);
+        }
+        return null;
+      }
+      return null;
     },
     canPay: function () {
       if (!this.payInvoiceData.invoice) return false;

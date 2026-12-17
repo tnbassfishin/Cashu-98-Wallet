@@ -626,7 +626,30 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
         await this.refreshFromDexie();
         return;
       }
-      const invoices = JSON.parse(raw) as LegacyInvoiceHistory[];
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch (error) {
+        console.warn(
+          "Skipping malformed legacy cashu.invoiceHistory JSON during migration:",
+          error
+        );
+        localStorage.removeItem("cashu.invoiceHistory");
+        await this.refreshFromDexie();
+        return;
+      }
+      if (!Array.isArray(parsed)) {
+        console.warn(
+          "Skipping non-array legacy cashu.invoiceHistory during migration"
+        );
+        localStorage.removeItem("cashu.invoiceHistory");
+        await this.refreshFromDexie();
+        return;
+      }
+      const invoices = parsed.filter(
+        (invoice): invoice is LegacyInvoiceHistory =>
+          Boolean(invoice) && typeof invoice === "object"
+      );
       const builtRows = invoices.map((invoice) =>
         buildPaymentRowsFromLegacyInvoice(invoice)
       );
