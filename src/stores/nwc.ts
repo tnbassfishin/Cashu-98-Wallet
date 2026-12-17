@@ -288,6 +288,9 @@ export const useNWCStore = defineStore("nwc", {
           mintWallet,
           trimmedInvoice
         );
+        if (meltQuote && !meltQuote.request) {
+          meltQuote = { ...meltQuote, request: trimmedInvoice };
+        }
       } catch {
         notifyWarning("NWC: Error requesting melt quote");
         return {
@@ -801,6 +804,13 @@ export const useNWCStore = defineStore("nwc", {
       if (this.listeningInFlight) {
         return;
       }
+      // Defense-in-depth: never start NWC or generate a new keypair while vault is locked.
+      try {
+        const { useVaultStore } = await import("./vault");
+        if (useVaultStore().locked) {
+          return;
+        }
+      } catch {}
       this.listeningInFlight = true;
       let conn: NWCConnection | undefined;
       try {

@@ -263,6 +263,7 @@ import {
 } from "@lucide/vue";
 
 import { useMigrationsStore } from "src/stores/migrations";
+import { useVaultStore } from "src/stores/vault";
 
 declare const windowMixin: any;
 declare const GIT_COMMIT: string;
@@ -584,6 +585,10 @@ export default {
     },
     handleVisibilityChange: function () {
       if (document.visibilityState === "visible") {
+        // Never spin up NWC or generate replacement keypairs while the encrypted vault is locked.
+        if (useVaultStore().locked) {
+          return;
+        }
         console.log("### App brought to foreground, checking NWC...");
         if (this.nwcEnabled) {
           this.listenToNWCCommands();
@@ -662,13 +667,20 @@ export default {
     const MAX_DEEP_LINK_TOKEN_CHARS = 256 * 1024;
     const MAX_DEEP_LINK_LIGHTNING_CHARS = 16 * 1024;
     if (params.get("token") || hash.includes("token")) {
-      const rawToken = (params.get("token") ||
+      let rawToken = (params.get("token") ||
         hash.split("token=")[1] ||
         "") as string;
+      if (!params.get("token") && rawToken) {
+        try {
+          rawToken = decodeURIComponent(rawToken);
+        } catch {}
+      }
       const tokenBase64 = rawToken.split(/[&#\s]/)[0].trim();
+      const isValidTokenPrefix =
+        tokenBase64.startsWith("cashuA") || tokenBase64.startsWith("cashuB");
       if (tokenBase64.length > MAX_DEEP_LINK_TOKEN_CHARS) {
         console.warn("Ignored oversized token deep-link parameter");
-      } else {
+      } else if (isValidTokenPrefix) {
         // make sure to react only to tokens not in the users history
         let seen = false;
         for (let i = 0; i < this.historyTokens.length; i++) {
@@ -745,12 +757,13 @@ export default {
     // show welcome dialog
     this.showWelcomePage();
 
-    // listen to NWC commands if enabled
-    if (this.nwcEnabled) {
+    // listen to NWC commands if enabled (only when encrypted vault is unlocked)
+    const vaultLocked = useVaultStore().locked;
+    if (this.nwcEnabled && !vaultLocked) {
       this.listenToNWCCommands();
     }
 
-    if (this.enablePaymentRequest && hasSeed) {
+    if (this.enablePaymentRequest && hasSeed && !vaultLocked) {
       this.subscribeToNip17DirectMessages();
     }
 

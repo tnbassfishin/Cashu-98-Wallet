@@ -168,10 +168,20 @@ async function fetchTipHeightSafe(apiBase: string): Promise<number | null> {
   }
 }
 
+const MAX_EXPLORER_TXS = 100;
+const MAX_EXPLORER_VOUTS = 500;
+
 function txConfirmations(tx: any, tipHeight: number | null): number {
-  if (!tx?.status?.confirmed || !tx.status.block_height) return 0;
+  const blockHeight = Number(tx?.status?.block_height);
+  if (
+    !tx?.status?.confirmed ||
+    !Number.isSafeInteger(blockHeight) ||
+    blockHeight <= 0
+  ) {
+    return 0;
+  }
   if (tipHeight === null) return 0;
-  return Math.max(0, tipHeight - tx.status.block_height + 1);
+  return Math.max(0, tipHeight - blockHeight + 1);
 }
 
 function txConfirmed(
@@ -206,25 +216,49 @@ export async function fetchAddressTxMetadata(
   if (!Array.isArray(txs)) {
     throw new Error("invalid address transactions response");
   }
-  const incoming = txs.find((tx: any) =>
-    tx.vout?.some(
-      (output: any) => output.scriptpubkey_address === normalizedAddress
-    )
+  const boundedTxs = txs.slice(0, MAX_EXPLORER_TXS);
+  const incoming = boundedTxs.find(
+    (tx: any) =>
+      tx &&
+      typeof tx === "object" &&
+      Array.isArray(tx.vout) &&
+      tx.vout
+        .slice(0, MAX_EXPLORER_VOUTS)
+        .some(
+          (output: any) => output?.scriptpubkey_address === normalizedAddress
+        )
   );
   if (!incoming || !isValidTxid(incoming.txid)) return null;
-  const amount = incoming.vout
-    .filter((output: any) => output.scriptpubkey_address === normalizedAddress)
-    .reduce((sum: number, output: any) => sum + Number(output.value || 0), 0);
+  let amount = 0;
+  for (const output of incoming.vout.slice(0, MAX_EXPLORER_VOUTS)) {
+    if (output?.scriptpubkey_address !== normalizedAddress) continue;
+    const val = Number(output.value);
+    if (!Number.isSafeInteger(val) || val < 0) {
+      throw new Error("invalid transaction output value");
+    }
+    amount += val;
+    if (!Number.isSafeInteger(amount)) {
+      throw new Error("transaction amount overflow");
+    }
+  }
   const tipHeight = await fetchTipHeightSafe(apiBase);
   const confirmations = txConfirmations(incoming, tipHeight);
+  const rawBlockHeight = Number(incoming.status?.block_height);
+  const rawBlockTime = Number(incoming.status?.block_time);
   return {
     txid: incoming.txid,
     amount,
     confirmed: txConfirmed(incoming, confirmations, confirmationThreshold),
     confirmations,
     confirmationThreshold,
-    blockHeight: incoming.status?.block_height,
-    blockTime: incoming.status?.block_time,
+    blockHeight:
+      Number.isSafeInteger(rawBlockHeight) && rawBlockHeight > 0
+        ? rawBlockHeight
+        : undefined,
+    blockTime:
+      Number.isSafeInteger(rawBlockTime) && rawBlockTime > 0
+        ? rawBlockTime
+        : undefined,
     url: `${mempoolWebBase(apiBase)}/tx/${encodeURIComponent(incoming.txid)}`,
   };
 }
@@ -257,13 +291,21 @@ export async function fetchTxMetadata(
   }
   const tipHeight = await fetchTipHeightSafe(apiBase);
   const confirmations = txConfirmations(tx, tipHeight);
+  const rawBlockHeight = Number(tx.status?.block_height);
+  const rawBlockTime = Number(tx.status?.block_time);
   return {
     txid: normalizedTxid,
     confirmed: txConfirmed(tx, confirmations, confirmationThreshold),
     confirmations,
     confirmationThreshold,
-    blockHeight: tx.status?.block_height,
-    blockTime: tx.status?.block_time,
+    blockHeight:
+      Number.isSafeInteger(rawBlockHeight) && rawBlockHeight > 0
+        ? rawBlockHeight
+        : undefined,
+    blockTime:
+      Number.isSafeInteger(rawBlockTime) && rawBlockTime > 0
+        ? rawBlockTime
+        : undefined,
     url: `${mempoolWebBase(apiBase)}/tx/${encodeURIComponent(normalizedTxid)}`,
   };
 }

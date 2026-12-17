@@ -138,6 +138,7 @@ import { useMintsStore } from "../stores/mints";
 import { useSettingsStore } from "../stores/settings";
 import { getShortUrl } from "../js/wallet-helpers";
 import { assertSafeHttpsUrl } from "src/js/url-validation";
+import { notifyError } from "src/js/notify";
 import { decodePaymentRequest } from "@cashu/cashu-ts";
 
 export default {
@@ -236,11 +237,32 @@ export default {
           }
           throw new Error(`API error: ${response.status}`);
         }
-        this.mintInfo = (await response.json()) as MintRead;
-        if (!this.mintInfo) {
+        const parsedInfo = (await response.json()) as MintRead;
+        if (
+          !parsedInfo ||
+          typeof parsedInfo !== "object" ||
+          Array.isArray(parsedInfo)
+        ) {
           this.mintNotAudited = true;
           throw new Error(`This mint is not being audited yet.`);
         }
+        const safeBalance =
+          typeof parsedInfo.balance === "number" &&
+          Number.isFinite(parsedInfo.balance) &&
+          parsedInfo.balance >= 0
+            ? parsedInfo.balance
+            : 0;
+        const safeDonations =
+          typeof parsedInfo.sum_donations === "number" &&
+          Number.isFinite(parsedInfo.sum_donations) &&
+          parsedInfo.sum_donations >= 0
+            ? parsedInfo.sum_donations
+            : 0;
+        this.mintInfo = {
+          ...parsedInfo,
+          balance: safeBalance,
+          sum_donations: safeDonations,
+        };
       } catch (err) {
         console.error("Error fetching mint info:", err);
         throw err;
@@ -302,8 +324,11 @@ export default {
           throw new Error("Auditor did not return a payment request");
         }
         const paymentRequest = paymentRequestString.replace(/"/g, "").trim();
-        // Restrict auditor responses strictly to Cashu payment requests (NUT-18)
-        if (!/^creq[ab]/i.test(paymentRequest)) {
+        // Restrict auditor responses strictly to bounded Cashu payment requests (NUT-18)
+        if (
+          paymentRequest.length > 16_384 ||
+          !/^creq[ab]/i.test(paymentRequest)
+        ) {
           throw new Error("Auditor returned an unsupported payment request");
         }
         const decodedRequest = decodePaymentRequest(paymentRequest);
@@ -315,6 +340,11 @@ export default {
             "Auditor payment request does not match the audited mint"
           );
         }
+        if (decodedRequest.unit && decodedRequest.unit !== "sat") {
+          throw new Error(
+            `Auditor payment request uses unexpected unit: ${decodedRequest.unit}`
+          );
+        }
         await mintStore.activateMintUrl(this.mintUrl);
         await mintStore.activateUnit("sat");
         await walletStore.handlePaymentRequest(paymentRequest);
@@ -322,6 +352,11 @@ export default {
         this.$emit("close");
       } catch (err) {
         console.error("Error fetching auditor payment requests:", err);
+        notifyError(
+          err instanceof Error
+            ? err.message
+            : "Could not fetch auditor payment request"
+        );
       }
     },
     async loadMoreSwaps() {

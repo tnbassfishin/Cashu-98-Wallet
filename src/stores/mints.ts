@@ -61,6 +61,18 @@ export function isValidVerifiedMintKeys(
   ) {
     return false;
   }
+  if (meta?.unit && entry.unit !== undefined && entry.unit !== meta.unit) {
+    return false;
+  }
+  if (
+    meta?.input_fee_ppk !== undefined &&
+    meta?.input_fee_ppk !== null &&
+    entry.input_fee_ppk !== undefined &&
+    entry.input_fee_ppk !== null &&
+    entry.input_fee_ppk !== meta.input_fee_ppk
+  ) {
+    return false;
+  }
   return Keyset.verifyKeysetId({
     ...entry,
     unit: entry.unit ?? meta?.unit,
@@ -158,6 +170,7 @@ type BlindSignatureAudit = {
 // state on purpose: activeMint() reads it during render, and changing it must
 // not make components re-render.
 let mintActivationsInFlight = 0;
+const inFlightAddMintByUrl = new Map<string, Promise<StoredMint>>();
 
 export const useMintsStore = defineStore("mints", {
   state: () => {
@@ -363,9 +376,17 @@ export const useMintsStore = defineStore("mints", {
       })
         .toString()
         .replace(/\/+$/, "");
+      if (
+        validatedUrl !== oldMint.url &&
+        this.mints.some((m, i) => i !== index && m.url === validatedUrl)
+      ) {
+        throw new Error("A mint with this URL already exists");
+      }
+      const urlChanged = validatedUrl !== oldMint.url;
       const updatedMint: StoredMint = {
         ...newMint,
         url: validatedUrl,
+        ...(urlChanged ? { keys: [], keysets: [], info: undefined } : {}),
       };
       this.mints[index] = updatedMint;
       if (this.activeMintUrl === oldMint.url) {
@@ -395,60 +416,79 @@ export const useMintsStore = defineStore("mints", {
       addMintData: { url: string; nickname?: string },
       verbose = false
     ): Promise<StoredMint> {
-      let url = addMintData.url;
-      this.addMintBlocking = true;
-      try {
-        // sanitize and validate url (HTTPS required except localhost / .onion)
-        const sanitizeUrl = (rawUrl: string): string => {
-          let cleanedUrl = rawUrl.trim().replace(/\/+$/, "");
-          if (!/^[a-z][a-z\d+.-]*:\/\//i.test(cleanedUrl)) {
-            cleanedUrl = "https://" + cleanedUrl;
+      // sanitize and validate url (HTTPS required except localhost / .onion)
+      const sanitizeUrl = (rawUrl: string): string => {
+        let cleanedUrl = rawUrl.trim().replace(/\/+$/, "");
+        if (!/^[a-z][a-z\d+.-]*:\/\//i.test(cleanedUrl)) {
+          cleanedUrl = "https://" + cleanedUrl;
+        }
+        const validated = assertSafeHttpsUrl(cleanedUrl, {
+          allowLocalHttp: true,
+          allowOnionHttp: true,
+        });
+        return validated.toString().replace(/\/+$/, "");
+      };
+      const url = sanitizeUrl(addMintData.url);
+
+      const inFlight = inFlightAddMintByUrl.get(url);
+      if (inFlight) {
+        return await inFlight;
+      }
+
+      const task = (async (): Promise<StoredMint> => {
+        let insertedNewMint = false;
+        this.addMintBlocking = true;
+        try {
+          const existing = this.mints.find((m) => m.url === url);
+          if (existing) {
+            if (verbose) {
+              notifySuccess(this.t("wallet.mint.notifications.already_added"));
+            }
+            return existing;
           }
-          const validated = assertSafeHttpsUrl(cleanedUrl, {
-            allowLocalHttp: true,
-            allowOnionHttp: true,
-          });
-          return validated.toString().replace(/\/+$/, "");
-        };
-        url = sanitizeUrl(url);
 
-        const mintToAdd: StoredMint = {
-          url: url,
-          keys: [],
-          keysets: [],
-          nickname: addMintData.nickname,
-        };
+          const mintToAdd: StoredMint = {
+            url: url,
+            keys: [],
+            keysets: [],
+            nickname: addMintData.nickname,
+          };
 
-        // we have no mints at all
-        if (this.mints.length === 0) {
-          this.mints = [mintToAdd];
-        } else if (this.mints.filter((m) => m.url === url).length === 0) {
-          // we don't have this mint yet
-          // add mint to this.mints so it can be activated in
-          this.mints.push(mintToAdd);
-        } else {
-          // we already have this mint
+          if (this.mints.length === 0) {
+            this.mints = [mintToAdd];
+          } else {
+            this.mints.push(mintToAdd);
+          }
+          insertedNewMint = true;
+
+          await this.activateMint(mintToAdd, false, true);
           if (verbose) {
-            notifySuccess(this.t("wallet.mint.notifications.already_added"));
+            await notifySuccess(this.t("wallet.mint.notifications.added"));
           }
-          return mintToAdd;
-        }
-        await this.activateMint(mintToAdd, false, true);
-        if (verbose) {
-          await notifySuccess(this.t("wallet.mint.notifications.added"));
-        }
 
-        // Trigger Nostr backup if enabled
-        this.triggerNostrBackup();
+          // Trigger Nostr backup if enabled
+          this.triggerNostrBackup();
 
-        return mintToAdd;
-      } catch (error) {
-        // activation failed, we remove the mint again from local storage
-        this.mints = this.mints.filter((m) => m.url !== url);
-        throw error;
+          return this.mints.find((m) => m.url === url) ?? mintToAdd;
+        } catch (error) {
+          // Only roll back if this call inserted the mint
+          if (insertedNewMint) {
+            this.mints = this.mints.filter((m) => m.url !== url);
+          }
+          throw error;
+        } finally {
+          this.showAddMintDialog = false;
+          this.addMintBlocking = false;
+        }
+      })();
+
+      inFlightAddMintByUrl.set(url, task);
+      try {
+        return await task;
       } finally {
-        this.showAddMintDialog = false;
-        this.addMintBlocking = false;
+        if (inFlightAddMintByUrl.get(url) === task) {
+          inFlightAddMintByUrl.delete(url);
+        }
       }
     },
     activateMintUrl: async function (
@@ -745,30 +785,38 @@ export const useMintsStore = defineStore("mints", {
         const mintClass = new MintClass(mint);
         const keysets = await this.fetchMintKeysets(mint);
         const keysetMetaById = new Map(keysets.map((k) => [k.id, k]));
+        const getStoredMint = (): StoredMint => {
+          const stored = this.mints.find((m) => m.url === mint.url);
+          if (!stored) {
+            throw new Error("Mint was removed while refreshing keys");
+          }
+          return stored;
+        };
         // if we do not have any keys yet, fetch them
         if (mint.keys.length === 0 || mint.keys.length == undefined) {
           const keys = await mintClass.api.getKeys();
+          // Require every /v1/keys entry to correspond to a keyset already validated
+          // via /v1/keysets so rogue keysets cannot bypass validateKeysetsForMint.
           const validKeys = Array.isArray(keys?.keysets)
-            ? keys.keysets.filter((entry) =>
-                isValidVerifiedMintKeys(entry, keysetMetaById.get(entry?.id))
-              )
+            ? keys.keysets.filter((entry) => {
+                const meta = keysetMetaById.get(entry?.id);
+                return Boolean(meta) && isValidVerifiedMintKeys(entry, meta);
+              })
             : [];
           if (validKeys.length === 0) {
             throw new Error("Mint returned no valid keysets from /v1/keys");
           }
-          // store keys in mint and update local storage
-          this.mints.filter((m) => m.url === mint.url)[0].keys = validKeys;
+          getStoredMint().keys = validKeys;
         }
         // reload mint from local storage
-        mint = this.mints.filter((m) => m.url === mint.url)[0];
+        mint = getStoredMint();
         // defensively drop any corrupted or unverified entries before lookup
-        mint.keys = (mint.keys || []).filter((entry) =>
-          isValidVerifiedMintKeys(
-            entry,
+        mint.keys = (mint.keys || []).filter((entry) => {
+          const meta =
             keysetMetaById.get(entry?.id) ??
-              mint.keysets?.find((k) => k.id === entry?.id)
-          )
-        );
+            mint.keysets?.find((k) => k.id === entry?.id);
+          return Boolean(meta) && isValidVerifiedMintKeys(entry, meta);
+        });
 
         // for each keyset we do not have keys for, fetch keys
         for (const keyset of keysets) {
@@ -786,17 +834,15 @@ export const useMintsStore = defineStore("mints", {
                 `Mint returned invalid or unverified keys for keyset ${keyset.id}`
               );
             }
-            // store keys in mint and update local storage
-            this.mints
-              .filter((m) => m.url === mint.url)[0]
-              .keys.push(matchedKey);
+            const stored = getStoredMint();
+            stored.keys.push(matchedKey);
+            mint = stored;
           }
         }
 
-        this.mints.filter((m) => m.url === mint.url)[0].lastKeysetsUpdated =
-          new Date().toISOString();
-        // return the mint with keys set
-        return this.mints.filter((m) => m.url === mint.url)[0];
+        const finalMint = getStoredMint();
+        finalMint.lastKeysetsUpdated = new Date().toISOString();
+        return finalMint;
       } catch (error: any) {
         console.error(error);
         try {

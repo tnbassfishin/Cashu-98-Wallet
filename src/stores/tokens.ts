@@ -142,12 +142,35 @@ export const useTokensStore = defineStore("tokens", {
         await this.refreshEcashHistory();
         return;
       }
-      const historyTokens = (JSON.parse(raw) as HistoryToken[]).map(
-        (historyToken) => ({
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch (error) {
+        console.warn(
+          "Skipping malformed legacy cashu.historyTokens JSON during migration:",
+          error
+        );
+        localStorage.removeItem("cashu.historyTokens");
+        await this.refreshEcashHistory();
+        return;
+      }
+      if (!Array.isArray(parsed)) {
+        console.warn(
+          "Skipping non-array legacy cashu.historyTokens during migration"
+        );
+        localStorage.removeItem("cashu.historyTokens");
+        await this.refreshEcashHistory();
+        return;
+      }
+      const historyTokens = parsed
+        .filter(
+          (entry): entry is HistoryToken =>
+            Boolean(entry) && typeof entry === "object" && !Array.isArray(entry)
+        )
+        .map((historyToken) => ({
           ...historyToken,
           id: historyToken.id || uuidv4(),
-        })
-      );
+        }));
       await cashuDb.ecashHistory.bulkPut(historyTokens);
       localStorage.removeItem("cashu.historyTokens");
       await this.refreshEcashHistory();
@@ -244,10 +267,16 @@ export const useTokensStore = defineStore("tokens", {
         if (options.newToken) {
           changes.token = options.newToken;
         }
-        if (options.newAmount) {
+        if (options.newAmount !== undefined) {
+          if (!Number.isFinite(options.newAmount) || options.newAmount < 0) {
+            throw new Error("Invalid history token amount");
+          }
           changes.amount = options.newAmount * Math.sign(historyToken.amount);
         }
-        if (options.addAmount) {
+        if (options.addAmount !== undefined) {
+          if (!Number.isFinite(options.addAmount) || options.addAmount < 0) {
+            throw new Error("Invalid history token amount increment");
+          }
           const amount = changes.amount ?? historyToken.amount;
           changes.amount =
             amount > 0

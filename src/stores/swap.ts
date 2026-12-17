@@ -167,6 +167,10 @@ export const useSwapStore = defineStore("swap", {
           notifyError("Not enough balance on source mint");
           return;
         }
+        // Ensure quote.request is populated for outgoing history deduplication
+        if (!meltQuote.request) {
+          meltQuote.request = mintQuote.request;
+        }
         // Track the destination mint quote right before melting so funds are
         // recoverable if the melt succeeds and checkInvoiceBolt11 drops.
         useTransactionWorkerStore().addInvoiceToChecker(mintQuote.quote, true);
@@ -311,6 +315,9 @@ export const useSwapStore = defineStore("swap", {
           meltQuote.amount + meltQuote.fee_reserve + inputFees;
         if (maxRequired > tokenAmount) {
           throw new Error("Melt quote exceeds available token amount");
+        }
+        if (!meltQuote.request) {
+          meltQuote.request = mintQuote.request;
         }
         // Persist external bearer proofs into IndexedDB before melting so
         // exact-match melt paths can safely reserve and recover them on failure/reload.

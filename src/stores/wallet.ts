@@ -1382,13 +1382,33 @@ export const useWalletStore = defineStore("wallet", {
 
       let unsubscribe: (() => void) | undefined;
       let cleanupRequested = false;
+      let cleanedUp = false;
+      let incrementedConnections = false;
       const cleanup = () => {
+        if (cleanedUp) {
+          if (unsubscribe && cleanupRequested) {
+            const fn = unsubscribe;
+            unsubscribe = undefined;
+            fn();
+          }
+          return;
+        }
+        cleanedUp = true;
         if (unsubscribe) {
-          unsubscribe();
+          const fn = unsubscribe;
+          unsubscribe = undefined;
+          fn();
         } else {
           cleanupRequested = true;
         }
         activeSentTokenSubscriptions.delete(subscriptionKey);
+        if (incrementedConnections) {
+          incrementedConnections = false;
+          this.activeWebsocketConnections = Math.max(
+            0,
+            this.activeWebsocketConnections - 1
+          );
+        }
       };
       activeSentTokenSubscriptions.set(subscriptionKey, cleanup);
 
@@ -1401,6 +1421,7 @@ export const useWalletStore = defineStore("wallet", {
         const proofs = token.getProofs(tokenJson);
         const oneProof = [proofs[0]];
         this.activeWebsocketConnections++;
+        incrementedConnections = true;
         const wallet = await this.mintWallet(
           historyToken.mint,
           historyToken.unit
@@ -1409,6 +1430,9 @@ export const useWalletStore = defineStore("wallet", {
         unsubscribe = await wallet.on.proofStateUpdates(
           toProofs(oneProof),
           async (proofState: ProofState & { proof: Proof }) => {
+            if (!proofState || typeof proofState !== "object") {
+              return;
+            }
             console.log(`Websocket: proof state updated: ${proofState.state}`);
             if (
               proofState.state == CheckStateEnum.SPENT &&
@@ -1416,7 +1440,10 @@ export const useWalletStore = defineStore("wallet", {
             ) {
               proofCheckInProgress = true;
               try {
-                const tokenSpent = await this.checkTokenSpendable(historyToken);
+                const tokenSpent = await this.checkTokenSpendable(
+                  historyToken,
+                  false
+                );
                 if (tokenSpent) {
                   sendTokensStore.showSendTokens = false;
                   cleanup();
@@ -1450,8 +1477,6 @@ export const useWalletStore = defineStore("wallet", {
           "Error in websocket subscription. The transaction worker remains active.",
           error
         );
-      } finally {
-        this.activeWebsocketConnections--;
       }
     },
     mintOnPaid: mintOnPaidBolt11,
@@ -1476,9 +1501,15 @@ export const useWalletStore = defineStore("wallet", {
       unit: string,
       method: PaymentMethod = PaymentMethod.Bolt11
     ) {
+      // Prefer quote.request so NWC, swap, and Multinut melts record the exact
+      // invoice being paid rather than a stale/empty payInvoiceData.input.request.
+      const resolvedRequest =
+        typeof quote.request === "string" && quote.request.trim()
+          ? quote.request.trim()
+          : this.payInvoiceData.input.request || "";
       const invoice = {
         amount: -(quote.amount + quote.fee_reserve),
-        request: this.payInvoiceData.input.request,
+        request: resolvedRequest,
         quote: quote.quote,
         memo: "Outgoing invoice",
         date: currentDateStr(),
@@ -1489,7 +1520,7 @@ export const useWalletStore = defineStore("wallet", {
         type: method,
         network:
           method === PaymentMethod.Onchain
-            ? onchainNetwork(this.payInvoiceData.input.request || quote.request)
+            ? onchainNetwork(resolvedRequest || quote.request)
             : undefined,
       };
       this.invoiceHistory.push(invoice);
@@ -1789,14 +1820,24 @@ export const useWalletStore = defineStore("wallet", {
         this.payInvoiceData.input.request = req;
         await this.handleBolt11InvoiceBolt11();
       } else if (req.toLowerCase().startsWith("lightning:")) {
-        const ln = req.slice(10);
+        const ln = req.slice(10).trim();
         if (ln.toLowerCase().startsWith("lno1")) {
           await this.handleBolt12Offer(ln);
+        } else if (ln.toLowerCase().startsWith("lnurl1")) {
+          this.payInvoiceData.input.request = ln;
+          await this.lnurlPayFirst(ln);
         } else {
           this.payInvoiceData.input.request = ln;
           await this.handleBolt11InvoiceBolt11();
         }
       } else if (req.toLowerCase().startsWith("bitcoin:")) {
+        const safeDecodeParam = (raw: string): string => {
+          try {
+            return decodeURIComponent(raw);
+          } catch {
+            return raw;
+          }
+        };
         try {
           const url = new URL(
             req.replace(/^bitcoin:/i, "bitcoin://placeholder/")
@@ -1834,11 +1875,11 @@ export const useWalletStore = defineStore("wallet", {
           const creqMatch = req.match(/[?&]creq=([^&]+)/i);
           const lightningMatch = req.match(/[?&]lightning=([^&]+)/i);
           if (creqMatch) {
-            const creqVal = decodeURIComponent(creqMatch[1]);
+            const creqVal = safeDecodeParam(creqMatch[1]);
             this.payInvoiceData.input.request = creqVal;
             await this.handlePaymentRequest(creqVal);
           } else if (lightningMatch) {
-            const lm = decodeURIComponent(lightningMatch[1]);
+            const lm = safeDecodeParam(lightningMatch[1]);
             this.payInvoiceData.input.request = lm;
             if (lm.toLowerCase().startsWith("lno1")) {
               await this.handleBolt12Offer(lm);
@@ -1848,7 +1889,7 @@ export const useWalletStore = defineStore("wallet", {
               await this.handleBolt11InvoiceBolt11();
             }
           } else if (addressMatch) {
-            const addr = decodeURIComponent(addressMatch[1]);
+            const addr = safeDecodeParam(addressMatch[1]);
             if (this.isBitcoinAddress(addr)) {
               this.payInvoiceData.input.request = addr;
               await this.handleOnchainAddress(addr);
@@ -1869,7 +1910,7 @@ export const useWalletStore = defineStore("wallet", {
         await this.lnurlPayFirst(this.payInvoiceData.input.request);
       } else if (
         req.toLowerCase().startsWith("lnurl1") ||
-        req.match(/[\w.+~-]+@[\w.+~-]/)
+        /^[a-z0-9._+-]{1,64}@[a-z0-9.-]+\.[a-z]{2,}$/i.test(req)
       ) {
         this.payInvoiceData.input.request = req;
         await this.lnurlPayFirst(this.payInvoiceData.input.request);
@@ -1883,8 +1924,13 @@ export const useWalletStore = defineStore("wallet", {
           .slice(req.indexOf("token=cashu") + 6)
           .split(/[&#\s]/)[0]
           .trim();
-        useReceiveTokensStore().receiveData.tokensBase64 = extractedToken;
-        this.handleCashuToken();
+        if (
+          extractedToken.startsWith("cashuA") ||
+          extractedToken.startsWith("cashuB")
+        ) {
+          useReceiveTokensStore().receiveData.tokensBase64 = extractedToken;
+          this.handleCashuToken();
+        }
       } else if (p2pkStore.isValidPubkey(req)) {
         this.handleP2PK(req);
       } else if (req.startsWith("http")) {
