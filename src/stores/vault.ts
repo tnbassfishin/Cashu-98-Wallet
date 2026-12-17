@@ -706,7 +706,8 @@ async function scrubDexieSecrets(
 
 async function restoreDexieSecrets(
   dexieSecrets?: VaultDexieSecrets,
-  requireCommit = false
+  requireCommit = false,
+  skipRefresh = false
 ): Promise<void> {
   if (!dexieSecrets) return;
   if (typeof localStorage !== "undefined") {
@@ -766,7 +767,9 @@ async function restoreDexieSecrets(
     }
     // IndexedDB unavailable in minimal test environments
   }
-  await refreshDexieBackedStores();
+  if (!skipRefresh) {
+    await refreshDexieBackedStores();
+  }
 }
 
 function scrubPlaintextSecretsFromStorage(): void {
@@ -2336,7 +2339,7 @@ export const useVaultStore = defineStore("vault", {
 
             let didRestoreDexie = false;
             if (wasLocked && dexieWasScrubbed && payload.dexieSecrets) {
-              await restoreDexieSecrets(payload.dexieSecrets, true);
+              await restoreDexieSecrets(payload.dexieSecrets, true, true);
               didRestoreDexie = true;
               if (
                 pagehideEpoch !== startPagehideEpoch ||
@@ -2486,9 +2489,7 @@ export const useVaultStore = defineStore("vault", {
               }
               if (wasLocked) {
                 await hydrateStoresFromSecrets(secretsToPersist, false);
-                if (!dexieWasScrubbed) {
-                  await refreshDexieBackedStores();
-                }
+                await refreshDexieBackedStores();
               }
             } finally {
               disableCommitInFlight = false;

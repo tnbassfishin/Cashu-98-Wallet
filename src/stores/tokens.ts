@@ -138,8 +138,10 @@ export const useTokensStore = defineStore("tokens", {
           "rw",
           cashuDb.ecashHistory,
           async () => {
+            assertVaultUnlockedForTokenWrite();
             const stored = await cashuDb.ecashHistory.get(id);
             if (!stored || stored.token !== expectedToken) return false;
+            assertVaultUnlockedForTokenWrite();
             markVaultEnvelopeDirty();
             await cashuDb.ecashHistory.put(
               toStorable({ ...stored, ...changes })
@@ -151,7 +153,7 @@ export const useTokensStore = defineStore("tokens", {
         console.error("Could not persist ecash history token", error);
         throw error;
       }
-      if (!updated) return undefined;
+      if (!updated || isVaultLockedState()) return undefined;
       // The liveQuery may already have replaced the cached object.
       const current = this.historyTokens.find((t) => t.id === id);
       if (current) Object.assign(current, changes);
@@ -357,11 +359,13 @@ export const useTokensStore = defineStore("tokens", {
           "rw",
           cashuDb.ecashHistory,
           async () => {
+            assertVaultUnlockedForTokenWrite();
             // Another check of the same token may have split it while this
             // one was waiting; then there is nothing left to split.
             const stored: HistoryToken | undefined =
               await cashuDb.ecashHistory.get(id);
             if (!stored || stored.token !== tokenToSplit) return undefined;
+            assertVaultUnlockedForTokenWrite();
             markVaultEnvelopeDirty();
             // The sign tells whether the entry is incoming or outgoing.
             const sign = Math.sign(stored.amount);
@@ -392,6 +396,7 @@ export const useTokensStore = defineStore("tokens", {
       }
       if (!split) return undefined;
       const { spentPart, remainder } = split;
+      if (isVaultLockedState()) return remainder;
       // Update the cache only after the commit. The liveQuery may already have
       // replaced it with the committed rows, so match by id.
       const cached = this.historyTokens.find((t) => t.id === id);

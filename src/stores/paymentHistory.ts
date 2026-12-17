@@ -494,6 +494,7 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
         cashuDb.mintQuotes,
         cashuDb.meltQuotes,
         async () => {
+          assertVaultUnlockedForHistoryWrite();
           const allPayments = await cashuDb.paymentHistory
             .where("quote")
             .equals(quote)
@@ -502,6 +503,7 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
             ? allPayments.filter((p) => p.direction === options.direction)
             : allPayments;
           if (payments.length === 0) return false;
+          assertVaultUnlockedForHistoryWrite();
           markVaultEnvelopeDirty();
           for (const payment of payments) {
             const { mintQuote, meltQuote, ...paymentUpdates } = updates;
@@ -547,6 +549,7 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
           cashuDb.proofs,
         ],
         async () => {
+          assertVaultUnlockedForHistoryWrite();
           const allRows = await cashuDb.paymentHistory
             .where("quote")
             .equals(quote)
@@ -555,6 +558,7 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
             ? allRows.filter((r) => r.direction === options.direction)
             : allRows;
           if (rows.length === 0) return false;
+          assertVaultUnlockedForHistoryWrite();
           markVaultEnvelopeDirty();
           await cashuDb.paymentHistory.bulkDelete(rows.map((row) => row.id));
           // Every row with this `quote` is gone, so only a `parentQuote`
@@ -582,25 +586,27 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
       updates?: { amount?: number; mintQuote?: any; meltQuote?: any }
     ) {
       assertVaultUnlockedForHistoryWrite();
-      const rows = await cashuDb.paymentHistory
-        .where("quote")
-        .equals(quote)
-        .toArray();
-      const row = rows.find((payment) => !payment.parentQuote) || rows[0];
-      if (!row) return;
-      markVaultEnvelopeDirty();
-      const paidDate = currentDateStr();
-      await cashuDb.transaction(
+      const paidDate = await cashuDb.transaction(
         "rw",
         cashuDb.paymentHistory,
         cashuDb.mintQuotes,
         cashuDb.meltQuotes,
         async () => {
+          assertVaultUnlockedForHistoryWrite();
+          const rows = await cashuDb.paymentHistory
+            .where("quote")
+            .equals(quote)
+            .toArray();
+          const row = rows.find((payment) => !payment.parentQuote) || rows[0];
+          if (!row) return undefined;
+          assertVaultUnlockedForHistoryWrite();
+          markVaultEnvelopeDirty();
+          const paidAt = currentDateStr();
           await cashuDb.paymentHistory.update(
             row.id,
             compactRecord({
               status: "paid",
-              paidDate,
+              paidDate: paidAt,
               amount: updates?.amount,
             })
           );
@@ -620,8 +626,10 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
               normalizeMeltQuote({ ...updates.meltQuote, quote }, row.method)
             );
           }
+          return paidAt;
         }
       );
+      if (!paidDate) return;
       await this.refreshFromDexie();
       return paidDate;
     },
