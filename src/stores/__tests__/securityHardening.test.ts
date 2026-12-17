@@ -73,6 +73,14 @@ import { useNWCStore } from "src/stores/nwc";
 import { useNostrStore } from "src/stores/nostr";
 import { useNpubCashStore } from "src/stores/npubcash";
 import { useWalletStore } from "src/stores/wallet";
+import { verifyBolt11UnitAmountAgainstMsat } from "src/stores/walletBolt11";
+import {
+  MAX_REVIEW_COMMENT_CHARS,
+  MAX_REVIEW_URLS_PER_EVENT,
+  useMintRecommendationsStore,
+} from "src/stores/mintRecommendations";
+import tokenUtil from "src/js/token";
+import EssentialLink from "src/components/EssentialLink.vue";
 import {
   useVaultStore,
   VAULT_DEXIE_SCRUBBED_KEY,
@@ -2317,6 +2325,407 @@ describe("Security hardening regressions", () => {
       await walletStore.decodeRequest("lnbc" + "a".repeat(20_000));
       expect(bolt11Spy).not.toHaveBeenCalled();
       expect(walletStore.payInvoiceData.input.request).toBe("");
+    });
+  });
+
+  describe("Eighth-pass hardening regressions", () => {
+    const buildBolt11 = (
+      hrp: string,
+      timestampSec: number,
+      payHashByte = 7
+    ) => {
+      const words: number[] = [];
+      for (let i = 6; i >= 0; i--) {
+        words.push(Math.floor(timestampSec / 32 ** i) & 31);
+      }
+      words.push(1, 1, 20);
+      const hashBytes = new Array(32).fill(payHashByte);
+      words.push(...bech32.toWords(hashBytes));
+      for (let i = 0; i < 104; i++) words.push(0);
+      return bech32.encode(hrp, words, 1023);
+    };
+
+    it("verifies fiat (USD/EUR) BOLT11 mint and melt quotes and rejects inflated quotes", async () => {
+      const priceStore = usePriceStore();
+      const mintsStore = useMintsStore();
+      const walletStore = useWalletStore();
+      const nowSec = Math.floor(Date.now() / 1000);
+
+      // BTC = $100,000 => 1,000 sat (1,000,000 msat) = $1.00 (100 cents)
+      priceStore.bitcoinPrices = { USD: 100_000, usd: 100_000 };
+      expect(() =>
+        verifyBolt11UnitAmountAgainstMsat("usd", 100, 1_000_000)
+      ).not.toThrow();
+      expect(() =>
+        verifyBolt11UnitAmountAgainstMsat("usd", 5000, 1_000_000)
+      ).toThrow(/does not match/i);
+
+      // Fail closed when price data is missing
+      priceStore.bitcoinPrices = {};
+      expect(() =>
+        verifyBolt11UnitAmountAgainstMsat("usd", 100, 1_000_000)
+      ).toThrow(/no exchange rate/i);
+
+      // BOLT11 melt quote in USD rejects maliciously inflated mint quote
+      priceStore.bitcoinPrices = { USD: 100_000, usd: 100_000 };
+      mintsStore.activeUnit = "usd";
+      const invoice1000Sat = buildBolt11("lnbc10u", nowSec, 9);
+      walletStore.payInvoiceData.blocking = false;
+      walletStore.payInvoiceData.input.request = invoice1000Sat;
+      walletStore.payInvoiceData.invoice = {
+        request: invoice1000Sat,
+        msat: 1_000_000,
+        sat: 1000,
+        memo: "",
+      } as any;
+      vi.spyOn(walletStore, "activeWallet").mockResolvedValue({} as any);
+      vi.spyOn(walletStore, "meltQuoteBolt11").mockResolvedValue({
+        quote: "q-usd-bad",
+        amount: 50_000, // $500 for a $1 invoice
+        fee_reserve: 0,
+      } as any);
+      await expect(walletStore.meltQuoteInvoiceDataBolt11()).rejects.toThrow(
+        /does not match/i
+      );
+    });
+
+    it("rejects excessive NWC fee_reserve, filters fiat invoices in lookup_invoice, and bounds make_invoice", async () => {
+      const nwcStore = useNWCStore();
+      const mintsStore = useMintsStore();
+      const walletStore = useWalletStore();
+      const nowSec = Math.floor(Date.now() / 1000);
+
+      mintsStore.activeMintUrl = "https://mint.example";
+      mintsStore.activeUnit = "sat";
+      mintsStore.activeProofs = [];
+      const conn: any = {
+        walletPublicKey: "a".repeat(64),
+        walletPrivateKey: "b".repeat(64),
+        connectionSecret: "c".repeat(64),
+        connectionPublicKey: "d".repeat(64),
+        allowanceLeft: 10_000,
+      };
+      nwcStore.connections = [conn];
+
+      const invoice100Sat = buildBolt11("lnbc1000n", nowSec, 11);
+      vi.spyOn(walletStore, "mintWallet").mockResolvedValue({} as any);
+      vi.spyOn(walletStore, "meltQuoteBolt11").mockResolvedValue({
+        quote: "q-nwc-fee",
+        amount: 100,
+        fee_reserve: 9_900, // 9900% fee attack
+      } as any);
+
+      const payRes: any = await nwcStore.handlePayInvoice(
+        { method: "pay_invoice", params: { invoice: invoice100Sat } },
+        conn
+      );
+      expect(payRes.error?.message).toMatch(/fee reserve exceeds/i);
+      expect(conn.allowanceLeft).toBe(10_000);
+
+      // lookup_invoice ignores non-sat/msat invoices
+      const usdInvoice = buildBolt11("lnbc1000n", nowSec, 12);
+      walletStore.invoiceHistory = [
+        {
+          quote: "q-usd-lookup",
+          amount: 1000,
+          request: usdInvoice,
+          status: "paid",
+          mint: "https://mint.example",
+          unit: "usd",
+          date: "2026-01-01 00:00:00",
+          memo: "",
+        } as any,
+      ];
+      const lookupRes: any = await nwcStore.handleLookupInvoice({
+        method: "lookup_invoice",
+        params: { invoice: usdInvoice },
+      });
+      expect(lookupRes.error?.code).toBe("NOT_FOUND");
+
+      // make_invoice rejects oversized amounts and catches mint errors cleanly
+      const bigRes: any = await nwcStore.handleMakeInvoice({
+        method: "make_invoice",
+        params: { amount: 2_000_000_000_000 },
+      });
+      expect(bigRes.error?.code).toBe("OTHER");
+
+      vi.spyOn(walletStore, "activeWallet").mockRejectedValueOnce(
+        new Error("no active mint")
+      );
+      const errRes: any = await nwcStore.handleMakeInvoice({
+        method: "make_invoice",
+        params: { amount: 1000 },
+      });
+      expect(errRes.error?.code).toBe("INTERNAL");
+    });
+
+    it("validates receiver pubkey and persists change before removing inputs in sendToLock", async () => {
+      const walletStore = useWalletStore();
+      const proofsStore = useProofsStore();
+      const validPubkey =
+        "02a9acc1e48c25eeeb9289b5031cc57da9fe72f3fe2861d264bdc074209b107ba2";
+
+      await expect(
+        walletStore.sendToLock([], {} as any, 10, "not-a-pubkey")
+      ).rejects.toThrow(/invalid receiver p2pk public key/i);
+
+      const callOrder: string[] = [];
+      const walletProofs = [
+        { id: "ks1", amount: 32, secret: "s1", C: "c1", reserved: false },
+      ] as any[];
+      const keepProofs = [{ id: "ks1", amount: 11, secret: "k1", C: "ck" }];
+      const sendProofs = [{ id: "ks1", amount: 21, secret: "x1", C: "cx" }];
+      const mockWallet = {
+        keysetId: "ks1",
+        ops: {
+          send: vi.fn().mockReturnValue({
+            keyset: vi.fn().mockReturnValue({
+              asLocked: vi.fn().mockReturnValue({
+                run: vi.fn().mockResolvedValue({
+                  keep: keepProofs,
+                  send: sendProofs,
+                }),
+              }),
+            }),
+          }),
+        },
+      } as any;
+      vi.spyOn(walletStore, "spendableProofs").mockReturnValue(walletProofs);
+      vi.spyOn(walletStore, "coinSelect").mockReturnValue(walletProofs);
+      vi.spyOn(proofsStore, "addProofs").mockImplementation(async () => {
+        callOrder.push("addProofs");
+      });
+      vi.spyOn(proofsStore, "removeProofs").mockImplementation(async () => {
+        callOrder.push("removeProofs");
+      });
+
+      await walletStore.sendToLock(walletProofs, mockWallet, 21, validPubkey);
+      expect(callOrder).toEqual(["addProofs", "removeProofs"]);
+    });
+
+    it("prevents cross-mint/cross-unit proof serialization and resolves legacy token unit by proof keyset ID", () => {
+      const mintsStore = useMintsStore();
+      const proofsStore = useProofsStore();
+      mintsStore.mints = [
+        {
+          url: "https://mint-a.example",
+          keysets: [
+            { id: "00usd00000000001", unit: "usd", active: true },
+            { id: "00sat00000000002", unit: "sat", active: true },
+          ],
+          keys: [],
+        } as any,
+        {
+          url: "https://mint-b.example",
+          keysets: [{ id: "00sat00000000003", unit: "sat", active: true }],
+          keys: [],
+        } as any,
+      ];
+
+      expect(() =>
+        proofsStore.serializeProofs([
+          { id: "00usd00000000001", amount: 10, secret: "s1", C: "c1" } as any,
+          { id: "00sat00000000002", amount: 10, secret: "s2", C: "c2" } as any,
+        ])
+      ).toThrow(/multiple units/i);
+
+      expect(() =>
+        proofsStore.serializeProofs([
+          { id: "00sat00000000002", amount: 10, secret: "s1", C: "c1" } as any,
+          { id: "00sat00000000003", amount: 10, secret: "s2", C: "c2" } as any,
+        ])
+      ).toThrow(/multiple mints/i);
+
+      // Legacy token omitting unit uses the actual proof's keyset ("sat"), not keysets[0] ("usd")
+      expect(
+        tokenUtil.getUnit({
+          mint: "https://mint-a.example",
+          proofs: [{ id: "00sat00000000002", amount: 100 }],
+        })
+      ).toBe("sat");
+    });
+
+    it("rejects malformed mint BOLT12 offers and caps Nostr review storage amplification", async () => {
+      const walletStore = useWalletStore();
+      const badBolt12Wallet = {
+        mint: { mintUrl: "https://mint.example" },
+        unit: "sat",
+        createMintQuoteBolt12: vi.fn(async () => ({
+          quote: "b12-bad",
+          request: "javascript:alert(1)",
+          amount_paid: 0,
+          amount_issued: 0,
+        })),
+      } as any;
+      await expect(
+        walletStore.requestMintBolt12(100, badBolt12Wallet)
+      ).rejects.toThrow(/invalid BOLT12 offer/i);
+
+      // Review event with many "u" tags and oversized comment is bounded
+      const recStore = useMintRecommendationsStore();
+      const upsertSpy = vi
+        .spyOn(recStore, "upsertReviewForUrl")
+        .mockResolvedValue(undefined);
+      const sk = generateSecretKey();
+      const manyUTags = Array.from({ length: 20 }, (_, i) => [
+        "u",
+        `https://mint${i}.example.com`,
+        "cashu",
+      ]);
+      const signed = finalizeEvent(
+        {
+          kind: 38000,
+          created_at: Math.floor(Date.now() / 1000),
+          tags: [["k", "38172"], ...manyUTags],
+          content: "[5/5] " + "x".repeat(MAX_REVIEW_COMMENT_CHARS + 500),
+        },
+        sk
+      );
+      await recStore.handleReviewEvent({
+        ...signed,
+        rawEvent: () => signed,
+      } as any);
+      expect(upsertSpy).toHaveBeenCalledTimes(MAX_REVIEW_URLS_PER_EVENT);
+      const savedReview = upsertSpy.mock.calls[0][1];
+      expect(savedReview.comment.length).toBeLessThanOrEqual(
+        MAX_REVIEW_COMMENT_CHARS
+      );
+    });
+
+    it("fails closed on malformed/duplicate P2PK tags and recognizes HTLC secrets as locked", () => {
+      const p2pkStore = useP2PKStore();
+      const sk = generateSecretKey();
+      const pk = "02" + getPublicKey(sk);
+      p2pkStore.p2pkKeys = [
+        {
+          publicKey: pk,
+          privateKey: "11".repeat(32),
+          used: false,
+          usedCount: 0,
+        },
+      ];
+
+      // Duplicate locktime tags fail closed
+      const dupLocktimeSecret = JSON.stringify([
+        "P2PK",
+        {
+          nonce: "n1",
+          data: pk,
+          tags: [
+            ["locktime", "1"],
+            ["locktime", "4102444800"],
+          ],
+        },
+      ]);
+      expect(
+        p2pkStore.isLockedToUs([
+          { id: "00aa", amount: 10, secret: dupLocktimeSecret, C: "c1" } as any,
+        ])
+      ).toBe(false);
+
+      // Malformed n_sigs fails closed instead of falling back to 1
+      const badNSigsSecret = JSON.stringify([
+        "P2PK",
+        {
+          nonce: "n2",
+          data: pk,
+          tags: [["n_sigs", "invalid"]],
+        },
+      ]);
+      expect(
+        p2pkStore.isLockedToUs([
+          { id: "00aa", amount: 10, secret: badNSigsSecret, C: "c1" } as any,
+        ])
+      ).toBe(false);
+
+      // HTLC secret is detected as locked and not P2PK-spendable
+      const htlcSecret = JSON.stringify([
+        "HTLC",
+        { nonce: "n3", data: "aa".repeat(32), tags: [] },
+      ]);
+      const htlcProofs = [
+        { id: "00aa", amount: 10, secret: htlcSecret, C: "c1" } as any,
+      ];
+      expect(p2pkStore.isLocked(htlcProofs)).toBe(true);
+      expect(p2pkStore.isLockedToUs(htlcProofs)).toBe(false);
+    });
+
+    it("validates LNURL-pay bounds, sanitizes href bindings, and blocks expired/duplicate Multinut payments", async () => {
+      const walletStore = useWalletStore();
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          tag: "payRequest",
+          callback: "https://lnurl.example.com/cb",
+          minSendable: 5000,
+          maxSendable: 1000, // inverted!
+          metadata: '[["text/plain","hi"]]',
+          evilProp: "injected",
+        }),
+      } as any);
+      try {
+        walletStore.payInvoiceData.show = false;
+        await walletStore.lnurlPayFirst("alice@lnurl.example.com");
+        expect(walletStore.payInvoiceData.show).toBe(false);
+        expect(
+          (walletStore.payInvoiceData.lnurlpay as any).evilProp
+        ).toBeUndefined();
+      } finally {
+        fetchSpy.mockRestore();
+      }
+
+      // Sanitized href computed properties
+      (globalThis as any).windowMixin = (globalThis as any).windowMixin ?? {};
+      const { default: InvoiceDetailDialog } = await import(
+        "src/components/InvoiceDetailDialog.vue"
+      );
+      const { default: MultinutPaymentDialog } = await import(
+        "src/components/MultinutPaymentDialog.vue"
+      );
+      expect(
+        (EssentialLink as any).computed.safeLink.call({
+          link: "javascript:alert(1)",
+        })
+      ).toBe("#");
+      expect(
+        (EssentialLink as any).computed.safeLink.call({
+          link: "https://cashu.space",
+        })
+      ).toBe("https://cashu.space/");
+      expect(
+        (InvoiceDetailDialog as any).computed.qrLink.call({
+          isOnchain: false,
+          invoiceData: { request: "javascript:alert(1)" },
+        })
+      ).toBeUndefined();
+
+      // MultinutPaymentDialog blocks expired BOLT11 invoice before requesting quotes
+      const mintsStore = useMintsStore();
+      mintsStore.activeUnit = "sat";
+      const nowSec = Math.floor(Date.now() / 1000);
+      const expiredInv = buildBolt11("lnbc1000n", nowSec - 7200, 15);
+      const meltQuoteSpy = vi.fn();
+      const ctx: any = {
+        multiMeltButtonLoading: false,
+        isPaymentInProgress: false,
+        payInvoiceData: {
+          input: { request: expiredInv },
+          invoice: { request: expiredInv, expired: false },
+          meltQuote: { response: { amount: 100, fee_reserve: 1, quote: "q" } },
+        },
+        selectedMints: [],
+        meltQuote: meltQuoteSpy,
+        melt: vi.fn(),
+        updateMintMultinutSelection: vi.fn(),
+        clearMintStates: vi.fn(),
+        getPartialAmount: vi.fn(),
+        setMintState: vi.fn(),
+      };
+      await (MultinutPaymentDialog as any).methods.executeMultinutPayment.call(
+        ctx
+      );
+      expect(meltQuoteSpy).not.toHaveBeenCalled();
     });
   });
 });

@@ -5,6 +5,7 @@ import { bytesToHex } from "@noble/hashes/utils.js"; // already an installed dep
 import { useWalletStore } from "./wallet";
 import { Mint, Wallet, CheckStateEnum, Proof } from "@cashu/cashu-ts";
 import { useMintsStore } from "./mints";
+import { cashuAmountToNumber } from "src/js/cashu-amount";
 import { notify, notifyError, notifySuccess } from "src/js/notify";
 import { useUiStore } from "./ui";
 import { useProofsStore } from "./proofs";
@@ -82,7 +83,12 @@ export const useRestoreStore = defineStore("restore", {
       const mnemonic = this.mnemonicToRestore;
       this.restoreStatus = i18n.global.t("restore.prepare_info_text");
       const mint = new Mint(url);
-      const keysets = (await mint.getKeySets()).keysets;
+      const rawKeysets = (await mint.getKeySets()).keysets;
+      const storedMint =
+        mintStore.mints.find((m) => m.url === url) ??
+        ({ url, keys: [], keysets: [] } as any);
+      const keysets = mintStore.validateKeysetsForMint(storedMint, rawKeysets);
+      const bip39Seed = walletStore.mnemonicToSeedSync(mnemonic);
       let restoredSomething = false;
 
       // Calculate total steps for progress calculation
@@ -91,7 +97,6 @@ export const useRestoreStore = defineStore("restore", {
 
       for (const keyset of keysets) {
         console.log(`Restoring keyset ${keyset.id} with unit ${keyset.unit}`);
-        const bip39Seed = walletStore.mnemonicToSeedSync(mnemonic);
         const wallet = new Wallet(mint, {
           bip39seed: bip39Seed,
           unit: keyset.unit,
@@ -191,20 +196,50 @@ export const useRestoreStore = defineStore("restore", {
                 "Mint returned mismatched proof state count during restore"
               );
             }
-            // Only restore strictly UNSPENT proofs (exclude SPENT and PENDING)
-            const unspentProofs = checkRestoreProofs.filter(
-              (_p, idx) => proofStates[idx]?.state === CheckStateEnum.UNSPENT
-            );
+            // Only restore strictly UNSPENT proofs that belong to this keyset
+            // and carry valid positive amounts.
+            const unspentProofs = checkRestoreProofs.filter((p, idx) => {
+              if (proofStates[idx]?.state !== CheckStateEnum.UNSPENT) {
+                return false;
+              }
+              if (
+                !p ||
+                p.id !== keyset.id ||
+                typeof p.secret !== "string" ||
+                !p.secret.length ||
+                typeof p.C !== "string" ||
+                !p.C.length
+              ) {
+                return false;
+              }
+              try {
+                const amt = cashuAmountToNumber(p.amount);
+                return Number.isSafeInteger(amt) && amt > 0;
+              } catch {
+                return false;
+              }
+            });
             if (unspentProofs.length > 0) {
               const unspentAmount = proofsStore.sumProofs(unspentProofs);
               console.log(
                 `Found ${unspentProofs.length} unspent proofs with sum ${unspentAmount}`
               );
             }
-            const newProofs = unspentProofs.filter(
-              (p) => !proofsStore.proofs.some((pr) => pr.secret === p.secret)
+            const seenBatchSecrets = new Set<string>();
+            const existingSecrets = new Set(
+              proofsStore.proofs.map((pr) => pr.secret)
             );
-            await useProofsStore().addProofs(newProofs);
+            const newProofs = unspentProofs.filter((p) => {
+              if (
+                existingSecrets.has(p.secret) ||
+                seenBatchSecrets.has(p.secret)
+              ) {
+                return false;
+              }
+              seenBatchSecrets.add(p.secret);
+              return true;
+            });
+            await proofsStore.addMissingProofs(newProofs);
             restoredProofs = restoredProofs.concat(newProofs);
             currentStep++;
             this.restoreProgress = currentStep / totalSteps;

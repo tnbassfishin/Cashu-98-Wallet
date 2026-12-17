@@ -6,7 +6,11 @@ import {
   Mint,
   TokenMetadata,
 } from "@cashu/cashu-ts";
-import { useMintsStore, WalletProof } from "src/stores/mints";
+import {
+  MAX_KEYSETS_PER_MINT,
+  useMintsStore,
+  WalletProof,
+} from "src/stores/mints";
 import { useProofsStore } from "src/stores/proofs";
 import { assertSafeHttpsUrl } from "src/js/url-validation";
 export default {
@@ -72,9 +76,16 @@ async function decodeFull(
       allowOnionHttp: true,
     });
     const fetchKeysets = await new Mint(tokenMint).getKeySets();
+    const rawKeysets = Array.isArray(fetchKeysets?.keysets)
+      ? fetchKeysets.keysets.slice(0, MAX_KEYSETS_PER_MINT)
+      : [];
     return getDecodedToken(
       encoded_token,
-      fetchKeysets.keysets.map((k: { id: string }) => k.id)
+      rawKeysets
+        .map((k: { id: string }) => k?.id)
+        .filter(
+          (id: unknown): id is string => typeof id === "string" && id.length > 0
+        )
     );
   }
 }
@@ -106,12 +117,31 @@ function getUnit(decoded_token: {
   if (decoded_token.unit != null) {
     return decoded_token.unit;
   } else {
-    // search for unit in mints[...].keysets[...].unit
+    // search for unit matching the proofs' actual keyset IDs first
     const mintStore = useMintsStore();
     const mint = getMint(decoded_token);
     const keysets = mintStore.mints
       .filter((m) => m.url === mint)
       .flatMap((m) => m.keysets);
+    const proofKeysetIds = new Set(
+      (decoded_token.proofs || [])
+        .map((p: any) => (p && typeof p.id === "string" ? p.id : ""))
+        .filter(Boolean)
+    );
+    if (proofKeysetIds.size > 0) {
+      const matchedUnits = new Set(
+        keysets
+          .filter((k) => proofKeysetIds.has(k.id))
+          .map((k) => k.unit)
+          .filter(Boolean)
+      );
+      if (matchedUnits.size === 1) {
+        return Array.from(matchedUnits)[0];
+      }
+      if (matchedUnits.size > 1) {
+        return "";
+      }
+    }
     if (keysets.length > 0) {
       return keysets[0].unit;
     }

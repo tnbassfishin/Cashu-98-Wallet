@@ -157,6 +157,9 @@ export const useProofsStore = defineStore("proofs", {
       return proofs.filter((p) => !p.reserved);
     },
     serializeProofs: function (proofs: ProofLike[]): string {
+      if (!Array.isArray(proofs) || proofs.length === 0) {
+        throw new Error("No proofs provided");
+      }
       const mintStore = useMintsStore();
       // unique keyset IDs of proofs
       const uniqueIds = [...new Set(proofs.map((p) => p.id))];
@@ -173,6 +176,13 @@ export const useProofsStore = defineStore("proofs", {
       );
       if (mints.length === 0) {
         throw new Error("No mints found for proofs");
+      }
+      if (mints.length > 1) {
+        throw new Error("Cannot serialize proofs from multiple mints");
+      }
+      const uniqueUnits = new Set(keysets.map((k) => k.unit));
+      if (uniqueUnits.size !== 1) {
+        throw new Error("Cannot serialize proofs from multiple units");
       }
       // unit of keysets
       const unit = keysets[0].unit;

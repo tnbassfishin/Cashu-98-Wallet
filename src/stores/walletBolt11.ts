@@ -28,6 +28,7 @@ import { PaymentMethod } from "src/stores/walletTypes";
 import { ensurePaymentMethodMintActive } from "src/js/mint-payment-methods";
 import { type AppMeltQuote, normalizeMeltQuote } from "./walletMelt";
 import { usePaymentHistoryStore } from "./paymentHistory";
+import { usePriceStore } from "./price";
 
 // These actions are implemented as regular functions that rely on dynamic `this`
 // when attached to the Pinia store (wallet.ts assigns them to actions).
@@ -41,6 +42,50 @@ type AppMintQuote = Omit<MintQuoteBolt11Response, "amount"> & {
 
 function normalizeMintQuote(quote: MintQuoteBolt11Response): AppMintQuote {
   return { ...quote, amount: cashuAmountToNumber(quote.amount) };
+}
+
+export function verifyBolt11UnitAmountAgainstMsat(
+  unit: string,
+  unitAmount: number,
+  invoiceMsat: number
+): void {
+  if (!Number.isSafeInteger(invoiceMsat) || invoiceMsat <= 0) {
+    throw new Error("Invalid BOLT11 invoice amount.");
+  }
+  if (!Number.isFinite(unitAmount) || unitAmount <= 0) {
+    throw new Error("Invalid quote amount.");
+  }
+  if (unit === "sat") {
+    if (unitAmount !== Math.ceil(invoiceMsat / 1000)) {
+      throw new Error("Mint quote amount does not match invoice amount");
+    }
+    return;
+  }
+  if (unit === "msat") {
+    if (unitAmount !== invoiceMsat) {
+      throw new Error("Mint quote amount does not match invoice amount");
+    }
+    return;
+  }
+  if (unit === "usd" || unit === "eur") {
+    const prices = usePriceStore().bitcoinPrices;
+    const rate = Number(
+      prices[unit.toUpperCase()] ?? prices[unit.toLowerCase()]
+    );
+    if (!Number.isFinite(rate) || rate <= 0) {
+      throw new Error(
+        `No exchange rate available to verify ${unit.toUpperCase()} quote amount`
+      );
+    }
+    // USD/EUR mint base unit is cents (100 per currency unit); 1 BTC = 1e11 msat
+    const expectedFiatBase = Math.round((invoiceMsat / 1e11) * rate * 100);
+    const maxAllowedDiff = Math.max(2, Math.ceil(expectedFiatBase * 0.05));
+    if (Math.abs(unitAmount - expectedFiatBase) > maxAllowedDiff) {
+      throw new Error("Mint quote amount does not match invoice amount");
+    }
+    return;
+  }
+  throw new Error(`Unsupported unit for BOLT11 quote verification: ${unit}`);
 }
 
 export async function requestMintBolt11(
@@ -93,10 +138,7 @@ export async function requestMintBolt11(
     ) {
       throw new Error("Mint returned an expired BOLT11 invoice.");
     }
-    if (
-      (mintWallet.unit === "sat" || mintWallet.unit === "msat") &&
-      amount > 0
-    ) {
+    if (amount > 0) {
       if (!amountSection) {
         throw new Error(
           "Mint returned an amountless BOLT11 invoice for a fixed-amount mint quote."
@@ -106,15 +148,12 @@ export async function requestMintBolt11(
       if (!Number.isSafeInteger(decodedMsat) || decodedMsat <= 0) {
         throw new Error("Mint returned an invalid BOLT11 invoice amount.");
       }
-      if (
-        mintWallet.unit === "sat" &&
-        Math.ceil(decodedMsat / 1000) !== amount
-      ) {
-        throw new Error(
-          "Mint BOLT11 invoice amount does not match requested amount."
-        );
-      }
-      if (mintWallet.unit === "msat" && decodedMsat !== amount) {
+      try {
+        verifyBolt11UnitAmountAgainstMsat(mintWallet.unit, amount, decodedMsat);
+      } catch (err: any) {
+        if (err?.message?.includes("No exchange rate")) {
+          throw err;
+        }
         throw new Error(
           "Mint BOLT11 invoice amount does not match requested amount."
         );
@@ -288,13 +327,16 @@ export async function meltQuoteInvoiceDataBolt11(this: any) {
       }
     }
     if (Number.isSafeInteger(decodedMsat) && decodedMsat > 0) {
-      if (
-        mintStore.activeUnit === "sat" &&
-        data.amount !== Math.ceil(decodedMsat / 1000)
-      ) {
-        throw new Error("Mint melt quote amount does not match invoice amount");
-      }
-      if (mintStore.activeUnit === "msat" && data.amount !== decodedMsat) {
+      try {
+        verifyBolt11UnitAmountAgainstMsat(
+          mintStore.activeUnit,
+          data.amount,
+          decodedMsat
+        );
+      } catch (err: any) {
+        if (err?.message?.includes("No exchange rate")) {
+          throw err;
+        }
         throw new Error("Mint melt quote amount does not match invoice amount");
       }
     }

@@ -24,6 +24,7 @@ import { type AppMeltQuote, normalizeMeltQuote } from "./walletMelt";
 import { createSubpaymentHistoryQuote } from "src/js/invoice-history";
 import { usePaymentHistoryStore } from "./paymentHistory";
 import { useTransactionWorkerStore } from "src/stores/transactionWorker";
+import { decodeBolt12Offer } from "src/js/bolt12";
 
 // BOLT12: reusable offers
 
@@ -62,6 +63,28 @@ export async function requestMintBolt12(
       amount: amount || undefined,
       description,
     });
+    if (
+      !data ||
+      typeof data.quote !== "string" ||
+      !data.quote.trim() ||
+      typeof data.request !== "string" ||
+      !data.request.trim().toLowerCase().startsWith("lno1")
+    ) {
+      throw new Error("Mint returned an invalid BOLT12 offer.");
+    }
+    let decodedOffer;
+    try {
+      decodedOffer = decodeBolt12Offer(data.request.trim());
+    } catch {
+      throw new Error("Mint returned an invalid BOLT12 offer.");
+    }
+    if (
+      decodedOffer.absolute_expiry !== undefined &&
+      Number.isFinite(decodedOffer.absolute_expiry) &&
+      decodedOffer.absolute_expiry <= Math.floor(Date.now() / 1000)
+    ) {
+      throw new Error("Mint returned an expired BOLT12 offer.");
+    }
 
     const invoice: InvoiceHistory = {
       amount: amount || 0,

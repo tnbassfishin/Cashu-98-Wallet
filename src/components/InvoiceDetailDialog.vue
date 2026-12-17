@@ -264,9 +264,12 @@ export default defineComponent({
         : "lightning:" + this.invoiceData.request.toUpperCase();
     },
     qrLink(): string | undefined {
-      return this.isOnchain
-        ? undefined
-        : "lightning:" + this.invoiceData.request;
+      if (this.isOnchain) return undefined;
+      const req = String(this.invoiceData.request || "").trim();
+      if (!/^(lnbc|lntb|lntbs|lnbcrt|lno1)[0-9a-z]+$/i.test(req)) {
+        return undefined;
+      }
+      return "lightning:" + req;
     },
   },
   watch: {

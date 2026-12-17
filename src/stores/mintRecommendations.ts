@@ -4,8 +4,16 @@ import { useSettingsStore } from "./settings";
 import { useNostrStore } from "./nostr";
 import { useLocalStorage } from "@vueuse/core";
 import Dexie from "dexie";
-import { assertSafeHttpsUrl, safeHttpsImageUrl } from "src/js/url-validation";
+import {
+  assertSafeHttpsUrl,
+  filterSafeWssRelayUrls,
+  safeHttpsImageUrl,
+} from "src/js/url-validation";
 import { createVerifiedNdk, verifyNdkEventSignature } from "src/js/nostr-utils";
+
+export const MAX_REVIEW_URLS_PER_EVENT = 5;
+export const MAX_REVIEW_COMMENT_CHARS = 4096;
+export const MAX_MINT_INFO_CONTENT_CHARS = 16384;
 
 function normalizePublicMintUrl(rawUrl: unknown): string | null {
   if (typeof rawUrl !== "string") return null;
@@ -88,7 +96,11 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
       if (!nostr.ndk || !(nostr.ndk as any).pool) nostr.initNdkReadOnly();
       this.ndk =
         nostr.ndk ||
-        createVerifiedNdk({ explicitRelayUrls: settings.defaultNostrRelays });
+        createVerifiedNdk({
+          explicitRelayUrls: filterSafeWssRelayUrls(
+            settings.defaultNostrRelays
+          ),
+        });
       this.ndk.connect();
       this.connected = true;
       this.ensureDbInitialized();
@@ -396,9 +408,25 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
         const u = normalizePublicMintUrl(rawU);
         if (!u) return;
         let content: any = undefined;
-        try {
-          content = ev.content ? JSON.parse(ev.content) : undefined;
-        } catch {}
+        if (
+          typeof ev.content === "string" &&
+          ev.content.length > 0 &&
+          ev.content.length <= MAX_MINT_INFO_CONTENT_CHARS
+        ) {
+          try {
+            const parsed = JSON.parse(ev.content);
+            if (
+              parsed &&
+              typeof parsed === "object" &&
+              !Array.isArray(parsed)
+            ) {
+              content = {
+                ...parsed,
+                icon_url: safeHttpsImageUrl(parsed.icon_url),
+              };
+            }
+          } catch {}
+        }
         const row: InfoRow = {
           url: u,
           pubkey: ev.pubkey,
@@ -443,18 +471,30 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
           (t) => t[0] === "u" && (t[2] === "cashu" || t.length >= 2)
         );
         if (!uTags.length) return;
-        const { rating, comment } = parseRatingAndComment(ev.content || "");
+        const boundedContent = (ev.content || "").slice(
+          0,
+          MAX_REVIEW_COMMENT_CHARS
+        );
+        const { rating, comment } = parseRatingAndComment(boundedContent);
         const review: MintReview = {
           eventId: ev.id,
           pubkey: ev.pubkey,
           created_at: ev.created_at || 0,
           rating,
-          comment,
-          raw: ev.rawEvent(),
+          comment: comment.slice(0, MAX_REVIEW_COMMENT_CHARS),
+          raw: {
+            id: ev.id,
+            pubkey: ev.pubkey,
+            created_at: ev.created_at || 0,
+            kind: ev.kind,
+          },
         };
+        const seenReviewUrls = new Set<string>();
         for (const u of uTags) {
+          if (seenReviewUrls.size >= MAX_REVIEW_URLS_PER_EVENT) break;
           const url = normalizePublicMintUrl(u[1]);
-          if (url) {
+          if (url && !seenReviewUrls.has(url)) {
+            seenReviewUrls.add(url);
             await this.upsertReviewForUrl(url, review);
           }
         }

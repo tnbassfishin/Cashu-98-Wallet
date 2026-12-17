@@ -180,14 +180,33 @@ export const useP2PKStore = defineStore("p2pk", {
     ): string {
       try {
         const secretObject = JSON.parse(secret);
-        if (secretObject[0] != "P2PK" || secretObject[1]["data"] == undefined) {
+        if (
+          !Array.isArray(secretObject) ||
+          secretObject[0] != "P2PK" ||
+          !secretObject[1] ||
+          typeof secretObject[1] !== "object" ||
+          secretObject[1]["data"] == undefined ||
+          secretObject[1]["data"] === ""
+        ) {
           console.log("not p2pk locked");
           return ""; // not p2pk locked
+        }
+        // Fail closed: a malformed non-string P2PK data field stays locked and not ours
+        if (typeof secretObject[1]["data"] !== "string") {
+          return String(secretObject[1]["data"]);
         }
         // Get all the p2pk secret data
         const now = Math.floor(Date.now() / 1000); // unix TS
         const { data, tags } = secretObject[1];
-        const locktimeTag = tags && tags.find((tag) => tag[0] === "locktime");
+        const safeTags = Array.isArray(tags)
+          ? tags.filter((tag: unknown) => Array.isArray(tag))
+          : [];
+        const locktimeTags = safeTags.filter((tag) => tag[0] === "locktime");
+        // Fail closed on duplicate locktime tags to avoid parser ambiguity with mints
+        if (locktimeTags.length > 1) {
+          return data;
+        }
+        const locktimeTag = locktimeTags[0];
         let locktime = Infinity; // Permanent lock if not set
         if (locktimeTag) {
           const rawLocktime = String(locktimeTag[1] ?? "").trim();
@@ -198,13 +217,23 @@ export const useP2PKStore = defineStore("p2pk", {
             return data;
           }
         }
-        const refundTag = tags && tags.find((tag) => tag[0] === "refund");
+        const refundTag = safeTags.find((tag) => tag[0] === "refund");
         const refundKeys =
           refundTag && refundTag.length > 1 ? refundTag.slice(1) : [];
-        const pubkeysTag = tags && tags.find((tag) => tag[0] === "pubkeys");
+        const pubkeysTag = safeTags.find((tag) => tag[0] === "pubkeys");
         const pubkeys =
           pubkeysTag && pubkeysTag.length > 1 ? pubkeysTag.slice(1) : [];
-        const n_sigsTag = tags && tags.find((tag) => tag[0] === "n_sigs");
+        const nSigsTags = safeTags.filter((tag) => tag[0] === "n_sigs");
+        if (nSigsTags.length > 1) {
+          return data;
+        }
+        const n_sigsTag = nSigsTags[0];
+        if (n_sigsTag) {
+          const rawNSigs = String(n_sigsTag[1] ?? "").trim();
+          if (!/^\d+$/.test(rawNSigs) || parseInt(rawNSigs, 10) < 1) {
+            return data;
+          }
+        }
         const parsedNSigs =
           n_sigsTag && /^\d+$/.test(String(n_sigsTag[1] ?? "").trim())
             ? parseInt(String(n_sigsTag[1]).trim(), 10)
@@ -252,6 +281,17 @@ export const useP2PKStore = defineStore("p2pk", {
           if (this.getSecretP2PKPubkey(secret)) {
             return true;
           }
+          const parsed = JSON.parse(secret);
+          if (
+            Array.isArray(parsed) &&
+            parsed[0] === "HTLC" &&
+            parsed[1] &&
+            typeof parsed[1] === "object" &&
+            typeof parsed[1].data === "string" &&
+            parsed[1].data.length > 0
+          ) {
+            return true;
+          }
         } catch {}
       }
       return false;
@@ -259,6 +299,12 @@ export const useP2PKStore = defineStore("p2pk", {
     isLockedToUs: function (proofs: WalletProof[]) {
       let sawLockedProof = false;
       for (const proof of proofs) {
+        try {
+          const parsed = JSON.parse(proof.secret);
+          if (Array.isArray(parsed) && parsed[0] === "HTLC") {
+            return false;
+          }
+        } catch {}
         const pubkey = this.getSecretP2PKPubkey(proof.secret, proof.witness);
         if (pubkey) {
           sawLockedProof = true;
@@ -275,19 +321,24 @@ export const useP2PKStore = defineStore("p2pk", {
               secretObject[1]
             ) {
               const { data, tags } = secretObject[1];
+              const safeTags = Array.isArray(tags)
+                ? tags.filter((t: unknown) => Array.isArray(t))
+                : [];
               const now = Math.floor(Date.now() / 1000);
-              const locktimeTag =
-                Array.isArray(tags) &&
-                tags.find((t: any) => Array.isArray(t) && t[0] === "locktime");
+              const locktimeTags = safeTags.filter(
+                (t: any) => t[0] === "locktime"
+              );
+              if (locktimeTags.length > 1) {
+                return false;
+              }
+              const locktimeTag = locktimeTags[0];
               const rawLocktime = locktimeTag
                 ? String(locktimeTag[1] ?? "").trim()
                 : "";
               const locktime = /^\d+$/.test(rawLocktime)
                 ? Number(rawLocktime)
                 : Infinity;
-              const refundTag =
-                Array.isArray(tags) &&
-                tags.find((t: any) => Array.isArray(t) && t[0] === "refund");
+              const refundTag = safeTags.find((t: any) => t[0] === "refund");
               const refundKeys =
                 refundTag && refundTag.length > 1 ? refundTag.slice(1) : [];
               const spendingViaExpiredRefund =
@@ -295,16 +346,24 @@ export const useP2PKStore = defineStore("p2pk", {
                 refundKeys.some((rk: unknown) => sameXOnlyKey(rk, pubkey));
 
               if (spendingViaExpiredRefund) {
-                const nSigsRefundTag =
-                  Array.isArray(tags) &&
-                  tags.find(
-                    (t: any) => Array.isArray(t) && t[0] === "n_sigs_refund"
-                  );
-                const nSigsRefund =
-                  nSigsRefundTag &&
-                  /^\d+$/.test(String(nSigsRefundTag[1] ?? "").trim())
-                    ? parseInt(String(nSigsRefundTag[1]).trim(), 10)
-                    : 1;
+                const nSigsRefundTags = safeTags.filter(
+                  (t: any) => t[0] === "n_sigs_refund"
+                );
+                if (nSigsRefundTags.length > 1) {
+                  return false;
+                }
+                const nSigsRefundTag = nSigsRefundTags[0];
+                let nSigsRefund = 1;
+                if (nSigsRefundTag) {
+                  const rawRefundNSigs = String(nSigsRefundTag[1] ?? "").trim();
+                  if (!/^\d+$/.test(rawRefundNSigs)) {
+                    return false;
+                  }
+                  nSigsRefund = parseInt(rawRefundNSigs, 10);
+                  if (!Number.isSafeInteger(nSigsRefund) || nSigsRefund < 1) {
+                    return false;
+                  }
+                }
                 if (nSigsRefund > 1) {
                   const ownedRefundX = new Set<string>();
                   for (const rk of refundKeys) {
@@ -317,16 +376,27 @@ export const useP2PKStore = defineStore("p2pk", {
                   }
                 }
               } else {
-                const nSigsTag =
-                  Array.isArray(tags) &&
-                  tags.find((t: any) => Array.isArray(t) && t[0] === "n_sigs");
-                const nSigs =
-                  nSigsTag && /^\d+$/.test(String(nSigsTag[1] ?? "").trim())
-                    ? parseInt(String(nSigsTag[1]).trim(), 10)
-                    : 1;
+                const nSigsTags = safeTags.filter(
+                  (t: any) => t[0] === "n_sigs"
+                );
+                if (nSigsTags.length > 1) {
+                  return false;
+                }
+                const nSigsTag = nSigsTags[0];
+                let nSigs = 1;
+                if (nSigsTag) {
+                  const rawNSigs = String(nSigsTag[1] ?? "").trim();
+                  if (!/^\d+$/.test(rawNSigs)) {
+                    return false;
+                  }
+                  nSigs = parseInt(rawNSigs, 10);
+                  if (!Number.isSafeInteger(nSigs) || nSigs < 1) {
+                    return false;
+                  }
+                }
                 if (nSigs > 1) {
-                  const pubkeysTag = tags.find(
-                    (t: any) => Array.isArray(t) && t[0] === "pubkeys"
+                  const pubkeysTag = safeTags.find(
+                    (t: any) => t[0] === "pubkeys"
                   );
                   const candidates = [
                     data,

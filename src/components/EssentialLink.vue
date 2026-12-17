@@ -4,7 +4,7 @@
     tag="a"
     target="_blank"
     rel="noopener noreferrer"
-    :href="link"
+    :href="safeLink"
   >
     <q-item-section v-if="icon" avatar>
       <q-icon :name="icon" />
@@ -19,6 +19,7 @@
 
 <script lang="ts">
 import { defineComponent } from "vue";
+import { assertSafeHttpsUrl } from "src/js/url-validation";
 
 export default defineComponent({
   name: "EssentialLink",
@@ -41,6 +42,18 @@ export default defineComponent({
     icon: {
       type: String,
       default: "",
+    },
+  },
+  computed: {
+    safeLink(): string {
+      const raw = String(this.link || "").trim();
+      if (!raw || raw === "#") return "#";
+      if (raw.startsWith("/") && !raw.startsWith("//")) return raw;
+      try {
+        return assertSafeHttpsUrl(raw).toString();
+      } catch {
+        return "#";
+      }
     },
   },
 });

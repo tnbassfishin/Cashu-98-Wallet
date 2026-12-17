@@ -307,6 +307,7 @@ import {
   MAX_SWAP_FEE_RESERVE_RATIO,
   MIN_SWAP_FEE_RESERVE_FLOOR,
 } from "src/stores/swap";
+import * as bolt11Decoder from "light-bolt11-decoder";
 
 export default defineComponent({
   name: "MultinutPaymentDialog",
@@ -857,6 +858,106 @@ export default defineComponent({
         );
         return;
       }
+      const walletStore = useWalletStore();
+      const invoiceRequest = String(
+        this.payInvoiceData.input.request ||
+          this.payInvoiceData.invoice?.request ||
+          ""
+      ).trim();
+      if (!invoiceRequest) {
+        notifyError("No Lightning invoice provided");
+        return;
+      }
+      if (this.payInvoiceData.invoice?.expired) {
+        notifyError("Invoice has expired.");
+        return;
+      }
+      if (this.payInvoiceData.invoice?.expireDate) {
+        const expireMs = Date.parse(this.payInvoiceData.invoice.expireDate);
+        if (Number.isFinite(expireMs) && Date.now() > expireMs) {
+          notifyError("Invoice has expired.");
+          return;
+        }
+      }
+      let decodedInvoice: any;
+      try {
+        decodedInvoice = bolt11Decoder.decode(invoiceRequest);
+      } catch {
+        notifyError("Invalid BOLT11 invoice.");
+        return;
+      }
+      const sections = Array.isArray(decodedInvoice?.sections)
+        ? decodedInvoice.sections
+        : [];
+      const tsSection = sections.find((s: any) => s?.name === "timestamp");
+      const expSection = sections.find((s: any) => s?.name === "expiry");
+      const ts = Number(tsSection?.value);
+      const exp = Number(expSection?.value);
+      const expSeconds = Number.isFinite(exp) && exp >= 0 ? exp : 3600;
+      if (
+        Number.isFinite(ts) &&
+        ts > 0 &&
+        Date.now() > (ts + expSeconds) * 1000
+      ) {
+        notifyError("Invoice has expired.");
+        return;
+      }
+      const amountSection = sections.find((s: any) => s?.name === "amount");
+      const decodedMsat = amountSection
+        ? parseInt(String(amountSection.value), 10)
+        : NaN;
+      if (
+        !Number.isSafeInteger(decodedMsat) ||
+        decodedMsat <= 0 ||
+        totalQuoteAmount !== Math.ceil(decodedMsat / 1000)
+      ) {
+        notifyError("Multinut amount does not match invoice amount.");
+        return;
+      }
+      const paymentHash = String(
+        sections.find((s: any) => s?.name === "payment_hash")?.value ||
+          this.payInvoiceData.invoice?.hash ||
+          ""
+      )
+        .trim()
+        .toLowerCase();
+      const normalizedReq = invoiceRequest.toLowerCase();
+      const duplicate = walletStore.invoiceHistory.find((i: any) => {
+        if (i.amount >= 0 || (i.status !== "paid" && i.status !== "pending")) {
+          return false;
+        }
+        if (
+          typeof i.request === "string" &&
+          i.request.trim().toLowerCase() === normalizedReq
+        ) {
+          return true;
+        }
+        if (paymentHash && typeof i.request === "string" && i.request.trim()) {
+          try {
+            const histDecoded: any = bolt11Decoder.decode(i.request.trim());
+            const histHash = histDecoded?.sections?.find(
+              (s: any) => s?.name === "payment_hash"
+            )?.value;
+            if (
+              typeof histHash === "string" &&
+              histHash.trim().toLowerCase() === paymentHash
+            ) {
+              return true;
+            }
+          } catch {
+            // ignore unparseable historical requests
+          }
+        }
+        return false;
+      });
+      if (duplicate) {
+        notifyError(
+          duplicate.status === "pending"
+            ? "Invoice payment is already pending."
+            : "Invoice already paid."
+        );
+        return;
+      }
       // update selected mints
       this.selectedMints.forEach((mint) => {
         this.updateMintMultinutSelection(mint.url, true);
@@ -1019,7 +1120,7 @@ export default defineComponent({
         mintsToQuotes.reduce(
           (acc, q) => acc + q[1].amount + q[1].fee_reserve,
           0
-        ) - data.reduce((acc, d) => acc + sumProofAmounts(d.change), 0);
+        ) - data.reduce((acc, d) => acc + sumProofAmounts(d.change ?? []), 0);
 
       notifySuccess(
         "Paid " +

@@ -116,6 +116,7 @@ import {
   assertValidHttpsOriginHost,
   safeHttpsImageUrl,
 } from "src/js/url-validation";
+import { isValidCompressedSecp256k1Pubkey } from "src/js/crypto-utils";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { PaymentMethod } from "src/stores/walletTypes";
@@ -702,6 +703,16 @@ export const useWalletStore = defineStore("wallet", {
       receiverPubkey: string,
       mutexPriority: MutexPriority = "normal"
     ) {
+      const p2pkStore = useP2PKStore();
+      let normalizedPubkey = String(receiverPubkey || "").trim();
+      try {
+        normalizedPubkey = p2pkStore.maybeConvertNpub(normalizedPubkey);
+      } catch {
+        throw new Error("Invalid receiver P2PK public key");
+      }
+      if (!isValidCompressedSecp256k1Pubkey(normalizedPubkey)) {
+        throw new Error("Invalid receiver P2PK public key");
+      }
       const uiStore = useUiStore();
       await uiStore.lockMutex(mutexPriority);
       try {
@@ -712,19 +723,22 @@ export const useWalletStore = defineStore("wallet", {
           amount,
           true
         );
+        if (!proofsToSend.length) {
+          throw new Error(this.t("wallet.notifications.balance_too_low"));
+        }
         const { keep: keepProofs, send: sendProofs } =
           await this.retryOnceOnRecoverableError(wallet.keysetId, async () =>
             wallet.ops
               .send(amount, toProofs(proofsToSend))
               .keyset(wallet.keysetId)
-              .asLocked({ pubkey: receiverPubkey })
+              .asLocked({ pubkey: normalizedPubkey })
               .run()
           );
         const proofsStore = useProofsStore();
-        await proofsStore.removeProofs(proofsToSend);
-        // note: we do not store sendProofs in the proofs store but
-        // expect from the caller to store it in the history
+        // Persist change proofs BEFORE removing spent inputs so a crash
+        // between IndexedDB writes cannot destroy change proofs.
         await proofsStore.addProofs(keepProofs);
+        await proofsStore.removeProofs(proofsToSend);
         return { keepProofs, sendProofs };
       } finally {
         uiStore.unlockMutex();
@@ -1606,14 +1620,47 @@ export const useWalletStore = defineStore("wallet", {
         throw e;
       }
 
-      const amountMsat = decoded.amount ? parseInt(decoded.amount) : 0;
+      if (decoded.currency && decoded.currency.toUpperCase() !== "BTC") {
+        notifyWarning(
+          `Unsupported BOLT12 offer currency: ${decoded.currency}`,
+          undefined,
+          3000
+        );
+        this.payInvoiceData.show = false;
+        throw new Error(
+          `Unsupported BOLT12 offer currency: ${decoded.currency}`
+        );
+      }
+      if (
+        decoded.absolute_expiry !== undefined &&
+        Number.isFinite(decoded.absolute_expiry) &&
+        decoded.absolute_expiry <= Math.floor(Date.now() / 1000)
+      ) {
+        notifyWarning("BOLT12 offer has expired", undefined, 3000);
+        this.payInvoiceData.show = false;
+        throw new Error("BOLT12 offer has expired");
+      }
+
+      let amountMsat = 0;
+      if (decoded.amount !== undefined && decoded.amount !== "") {
+        if (!/^\d+$/.test(String(decoded.amount).trim())) {
+          this.payInvoiceData.show = false;
+          throw new Error("Invalid BOLT12 offer amount");
+        }
+        const parsedAmount = Number(String(decoded.amount).trim());
+        if (!Number.isSafeInteger(parsedAmount) || parsedAmount < 0) {
+          this.payInvoiceData.show = false;
+          throw new Error("Invalid BOLT12 offer amount");
+        }
+        amountMsat = parsedAmount;
+      }
 
       const cleanOffer = {
         request: offer,
         bolt12: offer,
         memo: decoded.description || "",
         msat: amountMsat,
-        sat: Math.floor(amountMsat / 1000),
+        sat: Math.ceil(amountMsat / 1000),
         fsat: amountMsat / 1000,
         description: decoded.description || "",
       } as any;
@@ -1633,9 +1680,25 @@ export const useWalletStore = defineStore("wallet", {
       }
 
       this.payInvoiceData.invoice = Object.freeze(cleanOffer);
-      if (cleanOffer.sat > 0) {
-        // If offer has fixed amount, force it
-        this.payInvoiceData.input.amount = cleanOffer.sat;
+      if (cleanOffer.msat > 0) {
+        // If offer has fixed amount, convert it for the active wallet unit
+        if (mintStore.activeUnit === "msat") {
+          this.payInvoiceData.input.amount = cleanOffer.msat;
+        } else if (mintStore.activeUnit === "sat") {
+          this.payInvoiceData.input.amount = cleanOffer.sat;
+        } else if (
+          mintStore.activeUnit === "usd" ||
+          mintStore.activeUnit === "eur"
+        ) {
+          const prices = usePriceStore().bitcoinPrices;
+          const rate = Number(
+            prices[mintStore.activeUnit.toUpperCase()] ??
+              prices[mintStore.activeUnit.toLowerCase()]
+          );
+          if (Number.isFinite(rate) && rate > 0) {
+            this.payInvoiceData.input.amount = (cleanOffer.msat / 1e11) * rate;
+          }
+        }
         await this.meltQuoteInvoiceData();
       }
     },
@@ -1695,7 +1758,10 @@ export const useWalletStore = defineStore("wallet", {
         return;
       }
       req = req.trim();
-      const isCashuToken = req.startsWith("cashuA") || req.startsWith("cashuB");
+      const isCashuToken =
+        req.startsWith("cashuA") ||
+        req.startsWith("cashuB") ||
+        req.includes("token=cashu");
       const maxLen = isCashuToken
         ? MAX_CASHU_TOKEN_CHARS
         : MAX_PAYMENT_REQUEST_CHARS;
@@ -1914,11 +1980,12 @@ export const useWalletStore = defineStore("wallet", {
         return;
       }
       if (data.tag == "payRequest") {
+        let safeCallbackUrl: string;
         try {
-          assertSafeHttpsUrl(data.callback, {
+          safeCallbackUrl = assertSafeHttpsUrl(data.callback, {
             allowOnionHttp: true,
             disallowPrivateHosts: true,
-          });
+          }).toString();
         } catch {
           notifyError(
             this.t("wallet.notifications.invalid_lnurl"),
@@ -1926,17 +1993,40 @@ export const useWalletStore = defineStore("wallet", {
           );
           return;
         }
-        this.payInvoiceData.lnurlpay = {
-          ...data,
-          image: safeHttpsImageUrl(data.image),
-        };
-        this.payInvoiceData.lnurlpay.domain = hostUrl.hostname;
-        // Store lightning address if it was a lightning address (not a LNURL)
-        if (address.split("@").length == 2) {
-          this.payInvoiceData.lnurlpay.lightningAddress = address;
-        } else {
-          this.payInvoiceData.lnurlpay.lightningAddress = "";
+        const minSendable = Number(data.minSendable);
+        const maxSendable = Number(data.maxSendable);
+        if (
+          !Number.isSafeInteger(minSendable) ||
+          minSendable <= 0 ||
+          !Number.isSafeInteger(maxSendable) ||
+          maxSendable < minSendable ||
+          typeof data.metadata !== "string" ||
+          !data.metadata.length
+        ) {
+          notifyError(
+            this.t("wallet.notifications.invalid_lnurl"),
+            this.t("wallet.notifications.lnurl_error")
+          );
+          return;
         }
+        const commentAllowed =
+          Number.isSafeInteger(Number(data.commentAllowed)) &&
+          Number(data.commentAllowed) >= 0
+            ? Math.min(1000, Number(data.commentAllowed))
+            : 0;
+        this.payInvoiceData.lnurlpay = {
+          domain: hostUrl.hostname,
+          callback: safeCallbackUrl,
+          minSendable,
+          maxSendable,
+          metadata: data.metadata,
+          successAction: {},
+          routes: [],
+          tag: "payRequest",
+          lightningAddress: address.split("@").length == 2 ? address : "",
+          commentAllowed,
+          image: safeHttpsImageUrl(data.image),
+        } as any;
         this.payInvoiceData.invoice = null;
         const mintStore = useMintsStore();
         let fixedInputAmount: number | undefined = undefined;
@@ -2156,9 +2246,10 @@ export const useWalletStore = defineStore("wallet", {
       );
       if (timestampSection && Number.isFinite(Number(timestampSection.value))) {
         const ts = Number(timestampSection.value);
+        const parsedExpiry = Number(expirySection?.value);
         const expiry =
-          expirySection && Number.isFinite(Number(expirySection.value))
-            ? Number(expirySection.value)
+          expirySection && Number.isFinite(parsedExpiry) && parsedExpiry >= 0
+            ? parsedExpiry
             : 3600;
         if (Math.floor(Date.now() / 1000) > ts + expiry) {
           notifyError(

@@ -8,12 +8,7 @@ import NDK, {
 } from "@nostr-dev-kit/ndk";
 import { useLocalStorage } from "@vueuse/core";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js"; // already an installed dependency
-import {
-  nip44,
-  generateSecretKey,
-  getPublicKey,
-  verifyEvent,
-} from "nostr-tools";
+import { nip44, generateSecretKey, getPublicKey } from "nostr-tools";
 import { useMintsStore } from "./mints";
 import { useWalletStore, InvoiceHistory } from "./wallet";
 import { useProofsStore } from "./proofs";
@@ -21,8 +16,9 @@ import { notifyWarning } from "../js/notify";
 import { useNostrStore } from "./nostr";
 import { decode as decodeBolt11 } from "light-bolt11-decoder";
 import { MeltQuoteState } from "@cashu/cashu-ts";
-import { createVerifiedNdk } from "src/js/nostr-utils";
+import { createVerifiedNdk, verifyNdkEventSignature } from "src/js/nostr-utils";
 import { filterSafeWssRelayUrls } from "src/js/url-validation";
+import { MAX_SWAP_FEE_RESERVE_RATIO, MIN_SWAP_FEE_RESERVE_FLOOR } from "./swap";
 
 type ProcessedNWCRequest = {
   id: string;
@@ -321,6 +317,20 @@ export const useNWCStore = defineStore("nwc", {
           },
         } as NWCError;
       }
+      const maxAllowedFeeReserve = Math.max(
+        MIN_SWAP_FEE_RESERVE_FLOOR,
+        Math.ceil(meltQuote.amount * MAX_SWAP_FEE_RESERVE_RATIO)
+      );
+      if (meltQuote.fee_reserve > maxAllowedFeeReserve) {
+        notifyWarning("NWC: Mint melt quote fee reserve exceeds safety limit");
+        return {
+          result_type: nwcCommand.method,
+          error: {
+            code: "INTERNAL",
+            message: "Mint quote fee reserve exceeds safety limit",
+          },
+        } as NWCError;
+      }
       let estimatedInputFees = 0;
       try {
         if (typeof mintWallet?.getFeesForProofs === "function") {
@@ -425,11 +435,12 @@ export const useNWCStore = defineStore("nwc", {
         } as NWCError;
       }
       const { amount, description } = nwcCommand.params ?? {};
+      const MAX_NWC_MAKE_INVOICE_MSAT = 1_000_000_000_000; // 10 BTC in msat
       if (
         typeof amount !== "number" ||
-        !Number.isFinite(amount) ||
-        !Number.isInteger(amount) ||
+        !Number.isSafeInteger(amount) ||
         amount < 1000 ||
+        amount > MAX_NWC_MAKE_INVOICE_MSAT ||
         amount % 1000 !== 0
       ) {
         return {
@@ -442,19 +453,21 @@ export const useNWCStore = defineStore("nwc", {
       }
       // make invoice
       const walletStore = useWalletStore();
-      const wallet = await walletStore.activeWallet();
-      const quote = await walletStore.requestMintBolt11(amount / 1000, wallet);
+      let quote;
+      try {
+        const wallet = await walletStore.activeWallet();
+        quote = await walletStore.requestMintBolt11(amount / 1000, wallet);
+      } catch {
+        quote = null;
+      }
       if (!quote) {
-        // requesting mint invoice can fail if no mint was selected yet
-        // the error will have been shown as a notification
-        // TODO: make requestMintBolt11 throw and return useful message
         return {
           result_type: nwcCommand.method,
           error: {
             code: "INTERNAL",
             message: "failed to request mint invoice",
           },
-        };
+        } as NWCError;
       }
 
       walletStore.mintOnPaidBolt11(quote.quote, false, true);
@@ -464,7 +477,8 @@ export const useNWCStore = defineStore("nwc", {
         result: {
           type: "incoming",
           invoice: quote?.request,
-          description,
+          description:
+            typeof description === "string" ? description.slice(0, 1024) : "",
           amount,
         },
       };
@@ -573,6 +587,7 @@ export const useNWCStore = defineStore("nwc", {
 
       for (const inv of invoiceHistory) {
         if (!inv.request) continue;
+        if (inv.unit && inv.unit !== "sat" && inv.unit !== "msat") continue;
         try {
           const decoded = decodeBolt11(inv.request);
           // @ts-ignore
@@ -810,12 +825,7 @@ export const useNWCStore = defineStore("nwc", {
         ) {
           return;
         }
-        try {
-          const raw = event.rawEvent();
-          if (!raw.id || !raw.sig || !verifyEvent(raw as any)) {
-            return;
-          }
-        } catch {
+        if (!verifyNdkEventSignature(event)) {
           return;
         }
 
