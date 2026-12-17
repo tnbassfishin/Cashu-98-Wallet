@@ -229,7 +229,10 @@ export default defineComponent({
         setTimeout(() => resolve("timeout"), MINT_INFO_TIMEOUT_MS)
       );
       const fetch = mintRecommendations
-        .requestMintHttpInfo(url, MINT_INFO_TIMEOUT_MS)
+        .requestMintHttpInfo(url, MINT_INFO_TIMEOUT_MS, {
+          allowLocalHttp: true,
+          allowOnionHttp: true,
+        })
         .then(() => "done")
         .catch(() => "done");
       await Promise.race([fetch, timeout]);

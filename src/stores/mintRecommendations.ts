@@ -218,8 +218,26 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
       });
       this.subsActive = true;
     },
-    requestMintHttpInfo: async function (url: string, timeoutMs?: number) {
-      const safeUrl = normalizePublicMintUrl(url);
+    requestMintHttpInfo: async function (
+      url: string,
+      timeoutMs?: number,
+      options: { allowLocalHttp?: boolean; allowOnionHttp?: boolean } = {}
+    ) {
+      let safeUrl: string | null = null;
+      if (options.allowLocalHttp || options.allowOnionHttp) {
+        try {
+          safeUrl = assertSafeHttpsUrl(url, {
+            allowLocalHttp: Boolean(options.allowLocalHttp),
+            allowOnionHttp: Boolean(options.allowOnionHttp),
+          })
+            .toString()
+            .replace(/\/+$/, "");
+        } catch {
+          safeUrl = null;
+        }
+      } else {
+        safeUrl = normalizePublicMintUrl(url);
+      }
       if (!safeUrl) return;
       url = safeUrl;
       try {
