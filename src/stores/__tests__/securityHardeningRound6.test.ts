@@ -18,6 +18,10 @@ import {
   VAULT_ENVELOPE_KEY,
   VAULT_STORAGE_KEY,
 } from "../vault";
+import {
+  beginCriticalWalletWrite,
+  endCriticalWalletWrite,
+} from "../vaultState";
 import { usePaymentHistoryStore } from "../paymentHistory";
 import { useProofsStore } from "../proofs";
 import { useTokensStore } from "../tokens";
@@ -439,5 +443,91 @@ describe("Multi-Model Security Hardening Round 6", () => {
     } finally {
       setItemSpy.mockRestore();
     }
+  });
+
+  it("binds v3 vault envelope header via AES-GCM AAD and rejects version downgrade tampering", async () => {
+    localStorage.setItem(
+      "cashu.mnemonic",
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    );
+    const vault = useVaultStore();
+    await vault.enableVault("round11-aad-check");
+    await vault.lockVault();
+
+    const raw = localStorage.getItem(VAULT_ENVELOPE_KEY);
+    expect(raw).toBeTruthy();
+    const parsed = JSON.parse(raw!);
+    expect(parsed.version).toBe(3);
+
+    // Tamper version 3 -> 1: AES-GCM AAD mismatch must reject decryption
+    const tampered = JSON.stringify({ ...parsed, version: 1 });
+    localStorage.setItem(VAULT_ENVELOPE_KEY, tampered);
+    await expect(vault.unlockVault("round11-aad-check")).rejects.toThrow();
+
+    // Restore original untampered v3 envelope -> unlocks cleanly
+    localStorage.setItem(VAULT_ENVELOPE_KEY, raw!);
+    await vault.unlockVault("round11-aad-check");
+    expect(vault.locked).toBe(false);
+  });
+
+  it("scrubs VueUse-flushed plaintext localStorage even when syncVault fails", async () => {
+    localStorage.setItem(
+      "cashu.mnemonic",
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    );
+    const vault = useVaultStore();
+    await vault.enableVault("round11-sync-scrub");
+    await vault.syncVault();
+
+    const dexiePutSpy = vi
+      .spyOn(cashuDb.vault, "put")
+      .mockRejectedValue(new Error("QuotaExceededError"));
+    const origSetItem = localStorage.setItem.bind(localStorage);
+    const setItemSpy = vi
+      .spyOn(localStorage, "setItem")
+      .mockImplementation((k: string, v: string) => {
+        if (k === VAULT_ENVELOPE_KEY) {
+          throw new Error("QuotaExceededError");
+        }
+        return origSetItem(k, v);
+      });
+
+    try {
+      // Simulate plaintext written to localStorage before sync fails
+      origSetItem(
+        "cashu.mnemonic",
+        "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong"
+      );
+      await expect(vault.syncVault()).rejects.toThrow(/Could not persist/i);
+      expect(localStorage.getItem("cashu.mnemonic")).toBeNull();
+    } finally {
+      dexiePutSpy.mockRestore();
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it("refuses unlocked disableVault while critical wallet write is active and persists live secrets cleanly once idle", async () => {
+    localStorage.setItem(
+      "cashu.mnemonic",
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    );
+    const vault = useVaultStore();
+    await vault.enableVault("round11-disable-barrier");
+
+    beginCriticalWalletWrite();
+    let disableDone = false;
+    const disablePromise = vault
+      .disableVault("round11-disable-barrier")
+      .then(() => {
+        disableDone = true;
+      });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(disableDone).toBe(false);
+    endCriticalWalletWrite();
+    await disablePromise;
+
+    expect(disableDone).toBe(true);
+    expect(vault.enabled).toBe(false);
+    expect(localStorage.getItem("cashu.mnemonic")).toContain("abandon");
   });
 });

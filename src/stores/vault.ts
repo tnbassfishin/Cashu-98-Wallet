@@ -35,7 +35,7 @@ export const VAULT_DEXIE_SCRUBBED_KEY = "cashu.vault.dexieScrubbed";
 export const VAULT_DEXIE_RESTORING_KEY = "cashu.vault.dexieRestoring";
 
 const VAULT_FORMAT = "cashu-encrypted-vault";
-const VAULT_VERSION = 2;
+const VAULT_VERSION = 3;
 const MAX_LOCALSTORAGE_ENVELOPE_CHARS = 2_000_000;
 const VAULT_PBKDF2_ITERATIONS = 600_000;
 const MIN_VAULT_PBKDF2_ITERATIONS = 100_000;
@@ -52,9 +52,11 @@ export const VAULT_PROTECTED_KEYS = [
   "cashu.worker.outgoing.queue",
 ] as const;
 
+const VAULT_PROTECTED_KEY_SET = new Set<string>(VAULT_PROTECTED_KEYS);
+
 export type VaultEnvelope = {
   format: typeof VAULT_FORMAT;
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   kdf: "PBKDF2-SHA256";
   iterations: number;
   cipher: "AES-256-GCM";
@@ -107,7 +109,7 @@ let lifecycleChain: Promise<void> = Promise.resolve();
 let vaultLifecycleEpoch = 0;
 let pagehideEpoch = 0;
 let activeScrubPromise: Promise<void> | null = null;
-let lastSyncedProtectedSecretsJson = "";
+let lastObservedProtectedSecretsJson = "";
 
 async function drainActiveScrubs(): Promise<void> {
   while (activeScrubPromise) {
@@ -171,6 +173,38 @@ async function deriveVaultKey(
   );
 }
 
+function buildEnvelopeAad(
+  meta: Pick<
+    VaultEnvelope,
+    "format" | "version" | "kdf" | "iterations" | "cipher" | "salt"
+  >
+): Uint8Array {
+  return new TextEncoder().encode(
+    JSON.stringify([
+      meta.format,
+      meta.version,
+      meta.kdf,
+      meta.iterations,
+      meta.cipher,
+      meta.salt,
+    ])
+  );
+}
+
+function validateProtectedSecretsMap(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("Malformed vault payload");
+  }
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!VAULT_PROTECTED_KEY_SET.has(key) || typeof value !== "string") {
+      throw new Error("Malformed vault payload");
+    }
+    result[key] = value;
+  }
+  return result;
+}
+
 async function encryptWithKey(
   key: CryptoKey,
   saltB64: string,
@@ -183,18 +217,21 @@ async function encryptWithKey(
     throw new Error("Could not serialize vault payload");
   }
   const plaintext = new TextEncoder().encode(serialized);
+  const header = {
+    format: VAULT_FORMAT,
+    version: VAULT_VERSION as 3,
+    kdf: "PBKDF2-SHA256" as const,
+    iterations,
+    cipher: "AES-256-GCM" as const,
+    salt: saltB64,
+  };
   const encrypted = await globalThis.crypto.subtle.encrypt(
-    { name: "AES-GCM", iv },
+    { name: "AES-GCM", iv, additionalData: buildEnvelopeAad(header) },
     key,
     plaintext
   );
   return {
-    format: VAULT_FORMAT,
-    version: VAULT_VERSION,
-    kdf: "PBKDF2-SHA256",
-    iterations,
-    cipher: "AES-256-GCM",
-    salt: saltB64,
+    ...header,
     iv: bytesToBase64(iv),
     ciphertext: bytesToBase64(new Uint8Array(encrypted)),
   };
@@ -206,7 +243,7 @@ function validateEnvelope(raw: unknown): VaultEnvelope {
     !env ||
     typeof env !== "object" ||
     env.format !== VAULT_FORMAT ||
-    (env.version !== 1 && env.version !== 2) ||
+    (env.version !== 1 && env.version !== 2 && env.version !== 3) ||
     env.kdf !== "PBKDF2-SHA256" ||
     env.cipher !== "AES-256-GCM" ||
     !Number.isInteger(env.iterations) ||
@@ -240,8 +277,12 @@ async function decryptEnvelopePayload(
   const ciphertext = base64ToBytes(envelope.ciphertext);
 
   const key = await deriveVaultKey(passphrase, salt, envelope.iterations);
+  const decryptParams: AesGcmParams =
+    envelope.version >= 3
+      ? { name: "AES-GCM", iv, additionalData: buildEnvelopeAad(envelope) }
+      : { name: "AES-GCM", iv };
   const decrypted = await globalThis.crypto.subtle.decrypt(
-    { name: "AES-GCM", iv },
+    decryptParams,
     key,
     ciphertext
   );
@@ -254,19 +295,22 @@ async function decryptEnvelopePayload(
       key,
       envelope,
       payload: {
-        localStorageSecrets: parsed as Record<string, string>,
+        localStorageSecrets: validateProtectedSecretsMap(parsed),
       },
     };
   }
   const v2 = parsed as VaultPayloadV2;
-  if (
-    !v2.localStorageSecrets ||
-    typeof v2.localStorageSecrets !== "object" ||
-    Array.isArray(v2.localStorageSecrets)
-  ) {
-    throw new Error("Malformed vault payload");
-  }
-  return { key, envelope, payload: v2 };
+  const localStorageSecrets = validateProtectedSecretsMap(
+    v2.localStorageSecrets
+  );
+  return {
+    key,
+    envelope,
+    payload: {
+      localStorageSecrets,
+      dexieSecrets: v2.dexieSecrets,
+    },
+  };
 }
 
 function collectLiveLocalStorageSecrets(
@@ -568,7 +612,8 @@ function scrubPlaintextSecretsFromStorage(): void {
 
 async function persistVaultEnvelope(
   envelope: VaultEnvelope,
-  expectedGeneration?: number
+  expectedGeneration?: number,
+  shouldAbort?: () => boolean
 ): Promise<void> {
   const serialized = JSON.stringify(envelope);
   let storedInDexie = false;
@@ -577,6 +622,10 @@ async function persistVaultEnvelope(
     storedInDexie = true;
   } catch {
     // IndexedDB unavailable in minimal test environments
+  }
+
+  if (shouldAbort?.()) {
+    return;
   }
 
   if (typeof localStorage !== "undefined") {
@@ -799,6 +848,13 @@ export async function prepareForWalletWipe(): Promise<void> {
   try {
     await drainActiveScrubs();
   } catch {}
+  cachedVaultKey = null;
+  cachedVaultSalt = null;
+  try {
+    const vaultStore = useVaultStore();
+    vaultStore.enabled = false;
+    vaultStore.locked = false;
+  } catch {}
   try {
     clearInMemorySecrets();
   } catch {}
@@ -929,7 +985,8 @@ export const useVaultStore = defineStore("vault", {
         const currentJson = JSON.stringify(
           collectLiveLocalStorageSecrets(true)
         );
-        if (currentJson === lastSyncedProtectedSecretsJson) return;
+        if (currentJson === lastObservedProtectedSecretsJson) return;
+        lastObservedProtectedSecretsJson = currentJson;
         markVaultEnvelopeDirty();
         // Re-encrypt immediately and scrub any plaintext flushed by VueUse watchers
         void this.syncVault().catch(() => {});
@@ -1113,8 +1170,20 @@ export const useVaultStore = defineStore("vault", {
             return;
           }
 
-          await persistVaultEnvelope(envelope, snapshotGeneration);
-          lastSyncedProtectedSecretsJson = JSON.stringify(localStorageSecrets);
+          await persistVaultEnvelope(
+            envelope,
+            snapshotGeneration,
+            () =>
+              pagehideEpoch !== startPagehideEpoch ||
+              vaultLifecycleEpoch !== startLifecycleEpoch
+          );
+          if (
+            pagehideEpoch !== startPagehideEpoch ||
+            vaultLifecycleEpoch !== startLifecycleEpoch
+          ) {
+            await clearPersistedVaultEnvelopes();
+            return;
+          }
           bindActiveVaultStore(this);
           vaultLifecycleEpoch += 1;
           const enableEpoch = vaultLifecycleEpoch;
@@ -1130,11 +1199,15 @@ export const useVaultStore = defineStore("vault", {
             ...localStorageSecrets,
             ...collectLiveLocalStorageSecrets(true),
           };
+          lastObservedProtectedSecretsJson = JSON.stringify(mergedSecrets);
           needsFollowUpSync =
             getVaultMutationGeneration() !== snapshotGeneration ||
             Object.keys(mergedSecrets).some(
               (k) => mergedSecrets[k] !== localStorageSecrets[k]
             );
+          if (needsFollowUpSync) {
+            markVaultEnvelopeDirty();
+          }
           await hydrateStoresFromSecrets(mergedSecrets, true);
           if (cachedVaultKey !== key || vaultLifecycleEpoch !== enableEpoch) {
             clearInMemorySecrets();
@@ -1163,50 +1236,52 @@ export const useVaultStore = defineStore("vault", {
         const key = cachedVaultKey;
         const salt = cachedVaultSalt;
         const iterations = cachedVaultIterations;
-        if (
-          !this.enabled ||
-          this.locked ||
-          !key ||
-          !salt ||
-          typeof localStorage === "undefined" ||
-          localStorage.getItem(VAULT_ENABLED_KEY) !== "true" ||
-          localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY) === "true"
-        ) {
+        const isSyncValid = () =>
+          this.enabled &&
+          !this.locked &&
+          cachedVaultKey === key &&
+          typeof localStorage !== "undefined" &&
+          localStorage.getItem(VAULT_ENABLED_KEY) === "true" &&
+          localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY) !== "true";
+        if (!key || !salt || !isSyncValid()) {
           return;
         }
-        const snapshotGeneration = getVaultMutationGeneration();
-        const localStorageSecrets = collectLiveLocalStorageSecrets(true);
-        const dexieSecrets = await collectDexieSecrets();
-        // Bail if vault was locked or disabled while reading IndexedDB
-        if (
-          !this.enabled ||
-          this.locked ||
-          cachedVaultKey !== key ||
-          typeof localStorage === "undefined" ||
-          localStorage.getItem(VAULT_ENABLED_KEY) !== "true" ||
-          localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY) === "true"
-        ) {
-          return;
-        }
-        const envelope = await encryptWithKey(key, salt, iterations, {
-          localStorageSecrets,
-          dexieSecrets,
-        });
-        if (
-          !this.enabled ||
-          this.locked ||
-          cachedVaultKey !== key ||
-          typeof localStorage === "undefined" ||
-          localStorage.getItem(VAULT_ENABLED_KEY) !== "true" ||
-          localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY) === "true"
-        ) {
-          return;
-        }
-        await persistVaultEnvelope(envelope, snapshotGeneration);
-        lastSyncedProtectedSecretsJson = JSON.stringify(localStorageSecrets);
-        await Promise.resolve();
-        if (this.enabled && !this.locked && cachedVaultKey === key) {
-          scrubPlaintextSecretsFromStorage();
+        try {
+          const snapshotGeneration = getVaultMutationGeneration();
+          const localStorageSecrets = collectLiveLocalStorageSecrets(true);
+          // Let VueUse useLocalStorage watchers flush and immediately scrub plaintext
+          // before awaiting Dexie / WebCrypto so secrets do not rest in localStorage.
+          await Promise.resolve();
+          if (isSyncValid()) {
+            scrubPlaintextSecretsFromStorage();
+          } else {
+            return;
+          }
+          const dexieSecrets = await collectDexieSecrets();
+          // Bail if vault was locked or disabled while reading IndexedDB
+          if (!isSyncValid()) {
+            return;
+          }
+          const envelope = await encryptWithKey(key, salt, iterations, {
+            localStorageSecrets,
+            dexieSecrets,
+          });
+          if (!isSyncValid()) {
+            return;
+          }
+          await persistVaultEnvelope(
+            envelope,
+            snapshotGeneration,
+            () => !isSyncValid()
+          );
+          await Promise.resolve();
+        } finally {
+          if (
+            typeof localStorage !== "undefined" &&
+            localStorage.getItem(VAULT_ENABLED_KEY) === "true"
+          ) {
+            scrubPlaintextSecretsFromStorage();
+          }
         }
       };
       syncChain = syncChain.then(run, run);
@@ -1268,8 +1343,12 @@ export const useVaultStore = defineStore("vault", {
                 if (!isSnapshotStillValid()) {
                   break;
                 }
-                await persistVaultEnvelope(envelope, snapshotGeneration);
-                lastSyncedProtectedSecretsJson =
+                await persistVaultEnvelope(
+                  envelope,
+                  snapshotGeneration,
+                  () => !isSnapshotStillValid()
+                );
+                lastObservedProtectedSecretsJson =
                   JSON.stringify(localStorageSecrets);
                 if (getVaultMutationGeneration() === snapshotGeneration) {
                   break;
@@ -1389,6 +1468,17 @@ export const useVaultStore = defineStore("vault", {
         // latest live proofs/history and restoring an older snapshot would
         // resurrect already-spent proofs.
         const dexieWasScrubbed = await isDexieScrubbed();
+        if (
+          cachedVaultKey !== key ||
+          pagehideEpoch !== startPagehideEpoch ||
+          vaultLifecycleEpoch !== unlockEpoch
+        ) {
+          clearInMemorySecrets();
+          await Promise.resolve();
+          scrubPlaintextSecretsFromStorage();
+          this.locked = true;
+          return;
+        }
         if (dexieWasScrubbed) {
           try {
             await restoreDexieSecrets(payload.dexieSecrets, true);
@@ -1436,7 +1526,7 @@ export const useVaultStore = defineStore("vault", {
         }
         this.enabled = true;
         this.locked = false;
-        lastSyncedProtectedSecretsJson = JSON.stringify(
+        lastObservedProtectedSecretsJson = JSON.stringify(
           collectLiveLocalStorageSecrets(true)
         );
         try {
@@ -1479,23 +1569,36 @@ export const useVaultStore = defineStore("vault", {
           return;
         }
 
-        // Wait for any in-flight syncVault() while cachedVaultKey is still intact
-        await syncChain.catch(() => {});
-        await drainActiveScrubs();
-        if (
-          !this.enabled ||
-          pagehideEpoch !== startPagehideEpoch ||
-          vaultLifecycleEpoch !== disableEpoch
-        ) {
-          this.locked = true;
-          return;
+        const uiStore = useUiStore();
+        let holdsMutex = false;
+        if (!this.locked) {
+          const drained = await waitForCriticalWalletWrites(5000);
+          if (!drained || hasActiveCriticalWalletWrites()) {
+            throw new Error(
+              "Cannot disable vault while a mint or payment operation is still in progress"
+            );
+          }
+          await uiStore.lockMutex("foreground");
+          holdsMutex = true;
         }
 
-        const wasLocked = this.locked;
-        if (wasLocked) {
-          // If a newer envelope was persisted during PBKDF2 while locked, decrypt
-          // the latest envelope so we never restore stale pre-PBKDF2 proofs or keys.
-          const latestRawEnvelope = await loadRawVaultEnvelope();
+        try {
+          if (
+            !this.enabled ||
+            pagehideEpoch !== startPagehideEpoch ||
+            vaultLifecycleEpoch !== disableEpoch
+          ) {
+            this.locked = true;
+            return;
+          }
+          if (!this.locked && hasActiveCriticalWalletWrites()) {
+            throw new Error(
+              "Cannot disable vault while a mint or payment operation is still in progress"
+            );
+          }
+
+          // Wait for any in-flight syncVault() while cachedVaultKey is still intact
+          await syncChain.catch(() => {});
           await drainActiveScrubs();
           if (
             !this.enabled ||
@@ -1505,11 +1608,12 @@ export const useVaultStore = defineStore("vault", {
             this.locked = true;
             return;
           }
-          if (latestRawEnvelope && latestRawEnvelope !== rawEnvelope) {
-            ({ envelope, payload } = await decryptEnvelopePayload(
-              latestRawEnvelope,
-              passphrase
-            ));
+
+          const wasLocked = this.locked;
+          if (wasLocked) {
+            // If a newer envelope was persisted during PBKDF2 while locked, decrypt
+            // the latest envelope so we never restore stale pre-PBKDF2 proofs or keys.
+            const latestRawEnvelope = await loadRawVaultEnvelope();
             await drainActiveScrubs();
             if (
               !this.enabled ||
@@ -1519,102 +1623,177 @@ export const useVaultStore = defineStore("vault", {
               this.locked = true;
               return;
             }
+            if (latestRawEnvelope && latestRawEnvelope !== rawEnvelope) {
+              ({ envelope, payload } = await decryptEnvelopePayload(
+                latestRawEnvelope,
+                passphrase
+              ));
+              await drainActiveScrubs();
+              if (
+                !this.enabled ||
+                pagehideEpoch !== startPagehideEpoch ||
+                vaultLifecycleEpoch !== disableEpoch
+              ) {
+                this.locked = true;
+                return;
+              }
+            }
           }
-        }
 
-        const dexieWasScrubbed = await isDexieScrubbed();
-        const secretsToPersist = wasLocked
-          ? payload.localStorageSecrets
-          : collectLiveLocalStorageSecrets(true);
-
-        let didRestoreDexie = false;
-        if (wasLocked && dexieWasScrubbed && payload.dexieSecrets) {
-          await restoreDexieSecrets(payload.dexieSecrets, true);
-          didRestoreDexie = true;
+          const dexieWasScrubbed = await isDexieScrubbed();
           if (
+            !this.enabled ||
             pagehideEpoch !== startPagehideEpoch ||
             vaultLifecycleEpoch !== disableEpoch
           ) {
-            // pagehide fired mid-restore: re-scrub restored plaintext and keep vault enabled/locked
-            clearInMemorySecrets();
-            await Promise.resolve();
-            scrubPlaintextSecretsFromStorage();
-            await scrubDexieSecrets(true);
             this.locked = true;
             return;
           }
-        }
 
-        // Ensure plaintext secrets are durably persisted to localStorage BEFORE
-        // deleting the encrypted vault envelopes. Free up to 2MB held by
-        // VAULT_ENVELOPE_KEY first (only when Dexie safely holds the backup copy).
-        if (typeof localStorage !== "undefined") {
-          let dexieHasBackup = false;
-          try {
-            const existing = await cashuDb.vault.get("primary");
-            if (existing?.envelope) {
-              dexieHasBackup = true;
-            } else {
-              await cashuDb.vault.put({ id: "primary", envelope });
-              dexieHasBackup = true;
-            }
-          } catch {}
-          if (
-            pagehideEpoch !== startPagehideEpoch ||
-            vaultLifecycleEpoch !== disableEpoch
-          ) {
-            if (didRestoreDexie) {
+          let didRestoreDexie = false;
+          if (wasLocked && dexieWasScrubbed && payload.dexieSecrets) {
+            await restoreDexieSecrets(payload.dexieSecrets, true);
+            didRestoreDexie = true;
+            if (
+              pagehideEpoch !== startPagehideEpoch ||
+              vaultLifecycleEpoch !== disableEpoch
+            ) {
+              // pagehide fired mid-restore: re-scrub restored plaintext and keep vault enabled/locked
               clearInMemorySecrets();
               await Promise.resolve();
               scrubPlaintextSecretsFromStorage();
               await scrubDexieSecrets(true);
+              this.locked = true;
+              return;
             }
-            this.locked = true;
-            return;
           }
-          if (dexieHasBackup && localStorage.getItem(VAULT_ENVELOPE_KEY)) {
-            localStorage.removeItem(VAULT_ENVELOPE_KEY);
-            try {
-              localStorage.setItem(VAULT_STORAGE_KEY, "dexie");
-            } catch {}
-          }
-          try {
-            for (const [key, value] of Object.entries(secretsToPersist)) {
-              localStorage.setItem(key, value);
-            }
-          } catch (error) {
-            scrubPlaintextSecretsFromStorage();
-            if (didRestoreDexie) {
-              await scrubDexieSecrets(true);
-            }
-            throw error;
-          }
-        }
 
-        // Synchronously commit vault disablement before hydrating plaintext stores
-        // or deleting envelopes so a late pagehide cannot start a new Dexie scrub.
-        vaultLifecycleEpoch += 1;
-        cachedVaultKey = null;
-        cachedVaultSalt = null;
-        this.enabled = false;
-        this.locked = false;
-        if (typeof localStorage !== "undefined") {
-          localStorage.removeItem(VAULT_ENABLED_KEY);
-          localStorage.removeItem(VAULT_ENVELOPE_FRESH_KEY);
-          localStorage.removeItem(VAULT_DEXIE_SCRUBBED_KEY);
-          localStorage.removeItem(VAULT_DEXIE_RESTORING_KEY);
-        }
-        await drainActiveScrubs();
-        await hydrateStoresFromSecrets(secretsToPersist, false);
-        if (wasLocked && !dexieWasScrubbed) {
-          await refreshDexieBackedStores();
-        }
-        await clearPersistedVaultEnvelopes();
-        try {
-          if (useWalletStore().mnemonic) {
-            void useNostrStore().initSigner();
+          // Back up the EXACT current localStorage envelope into Dexie BEFORE
+          // freeing VAULT_ENVELOPE_KEY quota, so a quota failure can never drop
+          // a newer localStorage envelope in favor of an older Dexie record.
+          let dexieHasLatestBackup = false;
+          let currentLsEnvelopeRaw: string | null = null;
+          if (typeof localStorage !== "undefined") {
+            currentLsEnvelopeRaw = localStorage.getItem(VAULT_ENVELOPE_KEY);
+            try {
+              if (currentLsEnvelopeRaw) {
+                const parsedLsEnvelope = validateEnvelope(
+                  JSON.parse(currentLsEnvelopeRaw)
+                );
+                await cashuDb.vault.put({
+                  id: "primary",
+                  envelope: parsedLsEnvelope,
+                });
+                dexieHasLatestBackup = true;
+              } else {
+                const existing = await cashuDb.vault.get("primary");
+                if (existing?.envelope) {
+                  dexieHasLatestBackup = true;
+                } else {
+                  await cashuDb.vault.put({ id: "primary", envelope });
+                  dexieHasLatestBackup = true;
+                }
+              }
+            } catch {}
+            if (
+              pagehideEpoch !== startPagehideEpoch ||
+              vaultLifecycleEpoch !== disableEpoch
+            ) {
+              if (didRestoreDexie) {
+                clearInMemorySecrets();
+                await Promise.resolve();
+                scrubPlaintextSecretsFromStorage();
+                await scrubDexieSecrets(true);
+              }
+              this.locked = true;
+              return;
+            }
           }
-        } catch {}
+
+          // Capture live unlocked secrets SYNCHRONOUSLY after all IndexedDB awaits
+          // so no concurrent secret mutation can be rolled back.
+          const secretsToPersist = wasLocked
+            ? payload.localStorageSecrets
+            : collectLiveLocalStorageSecrets(true);
+
+          if (typeof localStorage !== "undefined") {
+            let removedLsEnvelope = false;
+            if (dexieHasLatestBackup && currentLsEnvelopeRaw) {
+              localStorage.removeItem(VAULT_ENVELOPE_KEY);
+              try {
+                localStorage.setItem(VAULT_STORAGE_KEY, "dexie");
+                removedLsEnvelope = true;
+              } catch (pointerError) {
+                try {
+                  localStorage.setItem(
+                    VAULT_ENVELOPE_KEY,
+                    currentLsEnvelopeRaw
+                  );
+                } catch {}
+                if (didRestoreDexie) {
+                  await scrubDexieSecrets(true);
+                }
+                throw pointerError;
+              }
+            }
+            try {
+              for (const [key, value] of Object.entries(secretsToPersist)) {
+                if (
+                  VAULT_PROTECTED_KEY_SET.has(key) &&
+                  typeof value === "string"
+                ) {
+                  localStorage.setItem(key, value);
+                }
+              }
+            } catch (error) {
+              scrubPlaintextSecretsFromStorage();
+              if (!removedLsEnvelope && currentLsEnvelopeRaw) {
+                try {
+                  localStorage.setItem(
+                    VAULT_ENVELOPE_KEY,
+                    currentLsEnvelopeRaw
+                  );
+                } catch {}
+              }
+              if (didRestoreDexie) {
+                await scrubDexieSecrets(true);
+              }
+              throw error;
+            }
+          }
+
+          // Synchronously commit vault disablement before hydrating plaintext stores
+          // or deleting envelopes so a late pagehide cannot start a new Dexie scrub.
+          vaultLifecycleEpoch += 1;
+          cachedVaultKey = null;
+          cachedVaultSalt = null;
+          this.enabled = false;
+          this.locked = false;
+          if (typeof localStorage !== "undefined") {
+            localStorage.removeItem(VAULT_ENABLED_KEY);
+            localStorage.removeItem(VAULT_ENVELOPE_FRESH_KEY);
+            localStorage.removeItem(VAULT_DEXIE_SCRUBBED_KEY);
+            localStorage.removeItem(VAULT_DEXIE_RESTORING_KEY);
+          }
+          await syncChain.catch(() => {});
+          await drainActiveScrubs();
+          if (wasLocked) {
+            await hydrateStoresFromSecrets(secretsToPersist, false);
+            if (!dexieWasScrubbed) {
+              await refreshDexieBackedStores();
+            }
+          }
+          await clearPersistedVaultEnvelopes();
+          try {
+            if (useWalletStore().mnemonic) {
+              void useNostrStore().initSigner();
+            }
+          } catch {}
+        } finally {
+          if (holdsMutex) {
+            uiStore.unlockMutex();
+          }
+        }
       });
     },
 
