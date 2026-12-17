@@ -19,6 +19,7 @@ import { useWalletStore } from "./wallet";
 import { generateSecretKey, getPublicKey } from "nostr-tools";
 import {
   assertSafeHttpsUrl,
+  assertSafeWssRelayUrl,
   filterSafeWssRelayUrls,
 } from "src/js/url-validation";
 import { createVerifiedNdk, verifyNdkEventSignature } from "src/js/nostr-utils";
@@ -197,10 +198,12 @@ export const useNostrStore = defineStore("nostr", {
       this.setPubkey(user.pubkey);
     },
     initNip46Signer: async function (nip46Token?: string) {
+      const MAX_NIP46_RELAYS = 5;
       const ndk = createVerifiedNdk({
         explicitRelayUrls: filterSafeWssRelayUrls(this.relays),
       });
-      if (!nip46Token && !this.nip46Token.length) {
+      let candidateToken = (nip46Token || this.nip46Token || "").trim();
+      if (!candidateToken.length) {
         const enteredToken = await promptSecret({
           title: "NIP-46 Signer",
           message: "Enter your NIP-46 bunker connection string.",
@@ -210,13 +213,35 @@ export const useNostrStore = defineStore("nostr", {
         if (!enteredToken) {
           return;
         }
-        nip46Token = enteredToken.trim();
-        this.nip46Token = nip46Token;
-      } else {
-        if (nip46Token) {
-          this.nip46Token = nip46Token;
+        candidateToken = enteredToken.trim();
+      }
+      if (candidateToken.toLowerCase().startsWith("bunker://")) {
+        let parsedBunker: URL;
+        try {
+          parsedBunker = new URL(candidateToken);
+        } catch {
+          notifyError("Invalid NIP-46 bunker connection string.");
+          throw new Error("Invalid NIP-46 bunker connection string");
+        }
+        if (!/^[0-9a-f]{64}$/i.test(parsedBunker.hostname)) {
+          notifyError("Invalid NIP-46 remote signer public key.");
+          throw new Error("Invalid NIP-46 remote signer public key");
+        }
+        const bunkerRelays = parsedBunker.searchParams.getAll("relay");
+        if (bunkerRelays.length > MAX_NIP46_RELAYS) {
+          notifyError("Too many relays in NIP-46 bunker connection string.");
+          throw new Error("Too many relays in NIP-46 bunker connection string");
+        }
+        for (const relay of bunkerRelays) {
+          try {
+            assertSafeWssRelayUrl(relay);
+          } catch (e) {
+            notifyError("Refused unsafe relay in NIP-46 bunker string.");
+            throw e;
+          }
         }
       }
+      this.nip46Token = candidateToken;
       const signer = new NDKNip46Signer(ndk, this.nip46Token);
       this.signerType = SignerType.NIP46;
       this.setSigner(signer);
@@ -355,19 +380,36 @@ export const useNostrStore = defineStore("nostr", {
       nprofile: string,
       message: string
     ) {
-      const result = nip19.decode(nprofile);
-      if (result.type !== "nprofile") {
-        throw new Error("Invalid nprofile target");
+      const MAX_NPROFILE_RELAYS = 5;
+      const result = nip19.decode(nprofile.trim());
+      if (result.type === "nprofile") {
+        const pointer = result.data as ProfilePointer;
+        if (
+          typeof pointer?.pubkey !== "string" ||
+          !/^[0-9a-f]{64}$/i.test(pointer.pubkey)
+        ) {
+          throw new Error("Invalid nprofile target");
+        }
+        const safeRelays = filterSafeWssRelayUrls(pointer.relays).slice(
+          0,
+          MAX_NPROFILE_RELAYS
+        );
+        await this.sendNip17DirectMessage(
+          pointer.pubkey,
+          message,
+          safeRelays.length > 0 ? safeRelays : undefined
+        );
+        return;
       }
-      const pubkey: string = (result.data as ProfilePointer).pubkey;
-      const safeRelays = filterSafeWssRelayUrls(
-        (result.data as ProfilePointer).relays
-      );
-      await this.sendNip17DirectMessage(
-        pubkey,
-        message,
-        safeRelays.length > 0 ? safeRelays : undefined
-      );
+      if (result.type === "npub") {
+        const pubkey = result.data as string;
+        if (typeof pubkey !== "string" || !/^[0-9a-f]{64}$/i.test(pubkey)) {
+          throw new Error("Invalid npub target");
+        }
+        await this.sendNip17DirectMessage(pubkey, message, undefined);
+        return;
+      }
+      throw new Error("Invalid nprofile target");
     },
     randomTimeUpTo2DaysInThePast: function () {
       return Math.floor(Date.now() / 1000) - secureRandomInt(172800);

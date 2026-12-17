@@ -10,7 +10,12 @@ import {
 } from "@cashu/cashu-ts";
 import { cashuAmountToNumber } from "src/js/cashu-amount";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { notifyApiError, notify, notifySuccess } from "src/js/notify";
+import {
+  notifyApiError,
+  notify,
+  notifyError,
+  notifySuccess,
+} from "src/js/notify";
 import type { InvoiceHistory } from "./wallet";
 import { mintOnPaidGeneric } from "./walletWebsocket";
 import { PaymentMethod } from "src/stores/walletTypes";
@@ -292,20 +297,52 @@ export async function meltQuoteInvoiceDataBolt12(this: any) {
       Number(this.payInvoiceData.invoice?.msat) > 0
         ? Number(this.payInvoiceData.invoice.msat)
         : undefined);
-    if (expectedMsat !== undefined) {
-      if (
-        mintStore.activeUnit === "sat" &&
-        quote.amount !== Math.ceil(expectedMsat / 1000)
-      ) {
-        throw new Error(
-          "Mint BOLT12 melt quote amount does not match requested amount"
+    const activeUnit = mintStore.activeUnit;
+    if (activeUnit === "sat" || activeUnit === "msat") {
+      if (expectedMsat !== undefined) {
+        if (
+          activeUnit === "sat" &&
+          quote.amount !== Math.ceil(expectedMsat / 1000)
+        ) {
+          throw new Error(
+            "Mint BOLT12 melt quote amount does not match requested amount"
+          );
+        }
+        if (activeUnit === "msat" && quote.amount !== expectedMsat) {
+          throw new Error(
+            "Mint BOLT12 melt quote amount does not match requested amount"
+          );
+        }
+      }
+    } else if (activeUnit === "usd" || activeUnit === "eur") {
+      let expectedFiatBase: number | undefined;
+      if (this.payInvoiceData.invoice?.msat > 0 && expectedMsat !== undefined) {
+        const prices = usePriceStore().bitcoinPrices;
+        const rate = Number(
+          prices[activeUnit.toUpperCase()] ?? prices[activeUnit.toLowerCase()]
+        );
+        if (!Number.isFinite(rate) || rate <= 0) {
+          throw new Error(`no price data for ${activeUnit.toUpperCase()}`);
+        }
+        expectedFiatBase = Math.round(
+          (expectedMsat / 1e11) * rate * mintStore.activeUnitCurrencyMultiplyer
+        );
+      } else if (Number(this.payInvoiceData.input.amount) > 0) {
+        expectedFiatBase = Math.round(
+          Number(this.payInvoiceData.input.amount) *
+            mintStore.activeUnitCurrencyMultiplyer
         );
       }
-      if (mintStore.activeUnit === "msat" && quote.amount !== expectedMsat) {
-        throw new Error(
-          "Mint BOLT12 melt quote amount does not match requested amount"
-        );
+      if (expectedFiatBase !== undefined && expectedFiatBase > 0) {
+        const maxAllowedDiff = Math.max(2, Math.ceil(expectedFiatBase * 0.05));
+        if (Math.abs(quote.amount - expectedFiatBase) > maxAllowedDiff) {
+          throw new Error(
+            "Mint BOLT12 melt quote amount does not match requested amount"
+          );
+        }
       }
+    } else {
+      throw new Error(`unsupported unit for BOLT12 quote: ${activeUnit}`);
     }
     this.payInvoiceData.meltQuote.response = quote;
     return quote;
@@ -326,7 +363,35 @@ export async function meltInvoiceDataBolt12(
 ) {
   if (!this.payInvoiceData.invoice) throw new Error("no invoice provided.");
   const quote: AppMeltQuote = this.payInvoiceData.meltQuote.response;
-  if (!quote) throw new Error("no quote found.");
+  if (
+    !quote ||
+    typeof quote.quote !== "string" ||
+    !quote.quote.trim() ||
+    !Number.isFinite(quote.amount) ||
+    quote.amount <= 0 ||
+    !Number.isFinite(quote.fee_reserve) ||
+    quote.fee_reserve < 0
+  ) {
+    throw new Error("no quote found.");
+  }
+  const duplicate = this.invoiceHistory.find(
+    (i: InvoiceHistory) =>
+      i.quote === quote.quote &&
+      i.amount < 0 &&
+      (i.status === "paid" || i.status === "pending")
+  );
+  if (duplicate) {
+    notifyError(
+      duplicate.status === "pending"
+        ? "Invoice payment is already pending."
+        : "Invoice already paid."
+    );
+    throw new Error(
+      duplicate.status === "pending"
+        ? "invoice payment already pending."
+        : "invoice already paid."
+    );
+  }
   const mintStore = useMintsStore();
   const mintWallet = await this.mintWallet(
     mintStore.activeMintUrl,

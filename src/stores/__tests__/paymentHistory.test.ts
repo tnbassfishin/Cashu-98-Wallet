@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { bech32 } from "bech32";
 import { nextTick } from "vue";
 import { cashuDb } from "src/stores/dexie";
 import { usePaymentHistoryStore } from "src/stores/paymentHistory";
@@ -263,6 +264,23 @@ describe("payment history store", () => {
       structuredClone(walletStore.invoiceData.meltChangeOutputData)
     ).toThrow();
 
+    const makeFreshBolt11 = (hrp: string) => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const tsWords: number[] = [];
+      let v = nowSec;
+      for (let i = 0; i < 7; i++) {
+        tsWords.unshift(v & 31);
+        v = Math.floor(v / 32);
+      }
+      const payHashWords = [1, 1, 20, ...new Array(52).fill(0)];
+      const sigWords = new Array(104).fill(0);
+      return bech32.encode(
+        hrp,
+        [...tsWords, ...payHashWords, ...sigWords],
+        1023
+      );
+    };
+
     const mintWallet = {
       loadMint: vi.fn(),
       getMintInfo: () => ({
@@ -270,7 +288,7 @@ describe("payment history store", () => {
       }),
       createMintQuoteBolt11: vi.fn(async () => ({
         quote: "new-mint-q",
-        request: "lnbc-new",
+        request: makeFreshBolt11("lnbc210n"),
         unit: "sat",
         amount: 21,
         state: "UNPAID",

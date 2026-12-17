@@ -14,6 +14,7 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import {
   notifyApiError,
   notify,
+  notifyError,
   notifySuccess,
   notifyWarning,
 } from "src/js/notify";
@@ -55,6 +56,15 @@ export async function requestMintOnchain(
     const privkey = bytesToHex(secretKey);
     const pubkey = bytesToHex(getPubKeyFromPrivKey(secretKey));
     const data = await mintWallet.createMintQuoteOnchain(pubkey);
+    if (
+      !data ||
+      typeof data.quote !== "string" ||
+      !data.quote.trim() ||
+      typeof data.request !== "string" ||
+      !this.isBitcoinAddress(data.request)
+    ) {
+      throw new Error("Mint returned an invalid on-chain deposit address.");
+    }
 
     const invoice: InvoiceHistory = {
       amount: 0,
@@ -328,7 +338,35 @@ export async function meltInvoiceDataOnchain(
 ) {
   if (!this.payInvoiceData.invoice) throw new Error("no address provided.");
   const quote: AppMeltQuote = this.payInvoiceData.meltQuote.response;
-  if (!quote) throw new Error("no quote found.");
+  if (
+    !quote ||
+    typeof quote.quote !== "string" ||
+    !quote.quote.trim() ||
+    !Number.isFinite(quote.amount) ||
+    quote.amount <= 0 ||
+    !Number.isFinite(quote.fee_reserve) ||
+    quote.fee_reserve < 0
+  ) {
+    throw new Error("no quote found.");
+  }
+  const duplicate = this.invoiceHistory.find(
+    (i: InvoiceHistory) =>
+      i.quote === quote.quote &&
+      i.amount < 0 &&
+      (i.status === "paid" || i.status === "pending")
+  );
+  if (duplicate) {
+    notifyError(
+      duplicate.status === "pending"
+        ? "Payment is already pending."
+        : "Payment already sent."
+    );
+    throw new Error(
+      duplicate.status === "pending"
+        ? "invoice payment already pending."
+        : "invoice already paid."
+    );
+  }
   const mintStore = useMintsStore();
   const mintWallet = await this.mintWallet(
     mintStore.activeMintUrl,

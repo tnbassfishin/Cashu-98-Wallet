@@ -61,8 +61,10 @@ export function isPrivateOrLocalHost(hostname: string): boolean {
     }
   }
 
-  // IPv6 unique-local (fc00::/7), link-local (fe80::/10), IPv4-mapped (::ffff:),
-  // IPv4-compatible (::x:y / ::a.b.c.d), NAT64 (64:ff9b::), all-zero unspecified
+  // IPv6 unique-local (fc00::/7), link-local (fe80::/10), deprecated site-local
+  // (fec0::/10), multicast (ff00::/8), IPv4-mapped (::ffff:), IPv4-compatible
+  // (::x:y / ::a.b.c.d), NAT64 (64:ff9b::), 6to4 (2002::/16), Teredo (2001::/32),
+  // documentation (2001:db8::/32), discard-only (100::/64), all-zero unspecified
   if (host.includes(":")) {
     if (
       /^[0:]+$/.test(host) ||
@@ -72,8 +74,16 @@ export function isPrivateOrLocalHost(hostname: string): boolean {
       host.startsWith("fe9") ||
       host.startsWith("fea") ||
       host.startsWith("feb") ||
+      host.startsWith("fec") ||
+      host.startsWith("fed") ||
+      host.startsWith("fee") ||
+      host.startsWith("fef") ||
       host.startsWith("ff") ||
       host.startsWith("64:ff9b:") ||
+      host.startsWith("2002:") ||
+      /^2001:(0{1,4}:|:)/.test(host) ||
+      /^2001:0?db8:/.test(host) ||
+      /^0?100:/.test(host) ||
       host.startsWith("::ffff:") ||
       /^::([0-9a-f]{1,4}:[0-9a-f]{1,4}|\d{1,3}(\.\d{1,3}){3})$/.test(host)
     ) {

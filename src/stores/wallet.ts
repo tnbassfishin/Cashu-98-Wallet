@@ -1,6 +1,12 @@
 import { defineStore } from "pinia";
 import { currentDateStr } from "src/js/utils";
-import { useMintsStore, WalletProof, MintClass, StoredMint } from "./mints";
+import {
+  useMintsStore,
+  WalletProof,
+  MintClass,
+  StoredMint,
+  isValidVerifiedMintKeys,
+} from "./mints";
 import { useLocalStorage } from "@vueuse/core";
 import { useProofsStore } from "./proofs";
 import { HistoryToken, useTokensStore } from "./tokens";
@@ -445,8 +451,27 @@ export const useWalletStore = defineStore("wallet", {
         if (!mint) return;
 
         // Cashu TS repairs its short-lived wallet snapshot after a keyset
-        // rejection. Keep that repair for subsequent wallet instances too.
+        // rejection. Enforce the same collision, unit-immutability, count,
+        // and NUT-02 keyset ID derivation checks before persisting.
         const { keysets, keys } = KeyChain.cacheToMintDTO(cache);
+        try {
+          mints.validateKeysetsForMint(mint, keysets);
+        } catch (error) {
+          console.warn(
+            "Rejected unsafe keychain update from mint:",
+            url,
+            error
+          );
+          return;
+        }
+        const keysetById = new Map(keysets.map((k) => [k.id, k]));
+        const verifiedKeys = keys.filter((entry) =>
+          isValidVerifiedMintKeys(
+            entry,
+            keysetById.get(entry.id) ??
+              mint.keysets.find((k) => k.id === entry.id)
+          )
+        );
         mint.keysets = [
           ...mint.keysets.filter((existing) =>
             keysets.every((updated) => updated.id !== existing.id)
@@ -455,9 +480,9 @@ export const useWalletStore = defineStore("wallet", {
         ];
         mint.keys = [
           ...mint.keys.filter((existing) =>
-            keys.every((updated) => updated.id !== existing.id)
+            verifiedKeys.every((updated) => updated.id !== existing.id)
           ),
-          ...keys,
+          ...verifiedKeys,
         ];
       });
       // Load the caches
@@ -1663,8 +1688,21 @@ export const useWalletStore = defineStore("wallet", {
       this.payInvoiceData.invoice = Object.freeze(cleanAddress);
     },
     decodeRequest: async function (req: string) {
+      const MAX_CASHU_TOKEN_CHARS = 256 * 1024;
+      const MAX_PAYMENT_REQUEST_CHARS = 16 * 1024;
       const p2pkStore = useP2PKStore();
+      if (typeof req !== "string") {
+        return;
+      }
       req = req.trim();
+      const isCashuToken = req.startsWith("cashuA") || req.startsWith("cashuB");
+      const maxLen = isCashuToken
+        ? MAX_CASHU_TOKEN_CHARS
+        : MAX_PAYMENT_REQUEST_CHARS;
+      if (req.length > maxLen) {
+        notifyWarning("Input exceeds maximum allowed length.");
+        return;
+      }
       this.payInvoiceData.input.request = req;
       if (
         req.toLowerCase().startsWith("lnbc") ||

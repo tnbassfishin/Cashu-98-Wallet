@@ -659,30 +659,41 @@ export default {
     console.log("Wallet URL " + this.baseURL);
 
     // get token to receive tokens from a link
+    const MAX_DEEP_LINK_TOKEN_CHARS = 256 * 1024;
+    const MAX_DEEP_LINK_LIGHTNING_CHARS = 16 * 1024;
     if (params.get("token") || hash.includes("token")) {
       const rawToken = (params.get("token") ||
         hash.split("token=")[1] ||
         "") as string;
       const tokenBase64 = rawToken.split(/[&#\s]/)[0].trim();
-      // make sure to react only to tokens not in the users history
-      let seen = false;
-      for (let i = 0; i < this.historyTokens.length; i++) {
-        const thisToken = this.historyTokens[i].token;
-        if (thisToken == tokenBase64 && this.historyTokens[i].amount > 0) {
-          seen = true;
+      if (tokenBase64.length > MAX_DEEP_LINK_TOKEN_CHARS) {
+        console.warn("Ignored oversized token deep-link parameter");
+      } else {
+        // make sure to react only to tokens not in the users history
+        let seen = false;
+        for (let i = 0; i < this.historyTokens.length; i++) {
+          const thisToken = this.historyTokens[i].token;
+          if (thisToken == tokenBase64 && this.historyTokens[i].amount > 0) {
+            seen = true;
+          }
         }
-      }
-      if (tokenBase64 && !seen) {
-        // show receive token dialog
-        this.receiveData.tokensBase64 = tokenBase64;
-        this.showReceiveTokens = true;
+        if (tokenBase64 && !seen) {
+          // show receive token dialog
+          this.receiveData.tokensBase64 = tokenBase64;
+          this.showReceiveTokens = true;
+        }
       }
     }
 
     // get lightning invoice from a link
     if (params.get("lightning")) {
-      this.showParseDialog();
-      this.payInvoiceData.input.request = params.get("lightning") as string;
+      const rawLightning = (params.get("lightning") as string).trim();
+      if (rawLightning.length > MAX_DEEP_LINK_LIGHTNING_CHARS) {
+        console.warn("Ignored oversized lightning deep-link parameter");
+      } else if (rawLightning) {
+        this.showParseDialog();
+        this.payInvoiceData.input.request = rawLightning;
+      }
     }
 
     // Scrub bearer tokens and sensitive query/hash parameters from browser URL/history

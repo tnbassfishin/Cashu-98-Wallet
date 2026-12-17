@@ -86,6 +86,7 @@ const h = vi.hoisted(() => {
     ),
     mintUnitProofs: vi.fn(() => []),
     updateMintInfoAndKeys: vi.fn(async () => {}),
+    validateKeysetsForMint: vi.fn((_mint, keysets) => keysets),
   };
   const priceStore = {
     bitcoinPrice: 100_000,
@@ -224,6 +225,9 @@ vi.mock("@cashu/cashu-ts", () => ({
   KeyChain: {
     mintToCacheDTO: (...args) => h.keychainMintToCacheDTO(...args),
     cacheToMintDTO: (...args) => h.keychainCacheToMintDTO(...args),
+  },
+  Keyset: {
+    verifyKeysetId: vi.fn(() => true),
   },
   StaleKeysetError: h.StaleKeysetErrorMock,
   createRandomSecretKey: () => new Uint8Array(32).fill(1),
@@ -645,12 +649,17 @@ describe("wallet store", () => {
   it("persists Cashu TS keychain repairs in the mint cache", () => {
     const wallet = useWalletStore();
     const mint = h.mintsStore.mints[0];
+    const validKey = {
+      id: "00bb",
+      unit: "sat",
+      keys: { 1: "02" + "11".repeat(32) },
+    };
     h.keychainCacheToMintDTO.mockReturnValue({
       keysets: [
         { id: "00aa", unit: "sat", active: false },
         { id: "00bb", unit: "sat", active: true },
       ],
-      keys: [{ id: "00bb" }],
+      keys: [validKey],
     });
 
     wallet.createWalletInstance(mint, mint.url, "sat");
@@ -662,7 +671,7 @@ describe("wallet store", () => {
       { id: "00aa", unit: "sat", active: false },
       { id: "00bb", unit: "sat", active: true },
     ]);
-    expect(mint.keys).toEqual([{ id: "00aa" }, { id: "00bb" }]);
+    expect(mint.keys).toEqual([{ id: "00aa" }, validKey]);
   });
 
   it("gets fees using the provided mint context instead of the active mint", () => {
@@ -1061,7 +1070,7 @@ describe("wallet store", () => {
   it("keeps on-chain quotes amountless until the mint reports a payment", async () => {
     const quote = {
       quote: "onchain-q",
-      request: "bc1qaddress",
+      request: "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
       unit: "sat",
       amount_paid: 0,
       amount_issued: 0,

@@ -366,10 +366,12 @@ export const useNostrMintBackupStore = defineStore("nostrMintBackup", {
           }
         }
 
+        const MAX_NOSTR_BACKUP_MINTS = 100;
         const allDiscoveredMints: DiscoveredMint[] = [];
         if (latestBackup) {
           const seenUrls = new Set<string>();
           for (const rawMintUrl of latestBackup.data.mints) {
+            if (allDiscoveredMints.length >= MAX_NOSTR_BACKUP_MINTS) break;
             if (typeof rawMintUrl !== "string") continue;
             try {
               const safeUrl = assertSafeHttpsUrl(rawMintUrl, {

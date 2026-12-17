@@ -15,6 +15,7 @@ import { useNostrMintBackupStore } from "./nostrMintBackup";
 import { useRestoreStore } from "./restore";
 import { useNpubCashStore } from "./npubcash";
 import { useTransactionWorkerStore } from "./transactionWorker";
+import { useWorkersStore } from "./workers";
 import { createVerifiedNdk } from "src/js/nostr-utils";
 import { cashuDb } from "./dexie";
 
@@ -507,7 +508,38 @@ function clearInMemorySecrets(): void {
     try {
       const wallet = useWalletStore();
       wallet.mnemonic = "";
+      wallet.sharedCounterSource = null;
       wallet.invoiceData = {} as any;
+      wallet.payInvoiceData.show = false;
+      wallet.payInvoiceData.blocking = false;
+      wallet.payInvoiceData.paying = false;
+      wallet.payInvoiceData.request = "";
+      wallet.payInvoiceData.fee_paid = 0;
+      wallet.payInvoiceData.invoice = { sat: 0, memo: "", request: "" };
+      wallet.payInvoiceData.meltQuote = {
+        payload: { unit: "", request: "" } as any,
+        response: { quote: "", amount: 0, fee_reserve: 0 } as any,
+        error: "",
+      };
+      wallet.payInvoiceData.lnurlpay = {
+        domain: "",
+        callback: "",
+        minSendable: 0,
+        maxSendable: 0,
+        metadata: {},
+        successAction: {},
+        routes: [],
+        tag: "",
+        lightningAddress: "",
+      };
+      wallet.payInvoiceData.lnurlauth = {};
+      wallet.payInvoiceData.input = {
+        request: "",
+        amount: undefined,
+        comment: "",
+        quote: "",
+      };
+      wallet.payInvoiceData.paymentMethod = null;
     } catch {}
     try {
       const p2pk = useP2PKStore();
@@ -542,6 +574,9 @@ function clearInMemorySecrets(): void {
       const worker = useTransactionWorkerStore();
       worker.stopTransactionWorker();
       worker.outgoingPayments = [];
+    } catch {}
+    try {
+      useWorkersStore().clearAllWorkers();
     } catch {}
     try {
       clearAllSentTokenSubscriptions();

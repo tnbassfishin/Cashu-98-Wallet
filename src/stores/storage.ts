@@ -1,6 +1,11 @@
 import { defineStore } from "pinia";
 import { useWalletStore } from "./wallet";
-import { useMintsStore } from "./mints";
+import {
+  MAX_KEYSET_INPUT_FEE_PPK,
+  MAX_KEYSETS_PER_MINT,
+  keysetIdToDerivationInt,
+  useMintsStore,
+} from "./mints";
 import { useLocalStorage } from "@vueuse/core";
 import { notifyError, notifySuccess } from "../js/notify";
 import { HistoryToken, useTokensStore } from "./tokens";
@@ -234,13 +239,59 @@ export function validateRestoredLocalStorageEntry(
   if (key === "cashu.mints") {
     try {
       const parsed = JSON.parse(value);
-      if (!Array.isArray(parsed)) return false;
+      if (!Array.isArray(parsed) || parsed.length > 256) return false;
+      const seenKeysetIds = new Set<string>();
+      const seenDerivationInts = new Map<number, string>();
       for (const mint of parsed) {
-        if (!mint || typeof mint.url !== "string") return false;
+        if (!mint || typeof mint !== "object" || typeof mint.url !== "string") {
+          return false;
+        }
         assertSafeHttpsUrl(mint.url, {
           allowLocalHttp: true,
           allowOnionHttp: true,
         });
+        if (mint.keysets !== undefined) {
+          if (
+            !Array.isArray(mint.keysets) ||
+            mint.keysets.length > MAX_KEYSETS_PER_MINT
+          ) {
+            return false;
+          }
+          for (const ks of mint.keysets) {
+            if (
+              !ks ||
+              typeof ks !== "object" ||
+              typeof ks.id !== "string" ||
+              !ks.id.trim() ||
+              ks.id.trim().length > 128 ||
+              typeof ks.unit !== "string" ||
+              !ks.unit.trim() ||
+              ks.unit.trim().length > 32
+            ) {
+              return false;
+            }
+            if (ks.input_fee_ppk !== undefined && ks.input_fee_ppk !== null) {
+              if (
+                typeof ks.input_fee_ppk !== "number" ||
+                !Number.isFinite(ks.input_fee_ppk) ||
+                ks.input_fee_ppk < 0 ||
+                ks.input_fee_ppk > MAX_KEYSET_INPUT_FEE_PPK
+              ) {
+                return false;
+              }
+            }
+            if (seenKeysetIds.has(ks.id)) {
+              return false;
+            }
+            const derivInt = keysetIdToDerivationInt(ks.id);
+            const collidingId = seenDerivationInts.get(derivInt);
+            if (collidingId && collidingId !== ks.id) {
+              return false;
+            }
+            seenKeysetIds.add(ks.id);
+            seenDerivationInts.set(derivInt, ks.id);
+          }
+        }
       }
     } catch {
       return false;
@@ -296,15 +347,102 @@ export function validateRestoredLocalStorageEntry(
     } catch {
       return false;
     }
-  } else if (
-    key === "cashu.P2PKKeys" ||
-    key === "cashu.nwc.connections" ||
-    key === "cashu.keysetCounters" ||
-    key === "cashu.pr.ours"
-  ) {
+  } else if (key === "cashu.keysetCounters") {
     try {
       const parsed = JSON.parse(value);
-      if (!Array.isArray(parsed)) return false;
+      if (!Array.isArray(parsed) || parsed.length > 4096) return false;
+      for (const entry of parsed) {
+        if (
+          !entry ||
+          typeof entry !== "object" ||
+          typeof entry.id !== "string" ||
+          !entry.id.trim() ||
+          entry.id.trim().length > 128 ||
+          !Number.isSafeInteger(entry.counter) ||
+          entry.counter < 0
+        ) {
+          return false;
+        }
+      }
+    } catch {
+      return false;
+    }
+  } else if (key === "cashu.P2PKKeys") {
+    try {
+      const parsed = JSON.parse(value);
+      if (!Array.isArray(parsed) || parsed.length > 1024) return false;
+      for (const entry of parsed) {
+        if (
+          !entry ||
+          typeof entry !== "object" ||
+          typeof entry.publicKey !== "string" ||
+          !/^(0[23])?[0-9a-f]{64}$/i.test(entry.publicKey) ||
+          typeof entry.privateKey !== "string" ||
+          !/^[0-9a-f]{64}$/i.test(entry.privateKey)
+        ) {
+          return false;
+        }
+      }
+    } catch {
+      return false;
+    }
+  } else if (key === "cashu.nwc.connections") {
+    try {
+      const parsed = JSON.parse(value);
+      if (!Array.isArray(parsed) || parsed.length > 128) return false;
+      for (const entry of parsed) {
+        if (
+          !entry ||
+          typeof entry !== "object" ||
+          typeof entry.walletPublicKey !== "string" ||
+          !/^[0-9a-f]{64}$/i.test(entry.walletPublicKey) ||
+          typeof entry.walletPrivateKey !== "string" ||
+          !/^[0-9a-f]{64}$/i.test(entry.walletPrivateKey) ||
+          typeof entry.connectionSecret !== "string" ||
+          !/^[0-9a-f]{64}$/i.test(entry.connectionSecret) ||
+          typeof entry.connectionPublicKey !== "string" ||
+          !/^[0-9a-f]{64}$/i.test(entry.connectionPublicKey)
+        ) {
+          return false;
+        }
+        if (
+          entry.allowanceLeft !== undefined &&
+          (typeof entry.allowanceLeft !== "number" ||
+            !Number.isFinite(entry.allowanceLeft) ||
+            entry.allowanceLeft < 0)
+        ) {
+          return false;
+        }
+      }
+    } catch {
+      return false;
+    }
+  } else if (key === "cashu.pr.ours") {
+    try {
+      const parsed = JSON.parse(value);
+      if (!Array.isArray(parsed) || parsed.length > 1024) return false;
+      for (const entry of parsed) {
+        if (
+          !entry ||
+          typeof entry !== "object" ||
+          typeof entry.id !== "string" ||
+          !entry.id.trim() ||
+          typeof entry.encoded !== "string" ||
+          !entry.encoded.trim()
+        ) {
+          return false;
+        }
+        if (entry.mints !== undefined) {
+          if (!Array.isArray(entry.mints)) return false;
+          for (const m of entry.mints) {
+            if (typeof m !== "string") return false;
+            assertSafeHttpsUrl(m, {
+              allowLocalHttp: true,
+              allowOnionHttp: true,
+            });
+          }
+        }
+      }
     } catch {
       return false;
     }

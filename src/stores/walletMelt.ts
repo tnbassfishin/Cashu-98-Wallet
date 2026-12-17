@@ -387,8 +387,49 @@ export async function finalizePaidMeltInvoice(
   const invoice = this.invoiceHistory.find((i: any) => i.quote === quote);
   if (!invoice) throw new Error("invoice not found");
 
+  if (
+    !meltQuote ||
+    !Number.isFinite(meltQuote.amount) ||
+    meltQuote.amount < 0 ||
+    !Number.isFinite(meltQuote.fee_reserve) ||
+    meltQuote.fee_reserve < 0
+  ) {
+    throw new Error("Mint returned an invalid finalized melt quote.");
+  }
+
+  // Anchor accounting against the originally approved quote (or spent inputs
+  // for legacy records without a stored meltQuote) so a malicious mint cannot
+  // forge inflated post-hoc amounts or fees in local history.
+  const storedAmount = Number(invoice.meltQuote?.amount);
+  const storedFeeReserve = Number(invoice.meltQuote?.fee_reserve);
+  const inputsSum = proofsStore.sumProofs(proofs);
+  let canonicalAmount = meltQuote.amount;
+  let canonicalFeeReserve = meltQuote.fee_reserve;
+  if (Number.isFinite(storedAmount) && storedAmount > 0) {
+    canonicalAmount = storedAmount;
+    canonicalFeeReserve =
+      Number.isFinite(storedFeeReserve) && storedFeeReserve >= 0
+        ? storedFeeReserve
+        : 0;
+  } else {
+    const maxTotal =
+      inputsSum > 0 ? inputsSum : Math.abs(Number(invoice.amount) || 0);
+    if (maxTotal > 0 && canonicalAmount + canonicalFeeReserve > maxTotal) {
+      canonicalAmount = Math.min(canonicalAmount, maxTotal);
+      canonicalFeeReserve = Math.min(
+        canonicalFeeReserve,
+        Math.max(0, maxTotal - canonicalAmount)
+      );
+    }
+  }
+  const boundedMeltQuote: AppMeltQuote = {
+    ...meltQuote,
+    amount: canonicalAmount,
+    fee_reserve: canonicalFeeReserve,
+  };
+
   let returnedChange = 0;
-  if (meltQuote.change?.length) {
+  if (boundedMeltQuote.change?.length) {
     const outputDataRecords =
       invoice.meltChangeOutputData ?? invoice.meltOutputData;
     if (!outputDataRecords?.length) {
@@ -399,7 +440,7 @@ export async function finalizePaidMeltInvoice(
     );
     const changeProofs = mintWallet.createMeltChangeProofs(
       outputData,
-      meltQuote.change.map((signature) => ({
+      boundedMeltQuote.change.map((signature) => ({
         ...signature,
         amount: Amount.from(signature.amount),
       }))
@@ -420,10 +461,10 @@ export async function finalizePaidMeltInvoice(
     spentProofs = proofs;
   }
 
-  const actualFee = Math.max(0, meltQuote.fee_reserve - returnedChange);
-  meltQuote.fee_paid = actualFee;
-  const amountPaid = meltQuote.amount + actualFee;
-  await this.updateOutgoingInvoiceInHistory(meltQuote, {
+  const actualFee = Math.max(0, canonicalFeeReserve - returnedChange);
+  boundedMeltQuote.fee_paid = actualFee;
+  const amountPaid = canonicalAmount + actualFee;
+  await this.updateOutgoingInvoiceInHistory(boundedMeltQuote, {
     status: "paid",
     amount: -amountPaid,
   });

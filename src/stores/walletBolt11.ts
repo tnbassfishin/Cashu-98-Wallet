@@ -61,6 +61,65 @@ export async function requestMintBolt11(
     const data = pubkey
       ? await mintWallet.createLockedMintQuote(amount, pubkey)
       : await mintWallet.createMintQuoteBolt11(amount);
+    if (
+      !data ||
+      typeof data.quote !== "string" ||
+      !data.quote.trim() ||
+      typeof data.request !== "string" ||
+      !data.request.trim()
+    ) {
+      throw new Error("Mint returned an invalid BOLT11 mint quote.");
+    }
+    let decodedMintInvoice: any;
+    try {
+      decodedMintInvoice = bolt11Decoder.decode(data.request.trim());
+    } catch {
+      throw new Error("Mint returned an invalid BOLT11 invoice.");
+    }
+    const sections = Array.isArray(decodedMintInvoice?.sections)
+      ? decodedMintInvoice.sections
+      : [];
+    const amountSection = sections.find((s: any) => s?.name === "amount");
+    const timestampSection = sections.find((s: any) => s?.name === "timestamp");
+    const expirySection = sections.find((s: any) => s?.name === "expiry");
+    const parsedTimestamp = Number(timestampSection?.value);
+    const parsedExpiry = Number(expirySection?.value);
+    const expirySeconds =
+      Number.isFinite(parsedExpiry) && parsedExpiry >= 0 ? parsedExpiry : 3600;
+    if (
+      Number.isFinite(parsedTimestamp) &&
+      parsedTimestamp > 0 &&
+      Date.now() > (parsedTimestamp + expirySeconds) * 1000
+    ) {
+      throw new Error("Mint returned an expired BOLT11 invoice.");
+    }
+    if (
+      (mintWallet.unit === "sat" || mintWallet.unit === "msat") &&
+      amount > 0
+    ) {
+      if (!amountSection) {
+        throw new Error(
+          "Mint returned an amountless BOLT11 invoice for a fixed-amount mint quote."
+        );
+      }
+      const decodedMsat = parseInt(String(amountSection.value), 10);
+      if (!Number.isSafeInteger(decodedMsat) || decodedMsat <= 0) {
+        throw new Error("Mint returned an invalid BOLT11 invoice amount.");
+      }
+      if (
+        mintWallet.unit === "sat" &&
+        Math.ceil(decodedMsat / 1000) !== amount
+      ) {
+        throw new Error(
+          "Mint BOLT11 invoice amount does not match requested amount."
+        );
+      }
+      if (mintWallet.unit === "msat" && decodedMsat !== amount) {
+        throw new Error(
+          "Mint BOLT11 invoice amount does not match requested amount."
+        );
+      }
+    }
     const invoice: InvoiceHistory = {
       amount,
       request: data.request,
@@ -289,15 +348,93 @@ export async function meltInvoiceDataBolt11(
   ) {
     throw new Error("no quote found.");
   }
-  const request = this.payInvoiceData.invoice.request;
-  if (
-    this.invoiceHistory.find(
-      (i: InvoiceHistory) =>
-        i.request === request && i.amount < 0 && i.status === "paid"
-    )
-  ) {
-    notifyError("Invoice already paid.");
-    throw new Error("invoice already paid.");
+  const request = String(this.payInvoiceData.invoice.request || "").trim();
+  if (!request) {
+    throw new Error("no invoice provided.");
+  }
+  if (this.payInvoiceData.invoice.expired) {
+    notifyError("Invoice has expired.");
+    throw new Error("invoice expired.");
+  }
+  if (this.payInvoiceData.invoice.expireDate) {
+    const expireMs = Date.parse(this.payInvoiceData.invoice.expireDate);
+    if (Number.isFinite(expireMs) && Date.now() > expireMs) {
+      notifyError("Invoice has expired.");
+      throw new Error("invoice expired.");
+    }
+  }
+  let paymentHash =
+    typeof this.payInvoiceData.invoice.hash === "string"
+      ? this.payInvoiceData.invoice.hash.trim().toLowerCase()
+      : "";
+  try {
+    const decoded: any = bolt11Decoder.decode(request);
+    const sections = Array.isArray(decoded?.sections) ? decoded.sections : [];
+    const tsSec = sections.find((s: any) => s?.name === "timestamp");
+    const expSec = sections.find((s: any) => s?.name === "expiry");
+    const hashSec = sections.find((s: any) => s?.name === "payment_hash");
+    const ts = Number(tsSec?.value);
+    const exp = Number(expSec?.value);
+    const expSeconds = Number.isFinite(exp) && exp >= 0 ? exp : 3600;
+    if (
+      Number.isFinite(ts) &&
+      ts > 0 &&
+      Date.now() > (ts + expSeconds) * 1000
+    ) {
+      notifyError("Invoice has expired.");
+      throw new Error("invoice expired.");
+    }
+    if (!paymentHash && typeof hashSec?.value === "string") {
+      paymentHash = hashSec.value.trim().toLowerCase();
+    }
+  } catch (err: any) {
+    if (err?.message === "invoice expired.") {
+      throw err;
+    }
+  }
+  const normalizedRequest = request.toLowerCase();
+  const duplicate = this.invoiceHistory.find((i: InvoiceHistory) => {
+    if (i.amount >= 0 || (i.status !== "paid" && i.status !== "pending")) {
+      return false;
+    }
+    if (i.quote === quote.quote) {
+      return true;
+    }
+    if (
+      typeof i.request === "string" &&
+      i.request.trim().toLowerCase() === normalizedRequest
+    ) {
+      return true;
+    }
+    if (paymentHash && typeof i.request === "string" && i.request.trim()) {
+      try {
+        const histDecoded: any = bolt11Decoder.decode(i.request.trim());
+        const histHash = histDecoded?.sections?.find(
+          (s: any) => s?.name === "payment_hash"
+        )?.value;
+        if (
+          typeof histHash === "string" &&
+          histHash.trim().toLowerCase() === paymentHash
+        ) {
+          return true;
+        }
+      } catch {
+        // Ignore unparseable historical request strings
+      }
+    }
+    return false;
+  });
+  if (duplicate) {
+    notifyError(
+      duplicate.status === "pending"
+        ? "Invoice payment is already pending."
+        : "Invoice already paid."
+    );
+    throw new Error(
+      duplicate.status === "pending"
+        ? "invoice payment already pending."
+        : "invoice already paid."
+    );
   }
 
   const mintStore = useMintsStore();
