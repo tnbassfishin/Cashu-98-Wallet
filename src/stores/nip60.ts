@@ -37,6 +37,7 @@ import token from "../js/token";
 import { useNostrStore } from "./nostr";
 import { useMintsStore } from "./mints";
 import { createVerifiedNdk } from "src/js/nostr-utils";
+import { filterSafeWssRelayUrls } from "src/js/url-validation";
 
 export const useNip60Store = defineStore("nip60", {
   state: () => ({
@@ -54,15 +55,16 @@ export const useNip60Store = defineStore("nip60", {
       const nostrStore = useNostrStore();
       await nostrStore.walletSeedGenerateKeyPair();
       const walletSigner = nostrStore.seedSigner;
+      const safeRelays = filterSafeWssRelayUrls(nostrStore.relays);
       const ndk = createVerifiedNdk({
-        explicitRelayUrls: nostrStore.relays,
+        explicitRelayUrls: safeRelays,
         signer: walletSigner,
       });
       const wallet = NDKCashuWallet.create(
         ndk,
         unit,
         mintUrls,
-        nostrStore.relays
+        safeRelays
       );
     },
   },

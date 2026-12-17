@@ -202,6 +202,43 @@ export async function meltQuoteInvoiceDataBolt11(this: any) {
     this.payInvoiceData.meltQuote.payload = payload;
     const data = await this.meltQuoteBolt11(mintWallet, payload.request);
     mintStore.assertMintError(data);
+    if (
+      !data ||
+      typeof data.quote !== "string" ||
+      !data.quote.trim() ||
+      !Number.isFinite(data.amount) ||
+      data.amount <= 0 ||
+      !Number.isFinite(data.fee_reserve) ||
+      data.fee_reserve < 0
+    ) {
+      throw new Error("Mint returned an invalid melt quote.");
+    }
+    // Verify mint quote amount against decoded BOLT11 invoice amount for sat/msat
+    let decodedMsat = Number(this.payInvoiceData.invoice?.msat);
+    if (!Number.isSafeInteger(decodedMsat) || decodedMsat <= 0) {
+      try {
+        const decoded: any = bolt11Decoder.decode(payload.request);
+        const amountSection = decoded?.sections?.find(
+          (s: any) => s.name === "amount"
+        );
+        if (amountSection) {
+          decodedMsat = parseInt(amountSection.value, 10);
+        }
+      } catch {
+        decodedMsat = 0;
+      }
+    }
+    if (Number.isSafeInteger(decodedMsat) && decodedMsat > 0) {
+      if (
+        mintStore.activeUnit === "sat" &&
+        data.amount !== Math.ceil(decodedMsat / 1000)
+      ) {
+        throw new Error("Mint melt quote amount does not match invoice amount");
+      }
+      if (mintStore.activeUnit === "msat" && data.amount !== decodedMsat) {
+        throw new Error("Mint melt quote amount does not match invoice amount");
+      }
+    }
     this.payInvoiceData.meltQuote.response = data;
     return data;
   } catch (error: any) {
@@ -241,7 +278,15 @@ export async function meltInvoiceDataBolt11(
     throw new Error("no invoice provided.");
   }
   const quote: AppMeltQuote = this.payInvoiceData.meltQuote.response;
-  if (quote == null) {
+  if (
+    quote == null ||
+    typeof quote.quote !== "string" ||
+    !quote.quote.trim() ||
+    !Number.isFinite(quote.amount) ||
+    quote.amount <= 0 ||
+    !Number.isFinite(quote.fee_reserve) ||
+    quote.fee_reserve < 0
+  ) {
     throw new Error("no quote found.");
   }
   const request = this.payInvoiceData.invoice.request;
@@ -420,7 +465,11 @@ export async function handleBolt11InvoiceBolt11(this: any) {
       } else if (tag.name === "timestamp") {
         cleanInvoice.timestamp = tag.value;
       } else if (tag.name === "expiry") {
-        expirySeconds = Number(tag.value) || 3600;
+        const parsedExpiry = Number(tag.value);
+        expirySeconds =
+          Number.isFinite(parsedExpiry) && parsedExpiry >= 0
+            ? parsedExpiry
+            : 3600;
       }
     }
   });

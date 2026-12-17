@@ -152,7 +152,21 @@ export async function meltGeneric(
   mutexPriority: MutexPriority = "normal"
 ) {
   const uIStore = useUiStore();
+  if (
+    !quote ||
+    typeof quote.quote !== "string" ||
+    !quote.quote.trim() ||
+    !Number.isFinite(quote.amount) ||
+    quote.amount <= 0 ||
+    !Number.isFinite(quote.fee_reserve) ||
+    quote.fee_reserve < 0
+  ) {
+    throw new Error("Invalid melt quote");
+  }
   const amount = quote.amount + quote.fee_reserve;
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error("Invalid melt quote total");
+  }
 
   let sendProofs: ProofLike[] = [];
   try {

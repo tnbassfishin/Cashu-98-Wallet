@@ -17,8 +17,15 @@ import {
   encryptBackupPayload,
   filterValidRestoredEcashRows,
   filterValidRestoredPaymentRows,
+  filterValidRestoredProofs,
+  useStorageStore,
   validateRestoredLocalStorageEntry,
 } from "src/stores/storage";
+import { useSwapStore } from "src/stores/swap";
+import { useRestoreStore } from "src/stores/restore";
+import { useTransactionWorkerStore } from "src/stores/transactionWorker";
+import { useReceiveTokensStore } from "src/stores/receiveTokensStore";
+import { MeltQuoteState } from "@cashu/cashu-ts";
 import { cashuDb, useDexieStore } from "src/stores/dexie";
 import { useMigrationsStore } from "src/stores/migrations";
 import { useNostrMintBackupStore } from "src/stores/nostrMintBackup";
@@ -805,6 +812,278 @@ describe("Security hardening regressions", () => {
           records: [{ recordType: "text", data: badTokenBytes }],
         })
       ).toThrow();
+    });
+  });
+
+  describe("Fourth-pass hardening regressions", () => {
+    // Valid mainnet BOLT11 invoice for 1000 sats (10u = 1000 sats = 1_000_000 msat)
+    const SAMPLE_1000_SAT_INVOICE =
+      "lnbc10u1qp529zppp5qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqnjxr43";
+
+    it("blocks cross-mint swaps with mismatched destination invoice amount or excessive fee reserve", async () => {
+      const swapStore = useSwapStore();
+      const walletStore = useWalletStore();
+      const mintsStore = useMintsStore();
+      mintsStore.activeUnit = "sat";
+      mintsStore.mints = [
+        { url: "https://from.example", keys: [], keysets: [{ id: "00aa", unit: "sat", active: true }] as any },
+        { url: "https://to.example", keys: [], keysets: [{ id: "00bb", unit: "sat", active: true }] as any },
+      ];
+      const meltSpy = vi.spyOn(walletStore, "melt").mockResolvedValue({} as any);
+
+      // 1) Self-swap rejected
+      await swapStore.mintAmountSwap({
+        fromUrl: "https://from.example",
+        toUrl: "https://from.example",
+        amount: 100,
+      });
+      expect(meltSpy).not.toHaveBeenCalled();
+
+      // 2) Malicious destination mint returns a 1000-sat invoice when user requested 100 sats
+      vi.spyOn(walletStore, "mintWallet").mockImplementation(
+        async (url: string) => ({ mint: { mintUrl: url }, unit: "sat" } as any)
+      );
+      vi.spyOn(walletStore, "requestMintBolt11").mockResolvedValue({
+        quote: "q-dest",
+        request: SAMPLE_1000_SAT_INVOICE,
+      } as any);
+      const meltQuoteSpy = vi.spyOn(walletStore, "meltQuote");
+
+      await swapStore.mintAmountSwap({
+        fromUrl: "https://from.example",
+        toUrl: "https://to.example",
+        amount: 100,
+      });
+      expect(meltQuoteSpy).not.toHaveBeenCalled();
+      expect(meltSpy).not.toHaveBeenCalled();
+
+      // 3) Malicious source mint quotes an excessive fee_reserve for a 1000-sat swap
+      meltQuoteSpy.mockResolvedValue({
+        quote: "q-melt",
+        amount: 1000,
+        fee_reserve: 50000,
+      } as any);
+      await swapStore.mintAmountSwap({
+        fromUrl: "https://from.example",
+        toUrl: "https://to.example",
+        amount: 1000,
+      });
+      expect(meltSpy).not.toHaveBeenCalled();
+    });
+
+    it("reserves NWC allowance upfront so PENDING melts cannot bypass quota, and filters unsafe NWC relays", async () => {
+      const nwc = useNWCStore();
+      const walletStore = useWalletStore();
+      const mintsStore = useMintsStore();
+      mintsStore.activeUnit = "sat";
+      mintsStore.activeMintUrl = "https://mint.example";
+
+      const checkMeltQuoteBolt11 = vi
+        .fn()
+        .mockResolvedValueOnce({ state: MeltQuoteState.PENDING })
+        .mockResolvedValueOnce({ state: MeltQuoteState.UNPAID });
+      vi.spyOn(walletStore, "mintWallet").mockResolvedValue({
+        mint: { mintUrl: "https://mint.example", checkMeltQuoteBolt11 },
+        unit: "sat",
+      } as any);
+      vi.spyOn(walletStore, "meltQuoteBolt11").mockResolvedValue({
+        quote: "q-nwc-1",
+        amount: 1000,
+        fee_reserve: 10,
+      } as any);
+      vi.spyOn(walletStore, "meltBolt11").mockRejectedValue(
+        new Error("timeout pending")
+      );
+
+      const conn = {
+        walletPublicKey: "pub",
+        walletPrivateKey: "priv",
+        connectionSecret: "sec",
+        connectionPublicKey: "cpub",
+        allowanceLeft: 1200,
+      };
+      nwc.connections = [conn];
+
+      // PENDING failure must keep 1010 sats reserved (allowanceLeft === 190)
+      const pendingRes: any = await nwc.handlePayInvoice(
+        { method: "pay_invoice", params: { invoice: SAMPLE_1000_SAT_INVOICE } },
+        conn
+      );
+      expect(pendingRes.error?.code).toBe("INTERNAL");
+      expect(conn.allowanceLeft).toBe(190);
+
+      // Strictly UNPAID failure cleanly refunds the reserved allowance
+      conn.allowanceLeft = 1200;
+      const unpaidRes: any = await nwc.handlePayInvoice(
+        { method: "pay_invoice", params: { invoice: SAMPLE_1000_SAT_INVOICE } },
+        conn
+      );
+      expect(unpaidRes.error?.code).toBe("INTERNAL");
+      expect(conn.allowanceLeft).toBe(1200);
+
+      // Unsafe relays are stripped from NWC connection URI
+      useNostrStore().relays = [
+        "ws://insecure.example",
+        "wss://127.0.0.1:7777",
+        "wss://safe.relay.example",
+      ];
+      const uri = nwc.getConnectionString(conn);
+      expect(uri).not.toContain("insecure.example");
+      expect(uri).not.toContain("127.0.0.1");
+      expect(uri).toContain(encodeURIComponent("wss://safe.relay.example"));
+    });
+
+    it("clears recovery mnemonic, Nostr signers, and background workers on vault lock", async () => {
+      localStorage.setItem(
+        "cashu.mnemonic",
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+      );
+      const vault = useVaultStore();
+      await vault.enableVault("passphrase-vault-lock");
+
+      const restoreStore = useRestoreStore();
+      restoreStore.mnemonicToRestore = "secret recovery seed words";
+      const nostrStore = useNostrStore();
+      await nostrStore.initWalletSeedPrivateKeySigner();
+      expect((nostrStore.signer as any)?._privateKey).toBeTruthy();
+
+      const workerStore = useTransactionWorkerStore();
+      workerStore.startTransactionWorker(true);
+      expect(workerStore.transactionWorkerRunning).toBe(true);
+
+      await vault.lockVault();
+      expect(restoreStore.mnemonicToRestore).toBe("");
+      expect((nostrStore.signer as any)?._privateKey).toBeUndefined();
+      expect((nostrStore.seedSigner as any)?._privateKey).toBeUndefined();
+      expect(workerStore.transactionWorkerRunning).toBe(false);
+    });
+
+    it("rejects inflated BOLT11 melt quote amounts, invalid meltGeneric bounds, and intra-mint keyset collisions", async () => {
+      const walletStore = useWalletStore();
+      const mintsStore = useMintsStore();
+      mintsStore.activeUnit = "sat";
+      mintsStore.activeMintUrl = "https://mint.example";
+      mintsStore.mints = [
+        { url: "https://mint.example", keys: [], keysets: [] },
+      ];
+
+      vi.spyOn(walletStore, "activeWallet").mockResolvedValue({
+        mint: { mintUrl: "https://mint.example" },
+        unit: "sat",
+      } as any);
+      vi.spyOn(walletStore, "meltQuoteBolt11").mockResolvedValue({
+        quote: "q-inflated",
+        amount: 99999,
+        fee_reserve: 10,
+      } as any);
+      walletStore.payInvoiceData.input.request = SAMPLE_1000_SAT_INVOICE;
+      walletStore.payInvoiceData.invoice = {
+        sat: 1000,
+        msat: 1_000_000,
+        memo: "",
+        request: SAMPLE_1000_SAT_INVOICE,
+      } as any;
+
+      await expect(walletStore.meltQuoteInvoiceDataBolt11()).rejects.toThrow(
+        "does not match invoice amount"
+      );
+
+      await expect(
+        walletStore.meltGeneric(
+          [],
+          { quote: "q-bad", amount: 100, fee_reserve: -5 },
+          {} as any,
+          true,
+          vi.fn()
+        )
+      ).rejects.toThrow("Invalid melt quote");
+
+      await expect(
+        mintsStore.checkForMintKeysetIdCollisions(mintsStore.mints[0], [
+          { id: "00ad268c4d1f5826", unit: "sat", active: true },
+          { id: "00ad268c4d1f5826", unit: "sat", active: true },
+        ])
+      ).rejects.toThrow();
+
+      await expect(
+        mintsStore.checkForMintKeysetIdCollisions(mintsStore.mints[0], [
+          { id: "!!!not-base64!!!", unit: "sat", active: true },
+        ])
+      ).rejects.toThrow();
+    });
+
+    it("enforces redirect:error on POST payment requests, strips URL token params, and preserves vault on corrupt backup restore", async () => {
+      const prStore = usePRStore();
+      const validToken = getEncodedToken({
+        mint: "https://mint.example",
+        proofs: [
+          {
+            id: "00ad268c4d1f5826",
+            amount: 4,
+            secret: "pr-redirect-test",
+            C: "02" + "66".repeat(32),
+          },
+        ],
+        unit: "sat",
+      });
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue({ ok: true, statusText: "OK" } as any);
+      const mintsStore = useMintsStore();
+      mintsStore.mints = [
+        {
+          url: "https://mint.example",
+          keys: [],
+          keysets: [{ id: "00ad268c4d1f5826", unit: "sat", active: true }],
+        } as any,
+      ];
+
+      await prStore.payPostPaymentRequest(
+        { transport: [] } as any,
+        { type: "post" as any, target: "https://receiver.example/pay" },
+        validToken
+      );
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "https://receiver.example/pay",
+        expect.objectContaining({ redirect: "error", method: "POST" })
+      );
+      fetchSpy.mockRestore();
+
+      // URL token extraction strips trailing query/fragment parameters
+      const walletStore = useWalletStore();
+      const receiveStore = useReceiveTokensStore();
+      await walletStore.decodeRequest(
+        "https://wallet.example/#token=cashuBstripped123&extra=1#frag"
+      );
+      expect(receiveStore.receiveData.tokensBase64).toBe("cashuBstripped123");
+
+      // Corrupt backup restore must NOT delete an active encrypted vault
+      localStorage.setItem(
+        "cashu.mnemonic",
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+      );
+      const vault = useVaultStore();
+      await vault.enableVault("keep-my-vault-safe");
+      const envelopeBefore = localStorage.getItem(VAULT_ENVELOPE_KEY);
+      expect(envelopeBefore).toBeTruthy();
+
+      const storageStore = useStorageStore();
+      await storageStore.restoreFromBackup({
+        "cashu.dexie.db.paymentHistory": "not-valid-json{{{",
+      });
+
+      expect(vault.enabled).toBe(true);
+      expect(localStorage.getItem(VAULT_ENVELOPE_KEY)).toBe(envelopeBefore);
+
+      // filterValidRestoredProofs drops malformed or non-positive proofs
+      expect(
+        filterValidRestoredProofs([
+          { id: "00aa", secret: "s1", C: "02aa", amount: 8 },
+          { id: "00aa", secret: "", C: "02aa", amount: 8 },
+          { id: "00aa", secret: "s2", C: "02aa", amount: -1 },
+          { id: "00aa", secret: "s3", C: "02aa", amount: 0 },
+        ]).map((p) => p.secret)
+      ).toEqual(["s1"]);
     });
   });
 });

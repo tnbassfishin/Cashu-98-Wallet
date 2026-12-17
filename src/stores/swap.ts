@@ -11,6 +11,10 @@ import { notifyError, notifyWarning } from "../js/notify";
 import { useTransactionWorkerStore } from "./transactionWorker";
 import token from "src/js/token";
 import { i18n } from "../boot/i18n";
+import * as bolt11Decoder from "light-bolt11-decoder";
+
+export const MAX_SWAP_FEE_RESERVE_RATIO = 0.05;
+export const MIN_SWAP_FEE_RESERVE_FLOOR = 10;
 
 /**
  * The tokens store handles everything related to tokens and proofs
@@ -52,6 +56,7 @@ export const useSwapStore = defineStore("swap", {
       if (
         !swapAmountData.fromUrl ||
         !swapAmountData.toUrl ||
+        swapAmountData.fromUrl === swapAmountData.toUrl ||
         !Number.isFinite(swapAmountData.amount) ||
         swapAmountData.amount <= 0
       ) {
@@ -73,6 +78,33 @@ export const useSwapStore = defineStore("swap", {
           swapAmountData.amount,
           toWallet
         );
+        if (!mintQuote?.request || typeof mintQuote.request !== "string") {
+          throw new Error("Destination mint did not return a BOLT11 invoice");
+        }
+        // Verify destination mint's BOLT11 invoice matches the requested swap amount
+        const decodedMintInvoice: any = bolt11Decoder.decode(mintQuote.request);
+        const amountSection = decodedMintInvoice?.sections?.find(
+          (s: any) => s.name === "amount"
+        );
+        const invoiceMsat = amountSection
+          ? parseInt(amountSection.value, 10)
+          : NaN;
+        if (toWallet.unit === "sat" || toWallet.unit === "msat") {
+          if (!Number.isSafeInteger(invoiceMsat) || invoiceMsat <= 0) {
+            throw new Error(
+              "Destination mint returned an amountless or invalid BOLT11 invoice"
+            );
+          }
+          const expectedUnitAmount =
+            toWallet.unit === "msat"
+              ? invoiceMsat
+              : Math.ceil(invoiceMsat / 1000);
+          if (expectedUnitAmount !== swapAmountData.amount) {
+            throw new Error(
+              "Destination mint invoice amount does not match requested swap amount"
+            );
+          }
+        }
         // Track the destination mint quote so funds are recoverable if the melt
         // succeeds and the immediate checkInvoiceBolt11 call drops.
         useTransactionWorkerStore().addInvoiceToChecker(mintQuote.quote, true);
@@ -87,6 +119,32 @@ export const useSwapStore = defineStore("swap", {
           fromWallet,
           mintQuote.request
         );
+        if (
+          !meltQuote ||
+          typeof meltQuote.quote !== "string" ||
+          !meltQuote.quote.trim() ||
+          !Number.isFinite(meltQuote.amount) ||
+          meltQuote.amount <= 0 ||
+          !Number.isFinite(meltQuote.fee_reserve) ||
+          meltQuote.fee_reserve < 0
+        ) {
+          throw new Error("Source mint returned an invalid melt quote");
+        }
+        if (
+          (fromWallet.unit === "sat" || fromWallet.unit === "msat") &&
+          meltQuote.amount !== swapAmountData.amount
+        ) {
+          throw new Error(
+            "Source mint melt quote amount does not match requested swap amount"
+          );
+        }
+        const maxAllowedFeeReserve = Math.max(
+          MIN_SWAP_FEE_RESERVE_FLOOR,
+          Math.ceil(meltQuote.amount * MAX_SWAP_FEE_RESERVE_RATIO)
+        );
+        if (meltQuote.fee_reserve > maxAllowedFeeReserve) {
+          throw new Error("Swap fee reserve exceeds safety limit");
+        }
         const mint = mintStore.mints.find(
           (m) => m.url === swapAmountData.fromUrl
         );
@@ -94,6 +152,10 @@ export const useSwapStore = defineStore("swap", {
           throw new Error("mint not found");
         }
         const mintProofs = mintStore.mintUnitProofs(mint, fromWallet.unit);
+        const availableBalance = useProofsStore().sumProofs(mintProofs);
+        if (meltQuote.amount + meltQuote.fee_reserve > availableBalance) {
+          throw new Error("Swap quote exceeds available source mint balance");
+        }
         await walletStore.melt(mintProofs, meltQuote, fromWallet);
 
         // settle invoice on other side

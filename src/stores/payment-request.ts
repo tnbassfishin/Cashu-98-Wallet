@@ -474,12 +474,15 @@ export const usePRStore = defineStore("payment-request", {
         { unit: token.getUnit(decodedToken) }
       );
       try {
+        // Disallow HTTP redirects so a 307/308 cannot downgrade bearer proofs
+        // to plaintext HTTP or redirect to a private/local host.
         const response = await fetch(safeTarget.toString(), {
           headers: {
             "Content-Type": "application/json",
           },
           method: "POST",
           body: paymentPayloadString,
+          redirect: "error",
         });
         if (!response.ok) {
           console.error("Error paying payment request:", response.statusText);

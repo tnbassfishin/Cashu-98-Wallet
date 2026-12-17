@@ -302,6 +302,7 @@ import { useUiStore } from "src/stores/ui";
 import { notifyError, notifySuccess } from "src/js/notify";
 import { sumProofAmounts } from "src/js/proofs";
 import { getShortUrl } from "src/js/wallet-helpers";
+import { safeHttpsImageUrl } from "src/js/url-validation";
 
 export default defineComponent({
   name: "MultinutPaymentDialog",
@@ -452,15 +453,7 @@ export default defineComponent({
       return Math.min(100, (mintBalance / totalAmount) * 100);
     },
     getMintIconUrl(mint) {
-      if (mint.info) {
-        if (mint.info.icon_url) {
-          return mint.info.icon_url;
-        } else {
-          return undefined;
-        }
-      } else {
-        return undefined;
-      }
+      return safeHttpsImageUrl(mint?.info?.icon_url);
     },
     updateMintProportion(mint, newPercentage) {
       if (this.selectedMints.length <= 1) return;

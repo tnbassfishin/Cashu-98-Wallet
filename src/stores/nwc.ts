@@ -20,7 +20,9 @@ import { useProofsStore } from "./proofs";
 import { notifyWarning } from "../js/notify";
 import { useNostrStore } from "./nostr";
 import { decode as decodeBolt11 } from "light-bolt11-decoder";
+import { MeltQuoteState } from "@cashu/cashu-ts";
 import { createVerifiedNdk } from "src/js/nostr-utils";
+import { filterSafeWssRelayUrls } from "src/js/url-validation";
 
 type ProcessedNWCRequest = {
   id: string;
@@ -294,6 +296,10 @@ export const useNWCStore = defineStore("nwc", {
           error: { code: "QUOTA_EXCEEDED", message: "Your quota has exceeded" },
         } as NWCError;
       }
+      // Reserve maximumAmount upfront so PENDING / timed-out hold-invoice melts
+      // cannot bypass the configured NWC spending allowance.
+      activeConn.allowanceLeft = Math.max(0, allowanceLeft - maximumAmount);
+      this.connections = [...this.connections];
       try {
         const meltData = await walletStore.meltBolt11(
           mintStore.activeProofs,
@@ -303,12 +309,16 @@ export const useNWCStore = defineStore("nwc", {
         );
         const paidAmount = Math.max(
           0,
-          meltQuote.amount +
-            meltQuote.fee_reserve -
-            proofsStore.sumProofs(meltData.change ?? [])
+          maximumAmount - proofsStore.sumProofs(meltData.change ?? [])
         );
-        activeConn.allowanceLeft = Math.max(0, allowanceLeft - paidAmount);
-        this.connections = [...this.connections];
+        const unusedReservation = Math.max(0, maximumAmount - paidAmount);
+        if (unusedReservation > 0) {
+          activeConn.allowanceLeft = Math.min(
+            allowanceLeft,
+            activeConn.allowanceLeft + unusedReservation
+          );
+          this.connections = [...this.connections];
+        }
         return {
           result_type: nwcCommand.method,
           result: {
@@ -316,6 +326,21 @@ export const useNWCStore = defineStore("nwc", {
           },
         };
       } catch {
+        // Refund the allowance reservation ONLY if the mint confirms the quote is strictly UNPAID.
+        try {
+          const quoteStatus = await mintWallet.mint.checkMeltQuoteBolt11(
+            meltQuote.quote
+          );
+          if (quoteStatus?.state === MeltQuoteState.UNPAID) {
+            activeConn.allowanceLeft = Math.min(
+              allowanceLeft,
+              activeConn.allowanceLeft + maximumAmount
+            );
+            this.connections = [...this.connections];
+          }
+        } catch {
+          // Status unknown or still pending: keep allowance reserved conservatively.
+        }
         return {
           result_type: nwcCommand.method,
           error: { code: "INTERNAL", message: "Could not pay invoice" },
@@ -605,7 +630,8 @@ export const useNWCStore = defineStore("nwc", {
       const walletPublicKeyHex = connection.walletPublicKey;
       const connectionSecretHex = connection.connectionSecret;
       const nostrStore = useNostrStore();
-      const encodedRelays = nostrStore.relays
+      const safeRelays = filterSafeWssRelayUrls(nostrStore.relays);
+      const encodedRelays = safeRelays
         .map((relay) => encodeURIComponent(relay))
         .join("&relay=");
       return `nostr+walletconnect://${walletPublicKeyHex}?relay=${encodedRelays}&secret=${connectionSecretHex}`;
@@ -637,8 +663,9 @@ export const useNWCStore = defineStore("nwc", {
       // close and delete all old subscriptions
       this.unsubscribeNWC();
       const nostrStore = useNostrStore();
+      const safeRelays = filterSafeWssRelayUrls(nostrStore.relays);
       this.ndk = createVerifiedNdk({
-        explicitRelayUrls: nostrStore.relays,
+        explicitRelayUrls: safeRelays,
         signer: walletSigner,
       });
       this.ndk.connect();
@@ -792,6 +819,12 @@ export const useNWCStore = defineStore("nwc", {
         sub.stop();
       }
       this.subscriptions = [];
+      try {
+        for (const relay of this.ndk?.pool?.relays?.values?.() ?? []) {
+          relay.disconnect?.();
+        }
+      } catch {}
+      this.ndk = createVerifiedNdk();
     },
     resetNWCConnection: async function () {
       this.unsubscribeNWC();

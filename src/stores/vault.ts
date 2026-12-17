@@ -9,6 +9,10 @@ import { useMintsStore } from "./mints";
 import { useTokensStore } from "./tokens";
 import { usePaymentHistoryStore } from "./paymentHistory";
 import { useNostrMintBackupStore } from "./nostrMintBackup";
+import { useRestoreStore } from "./restore";
+import { useNpubCashStore } from "./npubcash";
+import { useTransactionWorkerStore } from "./transactionWorker";
+import { createVerifiedNdk } from "src/js/nostr-utils";
 import { cashuDb } from "./dexie";
 
 export const VAULT_ENABLED_KEY = "cashu.vault.enabled";
@@ -440,11 +444,31 @@ function clearInMemorySecrets(): void {
       nwc.connections = [];
     } catch {}
     try {
+      useRestoreStore().mnemonicToRestore = "";
+    } catch {}
+    try {
+      useNpubCashStore().stopQuoteUpdates();
+    } catch {}
+    try {
+      useTransactionWorkerStore().stopTransactionWorker();
+    } catch {}
+    try {
       const nostr = useNostrStore();
       nostr.stopNip17Subscription?.();
       nostr.privateKeySignerPrivateKey = "";
       nostr.seedSignerPrivateKey = "";
       nostr.nip46Token = "";
+      nostr.seedSigner = {} as any;
+      nostr.privateKeySigner = {} as any;
+      nostr.signer = {} as any;
+      nostr.nip46signer = {} as any;
+      try {
+        for (const relay of (nostr.ndk as any)?.pool?.relays?.values?.() ?? []) {
+          relay.disconnect?.();
+        }
+      } catch {}
+      nostr.ndk = createVerifiedNdk();
+      nostr.connected = false;
       nostr.initialized = false;
     } catch {}
     try {

@@ -49,6 +49,7 @@ export const useRestoreStore = defineStore("restore", {
           i18n.global.t("restore.restore_mint_error_text", { error })
         );
       } finally {
+        this.mnemonicToRestore = "";
         this.restoringState = false;
         this.restoringMint = "";
         this.restoreProgress = 0;

@@ -656,8 +656,10 @@ export default {
 
     // get token to receive tokens from a link
     if (params.get("token") || hash.includes("token")) {
-      const tokenBase64 = (params.get("token") ||
-        hash.split("token=")[1]) as string;
+      const rawToken = (params.get("token") ||
+        hash.split("token=")[1] ||
+        "") as string;
+      const tokenBase64 = rawToken.split(/[&#\s]/)[0].trim();
       // make sure to react only to tokens not in the users history
       let seen = false;
       for (let i = 0; i < this.historyTokens.length; i++) {
@@ -666,7 +668,7 @@ export default {
           seen = true;
         }
       }
-      if (!seen) {
+      if (tokenBase64 && !seen) {
         // show receive token dialog
         this.receiveData.tokensBase64 = tokenBase64;
         this.showReceiveTokens = true;

@@ -580,24 +580,50 @@ export const useMintsStore = defineStore("mints", {
       mintToAdd: StoredMint,
       keysets: MintKeyset[]
     ) {
-      // check if there are any keysets with the same id in another mint
+      function keysetIdToBigInt(id: string): bigint {
+        if (typeof id !== "string" || !id.trim()) {
+          throw new Error("Invalid empty keyset ID");
+        }
+        const trimmed = id.trim();
+        if (/^[0-9a-fA-F]+$/.test(trimmed)) {
+          return BigInt(`0x${trimmed}`) % BigInt(2 ** 31 - 1);
+        }
+        let bin: string;
+        try {
+          bin = atob(trimmed);
+        } catch {
+          throw new Error(`Invalid keyset ID encoding: ${trimmed}`);
+        }
+        if (!bin.length) {
+          throw new Error("Invalid empty keyset ID");
+        }
+        const hex = bytesToHex(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+        return BigInt(`0x${hex}`) % BigInt(2 ** 31 - 1);
+      }
+
+      // Check for duplicate or colliding keyset IDs within the incoming set itself
+      const seenIncomingIds = new Set<string>();
+      const seenIncomingBigInts = new Set<bigint>();
+      for (const k of keysets) {
+        const big = keysetIdToBigInt(k.id);
+        if (seenIncomingIds.has(k.id) || seenIncomingBigInts.has(big)) {
+          const errorMessage = this.t(
+            "wallet.mint.notifications.mint_validation_error"
+          );
+          throw new Error(errorMessage);
+        }
+        seenIncomingIds.add(k.id);
+        seenIncomingBigInts.add(big);
+      }
+
+      // Check if there are any keysets with the same id in another mint
       const allKeysets = this.mints
         .filter((m) => m.url !== mintToAdd.url) // exclude the mint we are adding
         .map((m) => m.keysets)
         .flat();
       const collisions = keysets.filter((k) =>
-        allKeysets.map((k) => k.id).includes(k.id)
+        allKeysets.map((other) => other.id).includes(k.id)
       );
-      // perform the same check for the integer representation of the keyset id
-      function keysetIdToBigInt(id: string): bigint {
-        if (/^[0-9a-fA-F]+$/.test(id)) {
-          return BigInt(`0x${id}`) % BigInt(2 ** 31 - 1);
-        } else {
-          const bin = atob(id);
-          const hex = bytesToHex(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
-          return BigInt(`0x${hex}`) % BigInt(2 ** 31 - 1);
-        }
-      }
       const allKeysetsIdsBigInt = allKeysets.map((k) => keysetIdToBigInt(k.id));
       const hasCollisions = keysets.some((k) =>
         allKeysetsIdsBigInt.includes(keysetIdToBigInt(k.id))
@@ -612,25 +638,55 @@ export const useMintsStore = defineStore("mints", {
     },
     fetchMintKeys: async function (mint: StoredMint): Promise<StoredMint> {
       try {
+        const isValidMintKeyEntry = (entry: any): entry is MintKeys =>
+          Boolean(
+            entry &&
+              typeof entry === "object" &&
+              typeof entry.id === "string" &&
+              entry.id.length > 0 &&
+              entry.keys &&
+              typeof entry.keys === "object" &&
+              !Array.isArray(entry.keys)
+          );
+
         const mintClass = new MintClass(mint);
         const keysets = await this.fetchMintKeysets(mint);
         // if we do not have any keys yet, fetch them
         if (mint.keys.length === 0 || mint.keys.length == undefined) {
           const keys = await mintClass.api.getKeys();
+          const validKeys = Array.isArray(keys?.keysets)
+            ? keys.keysets.filter(isValidMintKeyEntry)
+            : [];
+          if (validKeys.length === 0) {
+            throw new Error("Mint returned no valid keysets from /v1/keys");
+          }
           // store keys in mint and update local storage
-          this.mints.filter((m) => m.url === mint.url)[0].keys = keys.keysets;
+          this.mints.filter((m) => m.url === mint.url)[0].keys = validKeys;
         }
         // reload mint from local storage
         mint = this.mints.filter((m) => m.url === mint.url)[0];
+        // defensively drop any corrupted non-object entries before lookup
+        mint.keys = (mint.keys || []).filter(isValidMintKeyEntry);
 
         // for each keyset we do not have keys for, fetch keys
         for (const keyset of keysets) {
           if (!mint.keys.find((k) => k.id === keyset.id)) {
             const keys = await mintClass.api.getKeys(keyset.id);
+            const matchedKey = Array.isArray(keys?.keysets)
+              ? keys.keysets.find(
+                  (entry) =>
+                    isValidMintKeyEntry(entry) && entry.id === keyset.id
+                )
+              : undefined;
+            if (!matchedKey) {
+              throw new Error(
+                `Mint returned invalid or missing keys for keyset ${keyset.id}`
+              );
+            }
             // store keys in mint and update local storage
             this.mints
               .filter((m) => m.url === mint.url)[0]
-              .keys.push(keys.keysets[0]);
+              .keys.push(matchedKey);
           }
         }
 
@@ -651,9 +707,25 @@ export const useMintsStore = defineStore("mints", {
       try {
         const mintClass = new MintClass(mint);
         const data = await mintClass.api.getKeySets();
+        if (!Array.isArray(data?.keysets)) {
+          throw new Error("Mint returned malformed keysets response");
+        }
         const keysets = data.keysets;
+        for (const k of keysets) {
+          if (
+            !k ||
+            typeof k.id !== "string" ||
+            !k.id.trim() ||
+            typeof k.unit !== "string" ||
+            !k.unit.trim() ||
+            (k.input_fee_ppk !== undefined &&
+              (!Number.isFinite(k.input_fee_ppk) || k.input_fee_ppk < 0))
+          ) {
+            throw new Error("Mint returned an invalid keyset entry");
+          }
+        }
         if (keysets.length > 0) {
-          // check for keyset id collisions with other mints
+          // check for keyset id collisions with other mints and intra-mint duplicates
           await this.checkForMintKeysetIdCollisions(mint, keysets);
           // store keysets in mint and update local storage
           // merge new keysets with existing ones instead of overwriting

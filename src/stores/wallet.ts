@@ -1526,7 +1526,7 @@ export const useWalletStore = defineStore("wallet", {
     },
     handleCashuToken: function () {
       this.payInvoiceData.show = false;
-      receiveStore.showReceiveTokens = true;
+      useReceiveTokensStore().showReceiveTokens = true;
     },
     handleP2PK: function (req: string) {
       const sendTokenStore = useSendTokensStore();
@@ -1747,12 +1747,15 @@ export const useWalletStore = defineStore("wallet", {
         await this.lnurlPayFirst(this.payInvoiceData.input.request);
       } else if (req.startsWith("cashuA") || req.startsWith("cashuB")) {
         // parse cashu tokens from a pasted token
-        receiveStore.receiveData.tokensBase64 = req;
+        useReceiveTokensStore().receiveData.tokensBase64 = req;
         this.handleCashuToken();
       } else if (req.indexOf("token=cashu") !== -1) {
         // parse cashu tokens from a URL like https://example.com#token=cashu...
-        const token = req.slice(req.indexOf("token=cashu") + 6);
-        receiveStore.receiveData.tokensBase64 = token;
+        const extractedToken = req
+          .slice(req.indexOf("token=cashu") + 6)
+          .split(/[&#\s]/)[0]
+          .trim();
+        useReceiveTokensStore().receiveData.tokensBase64 = extractedToken;
         this.handleCashuToken();
       } else if (p2pkStore.isValidPubkey(req)) {
         this.handleP2PK(req);

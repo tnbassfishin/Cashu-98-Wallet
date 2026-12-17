@@ -139,7 +139,9 @@ export const useNostrStore = defineStore("nostr", {
   },
   actions: {
     initNdkReadOnly: function () {
-      this.ndk = createVerifiedNdk({ explicitRelayUrls: this.relays });
+      this.ndk = createVerifiedNdk({
+        explicitRelayUrls: filterSafeWssRelayUrls(this.relays),
+      });
       this.ndk.connect();
       this.connected = true;
     },
@@ -164,7 +166,7 @@ export const useNostrStore = defineStore("nostr", {
       this.signer = signer;
       this.ndk = createVerifiedNdk({
         signer: signer,
-        explicitRelayUrls: this.relays,
+        explicitRelayUrls: filterSafeWssRelayUrls(this.relays),
       });
     },
     signDummyEvent: async function (): Promise<NDKEvent> {
@@ -198,7 +200,9 @@ export const useNostrStore = defineStore("nostr", {
       this.setPubkey(user.pubkey);
     },
     initNip46Signer: async function (nip46Token?: string) {
-      const ndk = createVerifiedNdk({ explicitRelayUrls: this.relays });
+      const ndk = createVerifiedNdk({
+        explicitRelayUrls: filterSafeWssRelayUrls(this.relays),
+      });
       if (!nip46Token && !this.nip46Token.length) {
         const enteredToken = await promptSecret({
           title: "NIP-46 Signer",
@@ -387,9 +391,10 @@ export const useNostrStore = defineStore("nostr", {
       dmEvent.id = dmEvent.getEventHash();
       const dmEventString = JSON.stringify(await dmEvent.toNostrEvent());
 
+      const safeOwnRelays = filterSafeWssRelayUrls(this.relays);
       const seedNdk = createVerifiedNdk({
         signer: this.seedSigner,
-        explicitRelayUrls: this.relays,
+        explicitRelayUrls: safeOwnRelays,
       });
       const sealEvent = new NDKEvent(seedNdk);
       sealEvent.kind = 13;
@@ -408,7 +413,8 @@ export const useNostrStore = defineStore("nostr", {
 
       const safeRelays = filterSafeWssRelayUrls(relays);
       const randomNdk = createVerifiedNdk({
-        explicitRelayUrls: safeRelays.length > 0 ? safeRelays : this.relays,
+        explicitRelayUrls:
+          safeRelays.length > 0 ? safeRelays : safeOwnRelays,
         signer: new NDKPrivateKeySigner(bytesToHex(randomPrivateKey)),
       });
       const wrapEvent = new NDKEvent(randomNdk);
@@ -429,6 +435,12 @@ export const useNostrStore = defineStore("nostr", {
       } catch (e) {
         console.error(e);
         notifyError("Could not publish NIP-17 event");
+      } finally {
+        try {
+          for (const relay of randomNdk.pool?.relays?.values?.() ?? []) {
+            relay.disconnect?.();
+          }
+        } catch {}
       }
     },
     stopNip17Subscription: function () {

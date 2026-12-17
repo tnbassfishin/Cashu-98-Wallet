@@ -14,7 +14,10 @@ import {
 import { cashuDb } from "./dexie";
 import { useTransactionWorkerStore } from "src/stores/transactionWorker";
 import { deserializeProofs, JSONInt } from "@cashu/cashu-ts";
-import { normalizeCashuQuoteAmounts } from "src/js/cashu-amount";
+import {
+  cashuAmountToNumber,
+  normalizeCashuQuoteAmounts,
+} from "src/js/cashu-amount";
 import {
   assertSafeHttpsUrl,
   assertSafeWssRelayUrl,
@@ -345,6 +348,29 @@ export function filterValidRestoredQuoteRows(rows: any[]): any[] {
   );
 }
 
+export function filterValidRestoredProofs(rows: unknown[]): any[] {
+  if (!Array.isArray(rows)) return [];
+  return rows.filter((row: any) => {
+    if (!row || typeof row !== "object" || Array.isArray(row)) return false;
+    if (
+      typeof row.secret !== "string" ||
+      !row.secret.length ||
+      typeof row.id !== "string" ||
+      !row.id.length ||
+      typeof row.C !== "string" ||
+      !row.C.length
+    ) {
+      return false;
+    }
+    try {
+      const amount = cashuAmountToNumber(row.amount);
+      return Number.isSafeInteger(amount) && amount > 0;
+    } catch {
+      return false;
+    }
+  });
+}
+
 export function filterValidRestoredEcashRows(rows: any[]): any[] {
   return rows.filter(
     (row) =>
@@ -431,102 +457,140 @@ export const useStorageStore = defineStore("storage", {
         return;
       }
 
-      // Clear any active vault envelope before restoring so restored keys are
-      // not scrubbed or overwritten by the previous vault on page reload.
+      // Phase 1: Parse and validate all backup tables and localStorage entries
+      // BEFORE resetting the active vault envelope or mutating any storage.
+      const keys = Object.keys(resolvedBackup);
+      let validatedProofs: any[] | null = null;
+      let validatedPaymentHistory: any[] | null = null;
+      let validatedMintQuotes: any[] | null = null;
+      let validatedMeltQuotes: any[] | null = null;
+      let validatedEcashHistory: any[] | null = null;
+      let validatedLegacyInvoices: ReturnType<
+        typeof buildPaymentRowsFromLegacyInvoice
+      >[] | null = null;
+      let validatedLegacyHistoryTokens: any[] | null = null;
+      const validatedLocalStorageEntries: Array<[string, string]> = [];
+
+      try {
+        for (const key of keys) {
+          if (
+            key === "__proto__" ||
+            key === "constructor" ||
+            key === "prototype"
+          ) {
+            continue;
+          }
+          if (key === "cashu.dexie.db.proofs") {
+            const deserialized = deserializeProofs(resolvedBackup[key]);
+            validatedProofs = filterValidRestoredProofs(deserialized);
+          } else if (key === "cashu.dexie.db.paymentHistory") {
+            validatedPaymentHistory = filterValidRestoredPaymentRows(
+              parseBackupTable(resolvedBackup[key])
+            );
+          } else if (key === "cashu.dexie.db.mintQuotes") {
+            validatedMintQuotes = filterValidRestoredQuoteRows(
+              parseBackupTable(resolvedBackup[key])
+            ).map(normalizeCashuQuoteAmounts);
+          } else if (key === "cashu.dexie.db.meltQuotes") {
+            validatedMeltQuotes = filterValidRestoredQuoteRows(
+              parseBackupTable(resolvedBackup[key])
+            ).map(normalizeCashuQuoteAmounts);
+          } else if (key === "cashu.dexie.db.ecashHistory") {
+            validatedEcashHistory = filterValidRestoredEcashRows(
+              parseBackupTable(resolvedBackup[key])
+            );
+          } else if (key === "cashu.invoiceHistory") {
+            const parsedLegacy = JSON.parse(resolvedBackup[key]);
+            const validLegacy = (
+              Array.isArray(parsedLegacy) ? parsedLegacy : []
+            ).filter(
+              (invoice: any) =>
+                invoice &&
+                typeof invoice === "object" &&
+                isSafeRestoredMintUrl(invoice.mint) &&
+                typeof invoice.quote === "string" &&
+                invoice.quote.length > 0
+            ) as LegacyInvoiceHistory[];
+            validatedLegacyInvoices = validLegacy.map((invoice) =>
+              buildPaymentRowsFromLegacyInvoice(invoice)
+            );
+          } else if (key === "cashu.historyTokens") {
+            const parsedTokens = JSON.parse(resolvedBackup[key]);
+            validatedLegacyHistoryTokens = (
+              Array.isArray(parsedTokens) ? parsedTokens : []
+            )
+              .filter(
+                (historyToken: any) =>
+                  historyToken &&
+                  typeof historyToken === "object" &&
+                  isSafeRestoredMintUrl(historyToken.mint) &&
+                  typeof historyToken.amount === "number" &&
+                  Number.isFinite(historyToken.amount)
+              )
+              .map((historyToken: HistoryToken) => ({
+                ...historyToken,
+                id:
+                  historyToken.id ||
+                  (globalThis.crypto?.randomUUID
+                    ? globalThis.crypto.randomUUID()
+                    : bytesToBase64(
+                        globalThis.crypto.getRandomValues(new Uint8Array(16))
+                      )),
+              }));
+          } else if (
+            validateRestoredLocalStorageEntry(key, resolvedBackup[key])
+          ) {
+            validatedLocalStorageEntries.push([key, resolvedBackup[key]]);
+          }
+        }
+      } catch (error) {
+        console.error("Backup validation failed; preserving existing wallet state:", error);
+        notifyError("Invalid or corrupted backup file. Restore aborted.");
+        return;
+      }
+
+      // Phase 2: All backup tables validated — now reset vault state and apply cleanly.
       try {
         useVaultStore().resetVaultStateForRestore();
       } catch {}
 
-      const keys = Object.keys(resolvedBackup);
-      for (const key of keys) {
-        if (key === "__proto__" || key === "constructor" || key === "prototype") {
-          continue;
-        }
-        // we treat some keys differently *magic*
-        if (key === "cashu.dexie.db.proofs") {
-          const proofs = deserializeProofs(resolvedBackup[key]);
-          await proofsStore.addProofs(proofs);
-        } else if (key === "cashu.dexie.db.paymentHistory") {
-          await cashuDb.paymentHistory.bulkPut(
-            filterValidRestoredPaymentRows(
-              parseBackupTable(resolvedBackup[key])
-            )
-          );
-        } else if (key === "cashu.dexie.db.mintQuotes") {
-          await cashuDb.mintQuotes.bulkPut(
-            filterValidRestoredQuoteRows(
-              parseBackupTable(resolvedBackup[key])
-            ).map(normalizeCashuQuoteAmounts)
-          );
-        } else if (key === "cashu.dexie.db.meltQuotes") {
-          await cashuDb.meltQuotes.bulkPut(
-            filterValidRestoredQuoteRows(
-              parseBackupTable(resolvedBackup[key])
-            ).map(normalizeCashuQuoteAmounts)
-          );
-        } else if (key === "cashu.dexie.db.ecashHistory") {
-          await cashuDb.ecashHistory.bulkPut(
-            filterValidRestoredEcashRows(parseBackupTable(resolvedBackup[key]))
-          );
-        } else if (key === "cashu.invoiceHistory") {
-          const parsedLegacy = JSON.parse(resolvedBackup[key]);
-          const validLegacy = (
-            Array.isArray(parsedLegacy) ? parsedLegacy : []
-          ).filter(
-            (invoice: any) =>
-              invoice &&
-              typeof invoice === "object" &&
-              isSafeRestoredMintUrl(invoice.mint) &&
-              typeof invoice.quote === "string" &&
-              invoice.quote.length > 0
-          ) as LegacyInvoiceHistory[];
-          const rows = validLegacy.map((invoice) =>
-            buildPaymentRowsFromLegacyInvoice(invoice)
-          );
-          await cashuDb.transaction(
-            "rw",
-            cashuDb.paymentHistory,
-            cashuDb.mintQuotes,
-            cashuDb.meltQuotes,
-            async () => {
-              for (const row of rows) {
-                if (row.mintQuote)
-                  await cashuDb.mintQuotes.put(row.mintQuote);
-                if (row.meltQuote)
-                  await cashuDb.meltQuotes.put(row.meltQuote);
-                await cashuDb.paymentHistory.put(row.payment);
-              }
+      if (validatedProofs && validatedProofs.length > 0) {
+        await proofsStore.addMissingProofs(validatedProofs);
+      }
+      if (validatedPaymentHistory) {
+        await cashuDb.paymentHistory.bulkPut(validatedPaymentHistory);
+      }
+      if (validatedMintQuotes) {
+        await cashuDb.mintQuotes.bulkPut(validatedMintQuotes);
+      }
+      if (validatedMeltQuotes) {
+        await cashuDb.meltQuotes.bulkPut(validatedMeltQuotes);
+      }
+      if (validatedEcashHistory) {
+        await cashuDb.ecashHistory.bulkPut(validatedEcashHistory);
+      }
+      if (validatedLegacyInvoices) {
+        await cashuDb.transaction(
+          "rw",
+          cashuDb.paymentHistory,
+          cashuDb.mintQuotes,
+          cashuDb.meltQuotes,
+          async () => {
+            for (const row of validatedLegacyInvoices!) {
+              if (row.mintQuote)
+                await cashuDb.mintQuotes.put(row.mintQuote);
+              if (row.meltQuote)
+                await cashuDb.meltQuotes.put(row.meltQuote);
+              await cashuDb.paymentHistory.put(row.payment);
             }
-          );
-        } else if (key === "cashu.historyTokens") {
-          const parsedTokens = JSON.parse(resolvedBackup[key]);
-          const historyTokens = (
-            Array.isArray(parsedTokens) ? parsedTokens : []
-          )
-            .filter(
-              (historyToken: any) =>
-                historyToken &&
-                typeof historyToken === "object" &&
-                isSafeRestoredMintUrl(historyToken.mint) &&
-                typeof historyToken.amount === "number" &&
-                Number.isFinite(historyToken.amount)
-            )
-            .map((historyToken: HistoryToken) => ({
-              ...historyToken,
-              id:
-                historyToken.id ||
-                (globalThis.crypto?.randomUUID
-                  ? globalThis.crypto.randomUUID()
-                  : bytesToBase64(
-                      globalThis.crypto.getRandomValues(new Uint8Array(16))
-                    )),
-            }));
-          await cashuDb.ecashHistory.bulkPut(historyTokens);
-        } else if (
-          validateRestoredLocalStorageEntry(key, resolvedBackup[key])
-        ) {
-          localStorage.setItem(key, resolvedBackup[key]);
-        }
+          }
+        );
+      }
+      if (validatedLegacyHistoryTokens) {
+        await cashuDb.ecashHistory.bulkPut(validatedLegacyHistoryTokens);
+      }
+      for (const [key, value] of validatedLocalStorageEntries) {
+        localStorage.setItem(key, value);
       }
       notifySuccess("Backup restored");
       window.location.reload();
