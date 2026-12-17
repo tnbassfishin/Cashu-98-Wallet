@@ -44,10 +44,38 @@ function normalizeMintQuote(quote: MintQuoteBolt11Response): AppMintQuote {
   return { ...quote, amount: cashuAmountToNumber(quote.amount) };
 }
 
+function isLocalDevOrRegtestQuote(mintUrl?: string, bolt11?: string): boolean {
+  if (
+    typeof bolt11 === "string" &&
+    bolt11.trim().toLowerCase().startsWith("lnbcrt")
+  ) {
+    return true;
+  }
+  if (typeof mintUrl === "string" && mintUrl.trim()) {
+    try {
+      const parsed = new URL(mintUrl.trim());
+      const host = parsed.hostname.toLowerCase();
+      if (
+        parsed.protocol === "http:" &&
+        (host === "127.0.0.1" ||
+          host === "localhost" ||
+          host === "[::1]" ||
+          host === "::1")
+      ) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 export function verifyBolt11UnitAmountAgainstMsat(
   unit: string,
   unitAmount: number,
-  invoiceMsat: number
+  invoiceMsat: number,
+  options?: { mintUrl?: string; bolt11?: string }
 ): void {
   if (!Number.isSafeInteger(invoiceMsat) || invoiceMsat <= 0) {
     throw new Error("Invalid BOLT11 invoice amount.");
@@ -68,6 +96,9 @@ export function verifyBolt11UnitAmountAgainstMsat(
     return;
   }
   if (unit === "usd" || unit === "eur") {
+    if (isLocalDevOrRegtestQuote(options?.mintUrl, options?.bolt11)) {
+      return;
+    }
     const prices = usePriceStore().bitcoinPrices;
     const rate = Number(
       prices[unit.toUpperCase()] ?? prices[unit.toLowerCase()]
@@ -149,7 +180,15 @@ export async function requestMintBolt11(
         throw new Error("Mint returned an invalid BOLT11 invoice amount.");
       }
       try {
-        verifyBolt11UnitAmountAgainstMsat(mintWallet.unit, amount, decodedMsat);
+        verifyBolt11UnitAmountAgainstMsat(
+          mintWallet.unit,
+          amount,
+          decodedMsat,
+          {
+            mintUrl: mintWallet.mint?.mintUrl,
+            bolt11: data.request,
+          }
+        );
       } catch (err: any) {
         if (err?.message?.includes("No exchange rate")) {
           throw err;
@@ -331,7 +370,11 @@ export async function meltQuoteInvoiceDataBolt11(this: any) {
         verifyBolt11UnitAmountAgainstMsat(
           mintStore.activeUnit,
           data.amount,
-          decodedMsat
+          decodedMsat,
+          {
+            mintUrl: mintStore.activeMintUrl,
+            bolt11: payload.request,
+          }
         );
       } catch (err: any) {
         if (err?.message?.includes("No exchange rate")) {

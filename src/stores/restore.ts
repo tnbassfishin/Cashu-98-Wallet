@@ -87,7 +87,8 @@ export const useRestoreStore = defineStore("restore", {
       const storedMint =
         mintStore.mints.find((m) => m.url === url) ??
         ({ url, keys: [], keysets: [] } as any);
-      const keysets = mintStore.validateKeysetsForMint(storedMint, rawKeysets);
+      mintStore.validateKeysetsForMint(storedMint, rawKeysets);
+      const keysets = rawKeysets;
       const bip39Seed = walletStore.mnemonicToSeedSync(mnemonic);
       let restoredSomething = false;
 

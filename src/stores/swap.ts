@@ -98,7 +98,8 @@ export const useSwapStore = defineStore("swap", {
         verifyBolt11UnitAmountAgainstMsat(
           toWallet.unit,
           swapAmountData.amount,
-          invoiceMsat
+          invoiceMsat,
+          { mintUrl: swapAmountData.toUrl, bolt11: mintQuote.request }
         );
         // pay invoice
         const fromWallet = await walletStore.mintWallet(
@@ -124,7 +125,8 @@ export const useSwapStore = defineStore("swap", {
         verifyBolt11UnitAmountAgainstMsat(
           fromWallet.unit,
           meltQuote.amount,
-          invoiceMsat
+          invoiceMsat,
+          { mintUrl: swapAmountData.fromUrl, bolt11: mintQuote.request }
         );
         if (fromWallet.unit === "sat" || fromWallet.unit === "msat") {
           if (meltQuote.amount !== swapAmountData.amount) {
@@ -243,7 +245,8 @@ export const useSwapStore = defineStore("swap", {
         verifyBolt11UnitAmountAgainstMsat(
           toWallet.unit,
           meltAmount,
-          invoiceMsat
+          invoiceMsat,
+          { mintUrl: mint.url, bolt11: mintQuote.request }
         );
         const meltQuote = await walletStore.meltQuote(
           fromWallet,
@@ -263,7 +266,8 @@ export const useSwapStore = defineStore("swap", {
         verifyBolt11UnitAmountAgainstMsat(
           fromWallet.unit,
           meltQuote.amount,
-          invoiceMsat
+          invoiceMsat,
+          { mintUrl: fromMintUrl, bolt11: mintQuote.request }
         );
         if (fromWallet.unit === "sat" || fromWallet.unit === "msat") {
           if (meltQuote.amount !== meltAmount) {

@@ -2360,11 +2360,22 @@ describe("Security hardening regressions", () => {
         verifyBolt11UnitAmountAgainstMsat("usd", 5000, 1_000_000)
       ).toThrow(/does not match/i);
 
-      // Fail closed when price data is missing
+      // Fail closed when price data is missing on mainnet HTTPS mints
       priceStore.bitcoinPrices = {};
       expect(() =>
-        verifyBolt11UnitAmountAgainstMsat("usd", 100, 1_000_000)
+        verifyBolt11UnitAmountAgainstMsat("usd", 100, 1_000_000, {
+          mintUrl: "https://mint.example",
+          bolt11: "lnbc10u1...",
+        })
       ).toThrow(/no exchange rate/i);
+
+      // Local loopback / regtest fakewallet dev mints may omit live FX rates
+      expect(() =>
+        verifyBolt11UnitAmountAgainstMsat("usd", 123, 123_000, {
+          mintUrl: "http://127.0.0.1:8087",
+          bolt11: "lnbcrt1230n1...",
+        })
+      ).not.toThrow();
 
       // BOLT11 melt quote in USD rejects maliciously inflated mint quote
       priceStore.bitcoinPrices = { USD: 100_000, usd: 100_000 };
