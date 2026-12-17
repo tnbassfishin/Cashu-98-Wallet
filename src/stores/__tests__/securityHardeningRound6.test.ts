@@ -678,4 +678,26 @@ describe("Multi-Model Security Hardening Round 6", () => {
     expect(vault.locked).toBe(false);
     expect(localStorage.getItem("cashu.mnemonic")).toContain("abandon");
   });
+
+  it("does not scrub restored plaintext localStorage on pagehide after cross-tab disable", async () => {
+    localStorage.setItem(
+      "cashu.mnemonic",
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    );
+    const vault = useVaultStore();
+    await vault.enableVault("round15-stale-pagehide");
+    // Simulate another tab disabling the vault in storage while this tab still has vault.enabled=true
+    localStorage.removeItem(VAULT_ENABLED_KEY);
+    localStorage.setItem(
+      "cashu.mnemonic",
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    );
+
+    window.dispatchEvent(new Event("pagehide"));
+    await new Promise((r) => setTimeout(r, 25));
+
+    expect(vault.enabled).toBe(false);
+    expect(vault.locked).toBe(false);
+    expect(localStorage.getItem("cashu.mnemonic")).toContain("abandon");
+  });
 });
