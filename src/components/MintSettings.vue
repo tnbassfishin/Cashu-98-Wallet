@@ -184,10 +184,7 @@
           <div class="divider-line"></div>
         </div>
 
-        <div
-          class="add-mint-description q-mb-lg text-left"
-          style="color: rgba(255, 255, 255, 0.7)"
-        >
+        <div class="add-mint-description q-mb-lg text-left">
           {{ $t("MintSettings.add.description") }}
         </div>
 
@@ -701,6 +698,7 @@ export default defineComponent({
   font-weight: 500;
   text-align: left;
   margin-bottom: 24px;
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .add-mint-inputs {

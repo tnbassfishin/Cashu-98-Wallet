@@ -1,7 +1,7 @@
 <template>
   <template v-if="isWin98">
     <div class="win98-desktop" @click="closeMenus">
-      <div class="win98-desktop-stage">
+      <div ref="stageRef" class="win98-desktop-stage">
         <!-- Desktop Shortcut Icons (Desktop viewports) -->
         <div class="win98-desktop-icons" aria-label="Desktop Shortcuts">
           <button
@@ -22,15 +22,22 @@
         <!-- Main Application Window -->
         <div
           v-show="!isMinimized"
+          ref="windowRef"
           class="win98-window"
           :class="{
             'win98-window--maximized': isMaximized,
             'win98-window--subpage': isSubpage,
+            'win98-window--dragging': isDragging,
           }"
+          :style="windowDragStyle"
           @click.stop="closeMenus"
         >
           <!-- Title Bar -->
-          <div class="win98-titlebar" @dblclick="toggleMaximize">
+          <div
+            class="win98-titlebar"
+            @dblclick="toggleMaximize"
+            @pointerdown="startWindowDrag"
+          >
             <div class="win98-titlebar-left">
               <span class="win98-titlebar-icon" aria-hidden="true">
                 <svg
@@ -499,6 +506,10 @@ export default defineComponent({
 
     const isMinimized = ref(false);
     const isMaximized = ref(false);
+    const isDragging = ref(false);
+    const stageRef = ref<HTMLElement | null>(null);
+    const windowRef = ref<HTMLElement | null>(null);
+    const dragOffset = ref({ x: 0, y: 0 });
     const startMenuOpen = ref(false);
     const openMenu = ref<string | null>(null);
     const selectedIcon = ref<string>("wallet");
@@ -601,21 +612,88 @@ export default defineComponent({
       }
     };
 
+    let dragStartPointer = { x: 0, y: 0 };
+    let dragStartOffset = { x: 0, y: 0 };
+
+    const windowDragStyle = computed(() => {
+      if (
+        isMaximized.value ||
+        (dragOffset.value.x === 0 && dragOffset.value.y === 0)
+      ) {
+        return {};
+      }
+      return {
+        transform: `translate(${dragOffset.value.x}px, ${dragOffset.value.y}px)`,
+      };
+    });
+
+    const onWindowPointerMove = (e: PointerEvent) => {
+      if (!isDragging.value) return;
+      const stage = stageRef.value;
+      const winEl = windowRef.value;
+      let nextX = dragStartOffset.x + (e.clientX - dragStartPointer.x);
+      let nextY = dragStartOffset.y + (e.clientY - dragStartPointer.y);
+      if (stage && winEl) {
+        const maxX = Math.max(
+          0,
+          Math.floor((stage.clientWidth - winEl.offsetWidth) / 2)
+        );
+        const maxY = Math.max(
+          0,
+          Math.floor((stage.clientHeight - winEl.offsetHeight) / 2)
+        );
+        nextX = Math.max(-maxX, Math.min(maxX, nextX));
+        nextY = Math.max(-maxY, Math.min(maxY, nextY));
+      }
+      dragOffset.value = { x: Math.round(nextX), y: Math.round(nextY) };
+    };
+
+    const stopWindowDrag = () => {
+      if (!isDragging.value) return;
+      isDragging.value = false;
+      window.removeEventListener("pointermove", onWindowPointerMove);
+      window.removeEventListener("pointerup", stopWindowDrag);
+      window.removeEventListener("pointercancel", stopWindowDrag);
+    };
+
+    const startWindowDrag = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      if (typeof window === "undefined" || window.innerWidth < 960) return;
+      if (isMaximized.value) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("button")) return;
+      isDragging.value = true;
+      dragStartPointer = { x: e.clientX, y: e.clientY };
+      dragStartOffset = { ...dragOffset.value };
+      window.addEventListener("pointermove", onWindowPointerMove);
+      window.addEventListener("pointerup", stopWindowDrag);
+      window.addEventListener("pointercancel", stopWindowDrag);
+    };
+
+    const onWindowResize = () => {
+      if (typeof window !== "undefined" && window.innerWidth < 960) {
+        dragOffset.value = { x: 0, y: 0 };
+      }
+    };
+
     onMounted(() => {
       updateClock();
       clockTimer = window.setInterval(updateClock, 15000);
       window.addEventListener("online", onOnline);
       window.addEventListener("offline", onOffline);
       window.addEventListener("keydown", onKeyDown);
+      window.addEventListener("resize", onWindowResize);
     });
 
     onUnmounted(() => {
       if (clockTimer !== null) {
         clearInterval(clockTimer);
       }
+      stopWindowDrag();
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", onWindowResize);
     });
 
     const isWin98 = computed(() => isWin98Theme.value);
@@ -690,6 +768,9 @@ export default defineComponent({
 
     const toggleMaximize = () => {
       isMaximized.value = !isMaximized.value;
+      if (isMaximized.value) {
+        dragOffset.value = { x: 0, y: 0 };
+      }
     };
 
     const goBack = () => {
@@ -1193,6 +1274,11 @@ export default defineComponent({
       isWin98,
       isMinimized,
       isMaximized,
+      isDragging,
+      stageRef,
+      windowRef,
+      windowDragStyle,
+      startWindowDrag,
       startMenuOpen,
       openMenu,
       selectedIcon,

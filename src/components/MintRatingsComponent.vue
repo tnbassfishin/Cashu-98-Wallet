@@ -256,15 +256,7 @@
               </div>
 
               <!-- Review Comment -->
-              <div
-                v-if="r.comment"
-                class="text-body2"
-                style="
-                  white-space: pre-wrap;
-                  line-height: 1.5;
-                  color: rgba(255, 255, 255, 0.87);
-                "
-              >
+              <div v-if="r.comment" class="text-body2 review-comment">
                 {{ r.comment }}
               </div>
             </div>
@@ -797,6 +789,12 @@ export default defineComponent({
 
 .review-avatar {
   flex-shrink: 0;
+}
+
+.review-comment {
+  white-space: pre-wrap;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.87);
 }
 
 .monospace {

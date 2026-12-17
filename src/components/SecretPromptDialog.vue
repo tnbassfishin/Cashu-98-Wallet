@@ -1,8 +1,27 @@
 <template>
   <q-dialog :model-value="state.open" persistent @hide="onCancel">
-    <q-card style="min-width: 320px; max-width: 420px; width: 100%">
-      <q-card-section>
-        <div class="text-h6">{{ state.title }}</div>
+    <q-card
+      class="secret-prompt-card"
+      style="min-width: 320px; max-width: 420px; width: 100%"
+    >
+      <div class="win98-secret-titlebar" aria-hidden="true">
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 16 16"
+          shape-rendering="crispEdges"
+        >
+          <rect x="5" y="2" width="6" height="2" fill="#ffff00" />
+          <rect x="4" y="4" width="2" height="3" fill="#ffff00" />
+          <rect x="10" y="4" width="2" height="3" fill="#ffff00" />
+          <rect x="2" y="7" width="12" height="8" fill="#000000" />
+          <rect x="3" y="8" width="10" height="6" fill="#ffff00" />
+          <rect x="7" y="10" width="2" height="3" fill="#804000" />
+        </svg>
+        <span>{{ state.title }}</span>
+      </div>
+      <q-card-section class="secret-prompt-header">
+        <div class="text-h6 secret-prompt-title">{{ state.title }}</div>
         <div v-if="state.message" class="text-caption text-grey-6 q-mt-xs">
           {{ state.message }}
         </div>
@@ -47,7 +66,7 @@
           />
         </q-card-section>
 
-        <q-card-actions align="right">
+        <q-card-actions align="right" class="secret-prompt-actions">
           <q-btn flat label="Cancel" color="grey" @click="onCancel" />
           <q-btn unelevated type="submit" label="Confirm" color="primary" />
         </q-card-actions>
@@ -119,3 +138,9 @@ export default defineComponent({
   },
 });
 </script>
+
+<style scoped>
+.win98-secret-titlebar {
+  display: none;
+}
+</style>
