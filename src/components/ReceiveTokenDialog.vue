@@ -300,6 +300,7 @@ import { usePriceStore } from "src/stores/price";
 import { useSwapStore } from "src/stores/swap";
 import { useSettingsStore } from "src/stores/settings";
 import token from "src/js/token";
+import { safeHttpsImageUrl } from "src/js/url-validation";
 import { notifyApiError } from "src/js/notify";
 import { Mint, GetInfoResponse } from "@cashu/cashu-ts";
 import { Token } from "@cashu/cashu-ts";
@@ -496,16 +497,19 @@ export default defineComponent({
         return {
           nickname: this.untrustedMintInfo?.name || null,
           shorturl: this.getShortUrl(this.tokenMint),
-          iconUrl: this.untrustedMintInfo?.icon_url || null,
+          iconUrl: safeHttpsImageUrl(this.untrustedMintInfo?.icon_url) || null,
         };
       }
       // If mint exists but doesn't have complete info yet, fall back to untrustedMintInfo
       const mintNickname = mint.nickname || mint.info?.name;
-      const mintIconUrl = mint.info?.icon_url;
+      const mintIconUrl = safeHttpsImageUrl(mint.info?.icon_url);
       return {
         nickname: mintNickname || this.untrustedMintInfo?.name || null,
         shorturl: this.getShortUrl(mint.url),
-        iconUrl: mintIconUrl || this.untrustedMintInfo?.icon_url || null,
+        iconUrl:
+          mintIconUrl ||
+          safeHttpsImageUrl(this.untrustedMintInfo?.icon_url) ||
+          null,
       };
     },
     swapTargetMint: function () {

@@ -127,16 +127,21 @@ window.windowMixin = {
     },
     copyText: function (text, message, position) {
       const notify = this.$q.notify;
-      const i18n = this.$i18n;
-      copyToClipboard(text).then(function () {
-        notify({
-          message:
-            message ||
-            (i18n && i18n.t("global.copy_to_clipboard.success")) ||
-            "Copied to clipboard!",
-          position: position || "bottom",
+      const translate =
+        typeof this.$t === "function" ? this.$t.bind(this) : null;
+      copyToClipboard(text)
+        .then(function () {
+          notify({
+            message:
+              message ||
+              (translate && translate("global.copy_to_clipboard.success")) ||
+              "Copied to clipboard!",
+            position: position || "bottom",
+          });
+        })
+        .catch(function (error) {
+          console.error("Failed to copy to clipboard:", error);
         });
-      });
     },
     pasteFromClipboard: async function () {
       let text = "";

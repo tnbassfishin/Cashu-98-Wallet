@@ -303,6 +303,10 @@ import { notifyError, notifySuccess } from "src/js/notify";
 import { sumProofAmounts } from "src/js/proofs";
 import { getShortUrl } from "src/js/wallet-helpers";
 import { safeHttpsImageUrl } from "src/js/url-validation";
+import {
+  MAX_SWAP_FEE_RESERVE_RATIO,
+  MIN_SWAP_FEE_RESERVE_FLOOR,
+} from "src/stores/swap";
 
 export default defineComponent({
   name: "MultinutPaymentDialog",
@@ -840,6 +844,9 @@ export default defineComponent({
       return { overallBalance: overallBalance, weights: weights };
     },
     executeMultinutPayment: async function () {
+      if (this.multiMeltButtonLoading || this.isPaymentInProgress) {
+        return;
+      }
       const uiStore = useUiStore();
       //
       const totalQuoteAmount = this.payInvoiceData.meltQuote.response.amount;
@@ -920,14 +927,31 @@ export default defineComponent({
                 this.payInvoiceData.input.request,
                 partialAmount
               );
-              const mintBalance = new MintClass(mint).unitBalance(activeUnit);
+              const mintClass = new MintClass(mint);
+              const mintBalance = mintClass.unitBalance(activeUnit);
+              const mintProofs = mintClass.unitProofs(activeUnit);
+              const estimatedInputFees = (() => {
+                try {
+                  return mintWallet.getFeesForProofs(mintProofs).toNumber();
+                } catch {
+                  return 0;
+                }
+              })();
+              const maxAllowedFeeReserve = Math.max(
+                MIN_SWAP_FEE_RESERVE_FLOOR,
+                Math.ceil(partialAmount * MAX_SWAP_FEE_RESERVE_RATIO)
+              );
               if (
                 !quote ||
+                typeof quote.quote !== "string" ||
+                !quote.quote.trim() ||
                 !Number.isFinite(quote.amount) ||
                 quote.amount !== partialAmount ||
                 !Number.isFinite(quote.fee_reserve) ||
                 quote.fee_reserve < 0 ||
-                quote.amount + quote.fee_reserve > mintBalance
+                quote.fee_reserve > maxAllowedFeeReserve ||
+                quote.amount + quote.fee_reserve + estimatedInputFees >
+                  mintBalance
               ) {
                 throw new Error(
                   `Invalid or unaffordable MPP quote from ${mint.url}`

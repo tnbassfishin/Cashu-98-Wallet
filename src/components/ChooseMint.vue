@@ -143,6 +143,7 @@ import { i18n } from "../boot/i18n";
 import { mintSupportsPaymentMethod } from "src/js/mint-payment-methods";
 import { PaymentMethod } from "src/stores/walletTypes";
 import BottomSheet from "./BottomSheet.vue";
+import { safeHttpsImageUrl } from "src/js/url-validation";
 
 declare const windowMixin: any;
 
@@ -359,7 +360,7 @@ export default defineComponent({
             nickname: mint.mint.nickname || mint.mint.info?.name,
             url: mint.mint.url,
             shorturl: getShortUrl(mintData.url),
-            iconUrl: mint.mint.info?.icon_url,
+            iconUrl: safeHttpsImageUrl(mint.mint.info?.icon_url),
             balances: mint.allBalances,
             errored: mint.mint.errored,
             units: units,

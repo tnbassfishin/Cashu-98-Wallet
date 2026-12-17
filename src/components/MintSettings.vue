@@ -362,6 +362,7 @@ import { notifyError, notifyWarning } from "src/js/notify";
 import { EventBus } from "../js/eventBus";
 import AddMintDialog from "src/components/AddMintDialog.vue";
 import { useMintRecommendationsStore } from "src/stores/mintRecommendations";
+import { assertSafeHttpsUrl, safeHttpsImageUrl } from "src/js/url-validation";
 import MintInfoContainer from "./MintInfoContainer.vue";
 
 // Mints that should not show reviews
@@ -481,11 +482,12 @@ export default defineComponent({
     ...mapActions(useCameraStore, ["closeCamera", "showCamera"]),
     ...mapActions(useSwapStore, ["mintAmountSwap"]),
     isMintExcludedFromReviews: function (mintUrl) {
-      // Check if mint URL should be excluded from reviews using regex matching
+      // Check if mint URL should be excluded from reviews using escaped regex matching
       return EXCLUDED_FROM_REVIEWS.some((pattern) => {
-        // Convert asterisk pattern to regex
-        const regexPattern = pattern.replace(/\*/g, ".*");
-        const regex = new RegExp(`^${regexPattern}$`);
+        const escaped = pattern
+          .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
+          .replace(/\*/g, ".*");
+        const regex = new RegExp(`^${escaped}$`);
         return regex.test(mintUrl);
       });
     },
@@ -502,27 +504,38 @@ export default defineComponent({
     },
     validateMintUrl: function (url) {
       try {
-        new URL(url);
+        assertSafeHttpsUrl(url, {
+          allowLocalHttp: true,
+          allowOnionHttp: true,
+        });
         return true;
-      } catch (e) {
+      } catch {
         return false;
       }
     },
     sanitizeMintUrlAndShowAddDialog: function () {
-      // if no protocol is given, add https
-      if (!this.addMintData.url.match(/^[a-zA-Z]+:\/\//)) {
-        this.addMintData.url = "https://" + this.addMintData.url;
+      const trimmed = String(this.addMintData.url || "").trim();
+      if (!trimmed) {
+        return;
       }
-      if (!this.validateMintUrl(this.addMintData.url)) {
+      // If no protocol is given, default to https://
+      const candidate = /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(trimmed)
+        ? trimmed
+        : "https://" + trimmed;
+      let urlObj: URL;
+      try {
+        urlObj = assertSafeHttpsUrl(candidate, {
+          allowLocalHttp: true,
+          allowOnionHttp: true,
+        });
+      } catch {
         notifyError(
           this.$t("MintSettings.add.actions.add_mint.error_invalid_url")
         );
         return;
       }
-      const urlObj = new URL(this.addMintData.url);
       urlObj.hostname = urlObj.hostname.toLowerCase();
-      this.addMintData.url = urlObj.toString();
-      this.addMintData.url = this.addMintData.url.replace(/\/$/, "");
+      this.addMintData.url = urlObj.toString().replace(/\/+$/, "");
       this.showAddMintDialog = true;
     },
     addMintInternal: function (mintToAdd, verbose) {
@@ -591,15 +604,7 @@ export default defineComponent({
       });
     },
     getMintIconUrl: function (mint) {
-      if (mint.info) {
-        if (mint.info.icon_url) {
-          return mint.info.icon_url;
-        } else {
-          return undefined;
-        }
-      } else {
-        return undefined;
-      }
+      return safeHttpsImageUrl(mint?.info?.icon_url);
     },
     // Discovery helpers
     isExistingMint(url) {
@@ -627,7 +632,7 @@ export default defineComponent({
     },
     getMintIconUrlUrl(url) {
       const info = this.getMintInfoFromCache(url);
-      return info && info.icon_url ? info.icon_url : null;
+      return safeHttpsImageUrl(info?.icon_url) || null;
     },
     getMintDisplayName(url) {
       const info = this.getMintInfoFromCache(url);
@@ -638,8 +643,16 @@ export default defineComponent({
     },
     async fetchMintInfoForUrl(url) {
       try {
-        const tempMint = { url, keys: [], keysets: [] };
-        const info = await new MintClass(tempMint).api.getInfo();
+        const safeUrl = assertSafeHttpsUrl(url, {
+          disallowPrivateHosts: true,
+        })
+          .toString()
+          .replace(/\/+$/, "");
+        const tempMint = { url: safeUrl, keys: [], keysets: [] };
+        const rawInfo = await new MintClass(tempMint).api.getInfo();
+        const info = rawInfo
+          ? { ...rawInfo, icon_url: safeHttpsImageUrl(rawInfo.icon_url) }
+          : rawInfo;
         this.mintInfoCache.set(url, info);
       } catch (e) {
         this.mintInfoCache.set(url, null);

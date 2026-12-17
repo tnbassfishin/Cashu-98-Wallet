@@ -138,6 +138,7 @@ import { useMintsStore } from "../stores/mints";
 import { useSettingsStore } from "../stores/settings";
 import { getShortUrl } from "../js/wallet-helpers";
 import { assertSafeHttpsUrl } from "src/js/url-validation";
+import { decodePaymentRequest } from "@cashu/cashu-ts";
 
 export default {
   name: "MintAuditInfo",
@@ -173,13 +174,17 @@ export default {
   computed: {
     safeAuditUrl(): string | undefined {
       try {
-        return assertSafeHttpsUrl(this.auditUrl).toString();
+        return assertSafeHttpsUrl(this.auditUrl, {
+          disallowPrivateHosts: true,
+        }).toString();
       } catch {
         return undefined;
       }
     },
     safeAuditorApiUrl(): string {
-      return assertSafeHttpsUrl(this.auditorApiUrl)
+      return assertSafeHttpsUrl(this.auditorApiUrl, {
+        disallowPrivateHosts: true,
+      })
         .toString()
         .replace(/\/+$/, "");
     },
@@ -221,7 +226,8 @@ export default {
         const response = await fetch(
           `${this.safeAuditorApiUrl}/mints/url?url=${encodeURIComponent(
             this.mintUrl
-          )}`
+          )}`,
+          { redirect: "error" }
         );
         if (!response.ok) {
           if (response.status === 404) {
@@ -253,12 +259,16 @@ export default {
         const response = await fetch(
           `${this.safeAuditorApiUrl}/swaps/mint/${encodeURIComponent(
             String(mintId)
-          )}?skip=${safeSkip}&limit=${safeLimit}`
+          )}?skip=${safeSkip}&limit=${safeLimit}`,
+          { redirect: "error" }
         );
         if (!response.ok) {
           throw new Error(`API error: ${response.status}`);
         }
-        const fetchedSwaps = (await response.json()) as SwapEventRead[];
+        const fetchedSwaps = await response.json();
+        if (!Array.isArray(fetchedSwaps)) {
+          throw new Error("Auditor returned malformed swap history");
+        }
 
         if (safeSkip === 0) {
           this.mintSwaps = fetchedSwaps;
@@ -278,7 +288,10 @@ export default {
       const mintStore = useMintsStore();
       try {
         const response = await fetch(
-          `${this.safeAuditorApiUrl}/pr?url=${encodeURIComponent(this.mintUrl)}`
+          `${this.safeAuditorApiUrl}/pr?url=${encodeURIComponent(
+            this.mintUrl
+          )}`,
+          { redirect: "error" }
         );
         if (!response.ok) {
           throw new Error(`API error: ${response.status}`);
@@ -292,6 +305,15 @@ export default {
         // Restrict auditor responses strictly to Cashu payment requests (NUT-18)
         if (!/^creq[ab]/i.test(paymentRequest)) {
           throw new Error("Auditor returned an unsupported payment request");
+        }
+        const decodedRequest = decodePaymentRequest(paymentRequest);
+        if (
+          !decodedRequest.mints?.length ||
+          !decodedRequest.includesMint(this.mintUrl)
+        ) {
+          throw new Error(
+            "Auditor payment request does not match the audited mint"
+          );
         }
         await mintStore.activateMintUrl(this.mintUrl);
         await mintStore.activateUnit("sat");

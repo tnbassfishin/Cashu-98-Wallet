@@ -21,6 +21,7 @@ import {
 import {
   assertSafeHttpsUrl,
   assertSafeWssRelayUrl,
+  safeHttpsImageUrl,
 } from "src/js/url-validation";
 import { normalizeNpubCashBaseHost } from "./npubcash";
 import { useVaultStore } from "./vault";
@@ -540,7 +541,24 @@ export const useStorageStore = defineStore("storage", {
           } else if (
             validateRestoredLocalStorageEntry(key, resolvedBackup[key])
           ) {
-            validatedLocalStorageEntries.push([key, resolvedBackup[key]]);
+            let valueToStore = resolvedBackup[key];
+            if (key === "cashu.mints") {
+              const parsedMints = JSON.parse(valueToStore);
+              const sanitizedMints = parsedMints.map((mint: any) => {
+                if (mint?.info && typeof mint.info === "object") {
+                  return {
+                    ...mint,
+                    info: {
+                      ...mint.info,
+                      icon_url: safeHttpsImageUrl(mint.info.icon_url),
+                    },
+                  };
+                }
+                return mint;
+              });
+              valueToStore = JSON.stringify(sanitizedMints);
+            }
+            validatedLocalStorageEntries.push([key, valueToStore]);
           }
         }
       } catch (error) {

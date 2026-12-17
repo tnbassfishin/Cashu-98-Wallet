@@ -275,6 +275,38 @@ export async function meltQuoteInvoiceDataBolt12(this: any) {
     const data = await mintWallet.createMeltQuoteBolt12(offer, amountMsat);
     mintStore.assertMintError(data);
     const quote = normalizeMeltQuote(data);
+    if (
+      !quote ||
+      typeof quote.quote !== "string" ||
+      !quote.quote.trim() ||
+      !Number.isFinite(quote.amount) ||
+      quote.amount <= 0 ||
+      !Number.isFinite(quote.fee_reserve) ||
+      quote.fee_reserve < 0
+    ) {
+      throw new Error("Mint returned an invalid BOLT12 melt quote.");
+    }
+    const expectedMsat =
+      amountMsat ??
+      (Number.isSafeInteger(Number(this.payInvoiceData.invoice?.msat)) &&
+      Number(this.payInvoiceData.invoice?.msat) > 0
+        ? Number(this.payInvoiceData.invoice.msat)
+        : undefined);
+    if (expectedMsat !== undefined) {
+      if (
+        mintStore.activeUnit === "sat" &&
+        quote.amount !== Math.ceil(expectedMsat / 1000)
+      ) {
+        throw new Error(
+          "Mint BOLT12 melt quote amount does not match requested amount"
+        );
+      }
+      if (mintStore.activeUnit === "msat" && quote.amount !== expectedMsat) {
+        throw new Error(
+          "Mint BOLT12 melt quote amount does not match requested amount"
+        );
+      }
+    }
     this.payInvoiceData.meltQuote.response = quote;
     return quote;
   } catch (error: any) {

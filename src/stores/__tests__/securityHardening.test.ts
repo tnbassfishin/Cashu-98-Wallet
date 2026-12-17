@@ -4,10 +4,13 @@ import { finalizeEvent, generateSecretKey } from "nostr-tools";
 import {
   assertSafeHttpsUrl,
   assertSafeWssRelayUrl,
+  assertValidHttpsOriginHost,
   filterSafeWssRelayUrls,
   isPrivateOrLocalHost,
   safeHttpsImageUrl,
 } from "src/js/url-validation";
+import { lightningAddressToLnurl } from "src/js/lnurl";
+import { translateLegacyQRToLightningAddress } from "src/js/legacy-qr";
 import { createVerifiedNdk, verifyNdkEventSignature } from "src/js/nostr-utils";
 import {
   decryptBackupPayload,
@@ -37,11 +40,12 @@ import {
 import { useSettingsStore } from "src/stores/settings";
 import { getEncodedToken } from "@cashu/cashu-ts";
 import { useP2PKStore } from "src/stores/p2pk";
-import { usePriceStore } from "src/stores/price";
+import { sanitizeExchangeRates, usePriceStore } from "src/stores/price";
 import { normalizeNpubCashBaseHost } from "src/stores/npubcash";
 import { usePRStore } from "src/stores/payment-request";
 import { splitAmount as utilSplitAmount } from "src/js/utils";
 import {
+  fetchAddressTxMetadata,
   fetchTxMetadata,
   isValidTxid,
   onchainAddressExplorerUrl,
@@ -1121,6 +1125,241 @@ describe("Security hardening regressions", () => {
           { id: "00aa", secret: "s3", C: "02aa", amount: 0 },
         ]).map((p) => p.secret)
       ).toEqual(["s1"]);
+    });
+
+    it("blocks trailing-dot localhost, unspecified/IPv4-compat IPv6, NAT64, and reserved IPv4 in isPrivateOrLocalHost", () => {
+      expect(isPrivateOrLocalHost("localhost.")).toBe(true);
+      expect(isPrivateOrLocalHost("sub.localhost.")).toBe(true);
+      expect(isPrivateOrLocalHost("router.local.")).toBe(true);
+      expect(isPrivateOrLocalHost("admin.internal.")).toBe(true);
+      expect(isPrivateOrLocalHost("[::]")).toBe(true);
+      expect(isPrivateOrLocalHost("::")).toBe(true);
+      expect(isPrivateOrLocalHost("[::7f00:1]")).toBe(true);
+      expect(isPrivateOrLocalHost("[64:ff9b::1]")).toBe(true);
+      expect(isPrivateOrLocalHost("198.18.0.1")).toBe(true);
+      expect(isPrivateOrLocalHost("224.0.0.1")).toBe(true);
+      expect(isPrivateOrLocalHost("255.255.255.255")).toBe(true);
+      expect(isPrivateOrLocalHost("mint.example.com")).toBe(false);
+
+      expect(() =>
+        assertSafeHttpsUrl("https://localhost./api", {
+          disallowPrivateHosts: true,
+        })
+      ).toThrow();
+      expect(() =>
+        assertSafeHttpsUrl("https://[::]:8443/api", {
+          disallowPrivateHosts: true,
+        })
+      ).toThrow();
+      expect(() => assertValidHttpsOriginHost("localhost.")).toThrow();
+      expect(() => assertValidHttpsOriginHost("127.0.0.1")).toThrow();
+    });
+
+    it("validates Lightning Address hostnames in lightningAddressToLnurl and caps legacy QR size", () => {
+      expect(lightningAddressToLnurl("alice@npub.cash")).toMatch(/^LNURL1/);
+      expect(lightningAddressToLnurl("alice@localhost")).toBe("");
+      expect(lightningAddressToLnurl("alice@localhost.")).toBe("");
+      expect(lightningAddressToLnurl("alice@127.0.0.1:8080")).toBe("");
+      expect(lightningAddressToLnurl("alice@evil.com/path?x=1")).toBe("");
+      expect(lightningAddressToLnurl("bad/user@npub.cash")).toBe("");
+
+      const hugeQr = "000201" + "a".repeat(5000) + "za.co.ecentric";
+      expect(translateLegacyQRToLightningAddress(hugeQr)).toBeNull();
+    });
+
+    it("rejects unsafe NUT-18 POST targets inside getPaymentRequestTransport before swapping proofs", () => {
+      const prStore = usePRStore();
+      expect(() =>
+        prStore.getPaymentRequestTransport({
+          transport: [
+            { type: "post" as any, target: "http://evil.example/pay" },
+          ],
+        } as any)
+      ).toThrow(/Unsafe or invalid/i);
+      expect(() =>
+        prStore.getPaymentRequestTransport({
+          transport: [
+            { type: "post" as any, target: "https://localhost./pay" },
+          ],
+        } as any)
+      ).toThrow(/Unsafe or invalid/i);
+      expect(
+        prStore.getPaymentRequestTransport({
+          transport: [
+            { type: "post" as any, target: "https://merchant.example/pay" },
+          ],
+        } as any).target
+      ).toBe("https://merchant.example/pay");
+    });
+
+    it("sanitizes exchange rates and does not silently fall back to USD for missing currencies", () => {
+      const clean = sanitizeExchangeRates({
+        USD: "100000.5",
+        EUR: "92000",
+        BAD: "-5",
+        ZERO: "0",
+        NAN: "abc",
+        __proto__: "99999",
+        "invalid key": "100",
+      });
+      expect(clean).toEqual({ USD: 100000.5, EUR: 92000 });
+
+      const settingsStore = useSettingsStore();
+      const priceStore = usePriceStore();
+      settingsStore.bitcoinPriceCurrency = "JPY";
+      priceStore.bitcoinPrices = { USD: 100000 };
+      priceStore.updateBitcoinPriceForCurrentCurrency();
+      expect(priceStore.bitcoinPrice).toBe(0);
+      expect(priceStore.currentCurrencyPrice).toBe(0);
+    });
+
+    it("fails closed for multi-confirmation on-chain deposits when block tip height lookup fails", async () => {
+      const address = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+      const txid = "a".repeat(64);
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (input) => {
+          const url = String(input);
+          if (url.endsWith("/txs")) {
+            return new Response(
+              JSON.stringify([
+                {
+                  txid,
+                  status: { confirmed: true, block_height: 850000 },
+                  vout: [{ scriptpubkey_address: address, value: 50000 }],
+                },
+              ]),
+              { status: 200 }
+            );
+          }
+          return new Response("error", { status: 503 });
+        });
+      try {
+        const meta = await fetchAddressTxMetadata(address, 3);
+        expect(meta).not.toBeNull();
+        expect(meta?.confirmations).toBe(0);
+        expect(meta?.confirmed).toBe(false);
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+
+    it("sets skipAutoPreview when decoding scanned mint URLs and sanitizes restored mint icon_url", async () => {
+      const walletStore = useWalletStore();
+      const mintsStore = useMintsStore();
+      await walletStore.decodeRequest("https://mint.example/path/");
+      expect(mintsStore.addMintData).toEqual({
+        url: "https://mint.example/path",
+        nickname: "",
+        skipAutoPreview: true,
+      });
+
+      const storageStore = useStorageStore();
+      const reloadSpy = vi.fn();
+      const originalLocation = window.location;
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: { ...originalLocation, reload: reloadSpy },
+      });
+      try {
+        await storageStore.restoreFromBackup({
+          "cashu.mints": JSON.stringify([
+            {
+              url: "https://mint.example",
+              keys: [],
+              keysets: [],
+              info: {
+                name: "Test Mint",
+                icon_url: "http://127.0.0.1/evil.svg",
+              },
+            },
+          ]),
+        });
+        const restoredMints = JSON.parse(
+          localStorage.getItem("cashu.mints") || "[]"
+        );
+        expect(restoredMints[0].info.icon_url).toBeUndefined();
+      } finally {
+        Object.defineProperty(window, "location", {
+          configurable: true,
+          value: originalLocation,
+        });
+      }
+    });
+
+    it("persists encrypted vault envelope to IndexedDB and scrubs IndexedDB on pagehide", async () => {
+      localStorage.setItem(
+        "cashu.mnemonic",
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+      );
+      await cashuDb.proofs.put({
+        id: "00aa",
+        amount: 32,
+        secret: "bearer-pagehide-secret",
+        C: "02aa",
+        reserved: false,
+      } as any);
+
+      const vault = useVaultStore();
+      await vault.enableVault("strong-pagehide-passphrase");
+
+      const dexieVaultRow = await cashuDb.vault.get("primary");
+      expect(dexieVaultRow?.envelope?.format).toBe("cashu-encrypted-vault");
+
+      window.dispatchEvent(new Event("pagehide"));
+      await new Promise((r) => setTimeout(r, 25));
+
+      expect(await cashuDb.proofs.count()).toBe(0);
+      expect(localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY)).toBe("true");
+
+      // Simulate unlocking from IndexedDB envelope even if localStorage envelope was removed
+      localStorage.removeItem(VAULT_ENVELOPE_KEY);
+      await vault.unlockVault("strong-pagehide-passphrase");
+      const restored = await cashuDb.proofs.toArray();
+      expect(restored.map((p) => p.secret)).toContain("bearer-pagehide-secret");
+
+      await vault.disableVault("strong-pagehide-passphrase");
+    });
+
+    it("rejects mismatched BOLT12 and on-chain melt quote amounts", async () => {
+      const walletStore = useWalletStore();
+      const mintsStore = useMintsStore();
+      mintsStore.activeUnit = "sat";
+
+      // BOLT12 amount mismatch
+      walletStore.payInvoiceData.invoice = {
+        bolt12: "lno1test",
+        msat: 0,
+      } as any;
+      walletStore.payInvoiceData.input.amount = 1000;
+      vi.spyOn(walletStore, "activeWallet").mockResolvedValue({
+        createMeltQuoteBolt12: vi.fn(async () => ({
+          quote: "q-b12",
+          amount: 5000,
+          fee_reserve: 10,
+        })),
+      } as any);
+      await expect(walletStore.meltQuoteInvoiceDataBolt12()).rejects.toThrow(
+        /does not match/i
+      );
+
+      // On-chain amount mismatch
+      walletStore.payInvoiceData.invoice = {
+        onchain: "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
+      } as any;
+      walletStore.payInvoiceData.input.amount = 2000;
+      vi.spyOn(walletStore, "activeWallet").mockResolvedValue({
+        createMeltQuoteOnchain: vi.fn(async () => ({
+          quote: "q-onchain",
+          amount: 9999,
+          fee_options: [
+            { fee_index: 0, fee_reserve: 500, estimated_blocks: 3 },
+          ],
+        })),
+      } as any);
+      await expect(walletStore.meltQuoteInvoiceDataOnchain()).rejects.toThrow(
+        /does not match/i
+      );
     });
   });
 });

@@ -125,7 +125,7 @@
                         outlined
                         clearable
                         :color="sendData.p2pkPubkey && !isLocked ? 'red' : ''"
-                        @keyup.enter="lockTokens"
+                        @keyup.enter="sendTokens"
                       />
                     </div>
                     <div class="col-4 q-pl-sm" v-if="!sendData.p2pkPubkey">
@@ -663,9 +663,25 @@ export default defineComponent({
       return serialized;
     },
     lockTokens: async function (mutexPriority: MutexPriority = "normal") {
-      if (!this.sendData.amount) {
+      if (this.sendData.amount == null || this.sendData.amount <= 0) {
         throw new Error("Amount is required");
       }
+      if (this.insufficientFunds) {
+        throw new Error("Insufficient balance");
+      }
+      this.sendData.p2pkPubkey = this.maybeConvertNpub(
+        this.sendData.p2pkPubkey
+      );
+      if (
+        !this.sendData.p2pkPubkey ||
+        !this.isValidPubkey(this.sendData.p2pkPubkey)
+      ) {
+        throw new Error("Invalid P2PK public key");
+      }
+      const resolvedPriority: MutexPriority =
+        mutexPriority === "foreground" || mutexPriority === "background"
+          ? mutexPriority
+          : "normal";
       const sendAmount = Math.floor(
         this.sendData.amount * this.activeUnitCurrencyMultiplyer
       );
@@ -681,7 +697,7 @@ export default defineComponent({
           mintWallet,
           sendAmount,
           this.sendData.p2pkPubkey,
-          mutexPriority
+          resolvedPriority
         );
         const tokensBase64 = this.serializeProofs(sendProofs);
         const historyToken = {

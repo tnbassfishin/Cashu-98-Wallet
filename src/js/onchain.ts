@@ -149,9 +149,14 @@ export function onchainAddressExplorerUrl(address: string): string | null {
 async function fetchTipHeight(apiBase: string): Promise<number> {
   const response = await fetch(`${apiBase}/blocks/tip/height`, {
     cache: "no-store",
+    redirect: "error",
   });
   if (!response.ok) throw new Error("could not fetch block height");
-  return Number(await response.text());
+  const height = Number((await response.text()).trim());
+  if (!Number.isSafeInteger(height) || height <= 0) {
+    throw new Error("invalid block height response");
+  }
+  return height;
 }
 
 async function fetchTipHeightSafe(apiBase: string): Promise<number | null> {
@@ -175,7 +180,10 @@ function txConfirmed(
   confirmationThreshold: number
 ): boolean {
   if (!tx?.status?.confirmed) return false;
-  if (confirmations <= 0) return true;
+  if (confirmations <= 0) {
+    // When tip height cannot be verified, only treat as confirmed for 1-conf policies.
+    return confirmationThreshold <= 1;
+  }
   return confirmations >= confirmationThreshold;
 }
 
@@ -190,10 +198,14 @@ export async function fetchAddressTxMetadata(
     `${apiBase}/address/${encodeURIComponent(normalizedAddress)}/txs`,
     {
       cache: "no-store",
+      redirect: "error",
     }
   );
   if (!txResponse.ok) throw new Error("could not fetch address transactions");
   const txs = await txResponse.json();
+  if (!Array.isArray(txs)) {
+    throw new Error("invalid address transactions response");
+  }
   const incoming = txs.find((tx: any) =>
     tx.vout?.some(
       (output: any) => output.scriptpubkey_address === normalizedAddress
@@ -235,10 +247,14 @@ export async function fetchTxMetadata(
     `${apiBase}/tx/${encodeURIComponent(normalizedTxid)}`,
     {
       cache: "no-store",
+      redirect: "error",
     }
   );
   if (!txResponse.ok) throw new Error("could not fetch transaction");
   const tx = await txResponse.json();
+  if (!tx || typeof tx !== "object" || Array.isArray(tx)) {
+    throw new Error("invalid transaction response");
+  }
   const tipHeight = await fetchTipHeightSafe(apiBase);
   const confirmations = txConfirmations(tx, tipHeight);
   return {

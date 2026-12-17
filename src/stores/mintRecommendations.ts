@@ -388,7 +388,20 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
           content,
           created_at: ev.created_at || 0,
         };
-        await (this.db as MintReviewsDB).infos.add(row);
+        const existingInfos = await (this.db as MintReviewsDB).infos
+          .where("url")
+          .equals(u)
+          .toArray();
+        const duplicate = existingInfos.find(
+          (item) => item.pubkey === row.pubkey && item.d === row.d
+        ) as (InfoRow & { id?: number }) | undefined;
+        if (duplicate?.id != null) {
+          if ((row.created_at || 0) >= (duplicate.created_at || 0)) {
+            await (this.db as MintReviewsDB).infos.update(duplicate.id, row);
+          }
+        } else {
+          await (this.db as MintReviewsDB).infos.add(row);
+        }
       } catch {}
     },
     upsertReviewForUrl: async function (url: string, review: MintReview) {
@@ -442,13 +455,19 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
         infos.forEach((i) => i.url && urlSet.add(i.url));
         httpRows.forEach((h) => h.url && urlSet.add(h.url));
 
-        // Group reviews by URL
-        const grouped = new Map<string, ReviewRow[]>();
+        // Group reviews by URL and deduplicate per author (keeping newest review)
+        const groupedByAuthor = new Map<string, Map<string, ReviewRow>>();
         for (const r of reviews) {
-          if (!r.url) continue;
-          const list = grouped.get(r.url) || [];
-          list.push(r);
-          grouped.set(r.url, list);
+          if (!r.url || !r.pubkey) continue;
+          let byAuthor = groupedByAuthor.get(r.url);
+          if (!byAuthor) {
+            byAuthor = new Map<string, ReviewRow>();
+            groupedByAuthor.set(r.url, byAuthor);
+          }
+          const prev = byAuthor.get(r.pubkey);
+          if (!prev || (r.created_at || 0) >= (prev.created_at || 0)) {
+            byAuthor.set(r.pubkey, r);
+          }
         }
 
         const httpByUrl = new Map<string, HttpInfoRow>();
@@ -461,7 +480,7 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
 
         const recs: MintRecommendation[] = [];
         for (const url of urlSet) {
-          const list = grouped.get(url) || [];
+          const list = Array.from(groupedByAuthor.get(url)?.values() || []);
           const ratings = list
             .map((r) => r.rating)
             .filter((n): n is number => typeof n === "number");
@@ -469,12 +488,11 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
             ? ratings.reduce((a, b) => a + b, 0) / ratings.length
             : null;
           const http = httpByUrl.get(url);
+          // Do not persist full HTTP info payloads in localStorage (kept in memory & Dexie)
           recs.push({
             url,
             reviewsCount: list.length,
             averageRating: avg,
-            reviews: [],
-            info: http?.info ?? undefined,
             error: !!http?.error || false,
             lastHttpInfoFetchAt: http?.fetchedAt ?? undefined,
           });
@@ -484,12 +502,25 @@ export const useMintRecommendationsStore = defineStore("mintRecommendations", {
             b.reviewsCount - a.reviewsCount ||
             (b.averageRating || 0) - (a.averageRating || 0)
         );
-        this.recommendations = recs;
+        // Cap persisted recommendations in localStorage to protect wallet storage quota
+        this.recommendations = recs.slice(0, 200);
       } catch {}
     },
     persistReviewRow: async function (url: string, review: MintReview) {
       try {
         await this.ensureDbInitialized();
+        const existingForUrl = await (this.db as MintReviewsDB).reviews
+          .where("url")
+          .equals(url)
+          .toArray();
+        const oldIds = existingForUrl
+          .filter(
+            (r) => r.pubkey === review.pubkey && r.eventId !== review.eventId
+          )
+          .map((r) => r.eventId);
+        if (oldIds.length) {
+          await (this.db as MintReviewsDB).reviews.bulkDelete(oldIds);
+        }
         const row: ReviewRow = {
           eventId: review.eventId,
           url,

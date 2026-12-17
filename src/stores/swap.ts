@@ -214,20 +214,66 @@ export const useSwapStore = defineStore("swap", {
           meltAmount,
           toWallet
         );
+        if (!mintQuote?.request || typeof mintQuote.request !== "string") {
+          throw new Error("Destination mint did not return a BOLT11 invoice");
+        }
+        const decodedMintInvoice: any = bolt11Decoder.decode(mintQuote.request);
+        const amountSection = decodedMintInvoice?.sections?.find(
+          (s: any) => s.name === "amount"
+        );
+        const invoiceMsat = amountSection
+          ? parseInt(amountSection.value, 10)
+          : NaN;
+        if (toWallet.unit === "sat" || toWallet.unit === "msat") {
+          if (!Number.isSafeInteger(invoiceMsat) || invoiceMsat <= 0) {
+            throw new Error(
+              "Destination mint returned an amountless or invalid BOLT11 invoice"
+            );
+          }
+          const expectedUnitAmount =
+            toWallet.unit === "msat"
+              ? invoiceMsat
+              : Math.ceil(invoiceMsat / 1000);
+          if (expectedUnitAmount !== meltAmount) {
+            throw new Error(
+              "Destination mint invoice amount does not match requested swap amount"
+            );
+          }
+        }
         useTransactionWorkerStore().addInvoiceToChecker(mintQuote.quote, true);
         const meltQuote = await walletStore.meltQuote(
           fromWallet,
           mintQuote.request
         );
-        const maxRequired =
-          meltQuote.amount + meltQuote.fee_reserve + inputFees;
         if (
+          !meltQuote ||
+          typeof meltQuote.quote !== "string" ||
+          !meltQuote.quote.trim() ||
           !Number.isFinite(meltQuote.amount) ||
           meltQuote.amount <= 0 ||
           !Number.isFinite(meltQuote.fee_reserve) ||
-          meltQuote.fee_reserve < 0 ||
-          maxRequired > tokenAmount
+          meltQuote.fee_reserve < 0
         ) {
+          throw new Error("Source mint returned an invalid melt quote");
+        }
+        if (
+          (fromWallet.unit === "sat" || fromWallet.unit === "msat") &&
+          meltQuote.amount !== meltAmount
+        ) {
+          throw new Error(
+            "Source mint melt quote amount does not match requested swap amount"
+          );
+        }
+        const maxAllowedFeeReserve = Math.max(
+          MIN_SWAP_FEE_RESERVE_FLOOR,
+          Math.ceil(meltQuote.amount * MAX_SWAP_FEE_RESERVE_RATIO)
+        );
+        if (meltQuote.fee_reserve > maxAllowedFeeReserve) {
+          throw new Error("Swap fee reserve exceeds safety limit");
+        }
+        const maxRequired =
+          meltQuote.amount + meltQuote.fee_reserve + inputFees;
+        if (maxRequired > tokenAmount) {
           throw new Error("Melt quote exceeds available token amount");
         }
         await walletStore.melt(proofs, meltQuote, fromWallet);

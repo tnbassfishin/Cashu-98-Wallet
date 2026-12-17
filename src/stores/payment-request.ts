@@ -402,15 +402,34 @@ export const usePRStore = defineStore("payment-request", {
     getPaymentRequestTransport(
       request: PaymentRequestData
     ): PaymentRequestTransport {
-      const transport = request.transport?.find(
-        (transport) =>
-          transport.type === PaymentRequestTransportType.NOSTR ||
-          transport.type === PaymentRequestTransportType.POST
-      );
-      if (!transport) {
-        throw new Error("Unsupported payment request transport.");
+      const transports = request.transport ?? [];
+      let sawSupported = false;
+      for (const transport of transports) {
+        if (transport.type === PaymentRequestTransportType.NOSTR) {
+          sawSupported = true;
+          const targetPubkey = nostrTargetPubkey(transport.target);
+          if (targetPubkey && /^[0-9a-f]{64}$/i.test(targetPubkey)) {
+            return transport;
+          }
+          continue;
+        }
+        if (transport.type === PaymentRequestTransportType.POST) {
+          sawSupported = true;
+          try {
+            assertSafeHttpsUrl(transport.target, {
+              allowOnionHttp: true,
+              disallowPrivateHosts: true,
+            });
+            return transport;
+          } catch {
+            continue;
+          }
+        }
       }
-      return transport;
+      if (sawSupported) {
+        throw new Error("Unsafe or invalid payment request transport target.");
+      }
+      throw new Error("Unsupported payment request transport.");
     },
     async parseAndPayPaymentRequest(
       request: PaymentRequestData,

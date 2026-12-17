@@ -22,6 +22,7 @@ export class CashuDexie extends Dexie {
   mintQuotes!: Table<any>;
   meltQuotes!: Table<any>;
   ecashHistory!: Table<any>;
+  vault!: Table<{ id: string; envelope: any }>;
 
   constructor(databaseName = "db") {
     super(databaseName);
@@ -74,6 +75,16 @@ export class CashuDexie extends Dexie {
             Object.assign(quote, normalizeCashuQuoteAmounts(quote));
           });
       });
+    this.version(5).stores({
+      proofs: "secret, id, C, amount, reserved, quote",
+      paymentHistory:
+        "id, direction, quote, parentQuote, method, status, mint, unit, date, paidDate, [direction+quote], [direction+status], [method+status]",
+      mintQuotes: "quote, method, request, unit, state, expiry, pubkey",
+      meltQuotes: "quote, method, request, unit, state, expiry",
+      ecashHistory:
+        "id, status, token, mint, unit, date, paidDate, paymentRequestId, [status+date], [mint+unit]",
+      vault: "id",
+    });
   }
 }
 
@@ -157,6 +168,7 @@ export const useDexieStore = defineStore("dexie", {
         cashuDb.mintQuotes.clear(),
         cashuDb.meltQuotes.clear(),
         cashuDb.ecashHistory.clear(),
+        cashuDb.vault.clear(),
       ]);
     },
   },

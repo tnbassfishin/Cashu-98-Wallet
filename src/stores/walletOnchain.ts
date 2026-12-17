@@ -282,6 +282,33 @@ export async function meltQuoteInvoiceDataOnchain(this: any) {
     const data = await mintWallet.createMeltQuoteOnchain(address, amount);
     mintStore.assertMintError(data);
     const quote = normalizeMeltQuote(data);
+    if (
+      !quote ||
+      typeof quote.quote !== "string" ||
+      !quote.quote.trim() ||
+      !Number.isFinite(quote.amount) ||
+      quote.amount <= 0 ||
+      !Number.isFinite(quote.fee_reserve) ||
+      quote.fee_reserve < 0
+    ) {
+      throw new Error("Mint returned an invalid on-chain melt quote.");
+    }
+    if (quote.amount !== amount) {
+      throw new Error(
+        "Mint on-chain melt quote amount does not match requested amount"
+      );
+    }
+    if (Array.isArray(quote.fee_options)) {
+      for (const option of quote.fee_options) {
+        if (
+          !option ||
+          !Number.isFinite(option.fee_reserve) ||
+          option.fee_reserve < 0
+        ) {
+          throw new Error("Mint returned an invalid on-chain fee option.");
+        }
+      }
+    }
     this.payInvoiceData.meltQuote.response = quote;
     return quote;
   } catch (error: any) {

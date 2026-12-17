@@ -87,7 +87,6 @@ import { cashuAmountOrZero } from "src/js/cashu-amount";
 // @ts-ignore
 import * as bolt11Decoder from "light-bolt11-decoder";
 import { bech32 } from "bech32";
-import axios from "axios";
 import { date } from "quasar";
 
 // bip39 requires Buffer
@@ -1760,12 +1759,26 @@ export const useWalletStore = defineStore("wallet", {
       } else if (p2pkStore.isValidPubkey(req)) {
         this.handleP2PK(req);
       } else if (req.startsWith("http")) {
-        // Scanned/pasted mint URL: open the add-mint confirmation sheet on
-        // the mints tab instead of only filling the input box.
-        const mintStore = useMintsStore();
-        mintStore.addMintData = { url: req, nickname: "" };
-        useUiStore().setTab("mints");
-        mintStore.showAddMintDialog = true;
+        // Scanned/pasted mint URL: validate and open the add-mint confirmation sheet
+        // without triggering an automatic zero-click outbound network probe.
+        try {
+          const validatedMintUrl = assertSafeHttpsUrl(req, {
+            allowLocalHttp: true,
+            allowOnionHttp: true,
+          })
+            .toString()
+            .replace(/\/+$/, "");
+          const mintStore = useMintsStore();
+          mintStore.addMintData = {
+            url: validatedMintUrl,
+            nickname: "",
+            skipAutoPreview: true,
+          };
+          useUiStore().setTab("mints");
+          mintStore.showAddMintDialog = true;
+        } catch {
+          notifyError("Invalid or insecure mint URL");
+        }
       } else if (
         req.toLowerCase().startsWith("creqa") ||
         req.toLowerCase().startsWith("creqb")
@@ -1806,8 +1819,14 @@ export const useWalletStore = defineStore("wallet", {
             )}`,
             { disallowPrivateHosts: true }
           );
-          const resp = await axios.get(hostUrl.toString());
-          data = resp.data;
+          const resp = await fetch(hostUrl.toString(), {
+            headers: { Accept: "application/json" },
+            redirect: "error",
+          });
+          if (!resp.ok) {
+            throw new Error(`LNURL server error: ${resp.status}`);
+          }
+          data = await resp.json();
         } else if (address.toLowerCase().slice(0, 6) === "lnurl1") {
           const decoded = bech32.decode(address, 20000);
           const words = bech32.fromWords(decoded.words);
@@ -1818,8 +1837,14 @@ export const useWalletStore = defineStore("wallet", {
             disallowPrivateHosts: true,
           });
 
-          const resp = await axios.get(hostUrl.toString());
-          data = resp.data;
+          const resp = await fetch(hostUrl.toString(), {
+            headers: { Accept: "application/json" },
+            redirect: "error",
+          });
+          if (!resp.ok) {
+            throw new Error(`LNURL server error: ${resp.status}`);
+          }
+          data = await resp.json();
         }
       } catch (error: any) {
         notifyError(
@@ -1979,7 +2004,23 @@ export const useWalletStore = defineStore("wallet", {
       }
       callbackUrl.searchParams.set("amount", String(expectedAmountMsat));
 
-      const { data } = await axios.get(callbackUrl.toString());
+      let data: any;
+      try {
+        const resp = await fetch(callbackUrl.toString(), {
+          headers: { Accept: "application/json" },
+          redirect: "error",
+        });
+        if (!resp.ok) {
+          throw new Error(`LNURL callback error: ${resp.status}`);
+        }
+        data = await resp.json();
+      } catch (error: any) {
+        notifyError(
+          error?.message || this.t("wallet.notifications.invalid_lnurl"),
+          this.t("wallet.notifications.lnurl_error")
+        );
+        return;
+      }
       // check http error
       if (data.status == "ERROR") {
         notifyError(data.reason, this.t("wallet.notifications.lnurl_error"));

@@ -370,6 +370,15 @@ export default defineComponent({
       }
     },
     exportActiveProofs: async function () {
+      if (
+        typeof window !== "undefined" &&
+        typeof window.confirm === "function" &&
+        !window.confirm(
+          "Copy all spendable bearer ecash proofs for the active mint to your clipboard? Anyone with this token can spend those funds."
+        )
+      ) {
+        return;
+      }
       // export active proofs
       const token = await this.serializeProofs(this.activeProofs);
       this.copyText(token);
@@ -393,7 +402,10 @@ export default defineComponent({
         await useMintRecommendationsStore().clearAllDatabases();
       } catch {}
       localStorage.clear();
-      window.location.href = "/";
+      try {
+        sessionStorage.clear();
+      } catch {}
+      window.location.href = import.meta.env.BASE_URL || "./";
     },
     browseBackupFile: function () {
       this.$refs.fileUpload.click();
@@ -405,12 +417,20 @@ export default defineComponent({
       }
     },
     readBackupFile: function (file) {
+      const MAX_BACKUP_FILE_BYTES = 25 * 1024 * 1024; // 25 MiB
+      if (typeof file?.size === "number" && file.size > MAX_BACKUP_FILE_BYTES) {
+        this.notifyError("Backup file exceeds maximum allowed size (25 MB)");
+        return;
+      }
       const reader = new FileReader();
-      reader.onload = (f) => {
+      reader.onload = async (f) => {
         try {
-          const content = f.target.result;
+          const content = f.target?.result;
+          if (typeof content !== "string") {
+            throw new Error("Invalid backup file contents");
+          }
           const backup = JSON.parse(content);
-          this.restoreFromBackup(backup);
+          await this.restoreFromBackup(backup);
         } catch (error) {
           console.error("Error reading backup file:", error);
           this.notifyError("Invalid backup file format");

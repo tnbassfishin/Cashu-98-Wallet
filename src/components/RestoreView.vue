@@ -14,6 +14,10 @@
             :label="$t('RestoreView.seed_phrase.inputs.seed_phrase.label')"
             autogrow
             type="textarea"
+            autocomplete="off"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
             :error="mnemonicError !== ''"
             :error-message="mnemonicError"
           >
@@ -250,6 +254,7 @@ import { useRestoreStore } from "src/stores/restore";
 import { useWalletStore } from "src/stores/wallet";
 import { useUiStore } from "src/stores/ui";
 import { notifyError, notifySuccess } from "src/js/notify";
+import { safeHttpsImageUrl } from "src/js/url-validation";
 import NostrMintRestore from "./NostrMintRestore.vue";
 import SettingsSection from "src/pages/settings/SettingsSection.vue";
 import { validateMnemonic as validateBip39Mnemonic } from "@scure/bip39";
@@ -371,15 +376,7 @@ export default defineComponent({
       return new MintClass(mint);
     },
     getMintIconUrl: function (mint) {
-      if (mint.info) {
-        if (mint.info.icon_url) {
-          return mint.info.icon_url;
-        } else {
-          return undefined;
-        }
-      } else {
-        return undefined;
-      }
+      return safeHttpsImageUrl(mint?.info?.icon_url);
     },
     formatCurrency(amount, unit) {
       return useUiStore().formatCurrency(amount, unit);

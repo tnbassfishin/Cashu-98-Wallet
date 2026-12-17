@@ -17,10 +17,13 @@ import { cashuDb } from "./dexie";
 
 export const VAULT_ENABLED_KEY = "cashu.vault.enabled";
 export const VAULT_ENVELOPE_KEY = "cashu.vault.envelope";
+export const VAULT_STORAGE_KEY = "cashu.vault.storage";
+export const VAULT_ENVELOPE_FRESH_KEY = "cashu.vault.envelopeFresh";
 export const VAULT_DEXIE_SCRUBBED_KEY = "cashu.vault.dexieScrubbed";
 
 const VAULT_FORMAT = "cashu-encrypted-vault";
 const VAULT_VERSION = 2;
+const MAX_LOCALSTORAGE_ENVELOPE_CHARS = 2_000_000;
 const VAULT_PBKDF2_ITERATIONS = 600_000;
 const MIN_VAULT_PBKDF2_ITERATIONS = 100_000;
 const MAX_VAULT_PBKDF2_ITERATIONS = 5_000_000;
@@ -421,6 +424,75 @@ function scrubPlaintextSecretsFromStorage(): void {
   }
 }
 
+async function persistVaultEnvelope(envelope: VaultEnvelope): Promise<void> {
+  const serialized = JSON.stringify(envelope);
+  let storedInDexie = false;
+  try {
+    await cashuDb.vault.put({ id: "primary", envelope });
+    storedInDexie = true;
+  } catch {
+    // IndexedDB unavailable in minimal test environments
+  }
+
+  if (typeof localStorage !== "undefined") {
+    let storedInLocalStorage = false;
+    if (serialized.length <= MAX_LOCALSTORAGE_ENVELOPE_CHARS) {
+      try {
+        localStorage.setItem(VAULT_ENVELOPE_KEY, serialized);
+        localStorage.removeItem(VAULT_STORAGE_KEY);
+        storedInLocalStorage = true;
+      } catch {
+        localStorage.removeItem(VAULT_ENVELOPE_KEY);
+      }
+    } else {
+      localStorage.removeItem(VAULT_ENVELOPE_KEY);
+    }
+
+    if (!storedInLocalStorage) {
+      if (!storedInDexie) {
+        throw new Error("Could not persist encrypted vault envelope");
+      }
+      localStorage.setItem(VAULT_STORAGE_KEY, "dexie");
+    }
+    localStorage.setItem(VAULT_ENVELOPE_FRESH_KEY, "true");
+  }
+}
+
+async function loadRawVaultEnvelope(): Promise<string | null> {
+  if (
+    typeof localStorage !== "undefined" &&
+    localStorage.getItem(VAULT_STORAGE_KEY) !== "dexie"
+  ) {
+    const lsRaw = localStorage.getItem(VAULT_ENVELOPE_KEY);
+    if (lsRaw) return lsRaw;
+  }
+  try {
+    const row = await cashuDb.vault.get("primary");
+    if (row?.envelope) {
+      return JSON.stringify(row.envelope);
+    }
+  } catch {
+    // IndexedDB unavailable
+  }
+  if (typeof localStorage !== "undefined") {
+    return localStorage.getItem(VAULT_ENVELOPE_KEY);
+  }
+  return null;
+}
+
+async function clearPersistedVaultEnvelopes(): Promise<void> {
+  try {
+    await cashuDb.vault.delete("primary");
+  } catch {}
+  if (typeof localStorage !== "undefined") {
+    localStorage.removeItem(VAULT_ENVELOPE_KEY);
+    localStorage.removeItem(VAULT_STORAGE_KEY);
+    localStorage.removeItem(VAULT_ENVELOPE_FRESH_KEY);
+    localStorage.removeItem(VAULT_ENABLED_KEY);
+    localStorage.removeItem(VAULT_DEXIE_SCRUBBED_KEY);
+  }
+}
+
 function clearInMemorySecrets(): void {
   suppressReactiveSync = true;
   try {
@@ -553,9 +625,17 @@ export const useVaultStore = defineStore("vault", {
     const hasVault =
       typeof localStorage !== "undefined" &&
       localStorage.getItem(VAULT_ENABLED_KEY) === "true" &&
-      Boolean(localStorage.getItem(VAULT_ENVELOPE_KEY));
+      (Boolean(localStorage.getItem(VAULT_ENVELOPE_KEY)) ||
+        localStorage.getItem(VAULT_STORAGE_KEY) === "dexie");
     if (hasVault && !cachedVaultKey) {
       scrubPlaintextSecretsFromStorage();
+      if (
+        localStorage.getItem(VAULT_ENVELOPE_FRESH_KEY) === "true" &&
+        localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY) !== "true"
+      ) {
+        localStorage.setItem(VAULT_DEXIE_SCRUBBED_KEY, "true");
+        void scrubDexieSecrets();
+      }
     }
     return {
       enabled: hasVault,
@@ -600,17 +680,38 @@ export const useVaultStore = defineStore("vault", {
       // Keep the encrypted envelope fresh when backgrounded and scrub plaintext
       // secrets from localStorage before tab unload so nothing sensitive rests unencrypted.
       document.addEventListener("visibilitychange", () => {
-        if (
-          document.visibilityState === "hidden" &&
-          this.enabled &&
-          !this.locked
-        ) {
-          void this.syncVault();
-        }
+        try {
+          const store = useVaultStore();
+          if (
+            document.visibilityState === "hidden" &&
+            store.enabled &&
+            !store.locked
+          ) {
+            void store.syncVault();
+          }
+        } catch {}
       });
       window.addEventListener("pagehide", () => {
-        if (this.enabled) {
+        const isVaultEnabled =
+          (typeof localStorage !== "undefined" &&
+            localStorage.getItem(VAULT_ENABLED_KEY) === "true") ||
+          (() => {
+            try {
+              return useVaultStore().enabled;
+            } catch {
+              return false;
+            }
+          })();
+        if (isVaultEnabled) {
           scrubPlaintextSecretsFromStorage();
+          if (
+            typeof localStorage !== "undefined" &&
+            localStorage.getItem(VAULT_ENVELOPE_FRESH_KEY) === "true" &&
+            localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY) !== "true"
+          ) {
+            localStorage.setItem(VAULT_DEXIE_SCRUBBED_KEY, "true");
+            void scrubDexieSecrets();
+          }
         }
       });
     },
@@ -637,7 +738,7 @@ export const useVaultStore = defineStore("vault", {
         { localStorageSecrets, dexieSecrets }
       );
 
-      localStorage.setItem(VAULT_ENVELOPE_KEY, JSON.stringify(envelope));
+      await persistVaultEnvelope(envelope);
       localStorage.setItem(VAULT_ENABLED_KEY, "true");
       cachedVaultKey = key;
       cachedVaultSalt = saltB64;
@@ -681,7 +782,7 @@ export const useVaultStore = defineStore("vault", {
         ) {
           return;
         }
-        localStorage.setItem(VAULT_ENVELOPE_KEY, JSON.stringify(envelope));
+        await persistVaultEnvelope(envelope);
         await Promise.resolve();
         if (this.enabled && !this.locked && cachedVaultKey === key) {
           scrubPlaintextSecretsFromStorage();
@@ -710,7 +811,7 @@ export const useVaultStore = defineStore("vault", {
     },
 
     async unlockVault(passphrase: string): Promise<void> {
-      const rawEnvelope = localStorage.getItem(VAULT_ENVELOPE_KEY);
+      const rawEnvelope = await loadRawVaultEnvelope();
       if (!rawEnvelope) {
         throw new Error("Encrypted vault data not found");
       }
@@ -741,7 +842,7 @@ export const useVaultStore = defineStore("vault", {
 
     async disableVault(passphrase: string): Promise<void> {
       if (!this.enabled) return;
-      const rawEnvelope = localStorage.getItem(VAULT_ENVELOPE_KEY);
+      const rawEnvelope = await loadRawVaultEnvelope();
       if (!rawEnvelope) {
         throw new Error("Encrypted vault data not found");
       }
@@ -758,9 +859,7 @@ export const useVaultStore = defineStore("vault", {
 
       cachedVaultKey = null;
       cachedVaultSalt = null;
-      localStorage.removeItem(VAULT_ENVELOPE_KEY);
-      localStorage.removeItem(VAULT_ENABLED_KEY);
-      localStorage.removeItem(VAULT_DEXIE_SCRUBBED_KEY);
+      await clearPersistedVaultEnvelopes();
       this.enabled = false;
       this.locked = false;
 
@@ -773,11 +872,7 @@ export const useVaultStore = defineStore("vault", {
     resetVaultStateForRestore(): void {
       cachedVaultKey = null;
       cachedVaultSalt = null;
-      if (typeof localStorage !== "undefined") {
-        localStorage.removeItem(VAULT_ENVELOPE_KEY);
-        localStorage.removeItem(VAULT_ENABLED_KEY);
-        localStorage.removeItem(VAULT_DEXIE_SCRUBBED_KEY);
-      }
+      void clearPersistedVaultEnvelopes();
       this.enabled = false;
       this.locked = false;
     },

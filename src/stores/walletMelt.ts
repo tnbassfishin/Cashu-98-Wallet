@@ -190,7 +190,9 @@ export async function meltGeneric(
   if (!releaseMutex) {
     this.payInvoiceData.paying = true;
   }
+  let holdsMutex = false;
   await uIStore.lockMutex(mutexPriority);
+  holdsMutex = true;
   try {
     await this.addOutgoingPendingInvoiceToHistory(
       quote,
@@ -202,6 +204,7 @@ export async function meltGeneric(
 
     if (releaseMutex) {
       uIStore.unlockMutex();
+      holdsMutex = false;
     }
     let data;
     let paidMeltQuote: AppMeltQuote | null = null;
@@ -234,6 +237,7 @@ export async function meltGeneric(
     } finally {
       if (releaseMutex) {
         await uIStore.lockMutex(mutexPriority);
+        holdsMutex = true;
       }
     }
 
@@ -301,7 +305,10 @@ export async function meltGeneric(
     if (!releaseMutex) {
       this.payInvoiceData.paying = false;
     }
-    uIStore.unlockMutex();
+    if (holdsMutex) {
+      uIStore.unlockMutex();
+      holdsMutex = false;
+    }
   }
 }
 

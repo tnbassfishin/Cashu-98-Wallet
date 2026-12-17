@@ -125,6 +125,7 @@ import { useMintsStore, MintClass } from "src/stores/mints";
 import { useNostrStore } from "src/stores/nostr";
 import { useUiStore } from "src/stores/ui";
 import { notifyError, notifySuccess } from "src/js/notify";
+import { safeHttpsImageUrl } from "src/js/url-validation";
 import AddMintDialog from "src/components/AddMintDialog.vue";
 import NostrMintRestore from "src/components/NostrMintRestore.vue";
 import { useNostrMintBackupStore } from "src/stores/nostrMintBackup";
@@ -173,7 +174,7 @@ export default {
     const formatCurrency = (amount: number, unit: string) =>
       ui.formatCurrency(amount, unit);
     const getMintIconUrlExisting = (mint: any) =>
-      mint?.info?.icon_url || undefined;
+      safeHttpsImageUrl(mint?.info?.icon_url);
 
     const markDone = () => {
       welcome.mintSetupCompleted = true;

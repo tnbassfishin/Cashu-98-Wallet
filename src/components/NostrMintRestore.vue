@@ -235,6 +235,7 @@ import { mapState, mapActions } from "pinia";
 import { useNostrMintBackupStore } from "src/stores/nostrMintBackup";
 import { useMintsStore, MintClass } from "src/stores/mints";
 import { getShortUrl } from "src/js/wallet-helpers";
+import { assertSafeHttpsUrl, safeHttpsImageUrl } from "src/js/url-validation";
 import { notifyError } from "src/js/notify";
 import { date } from "quasar";
 
@@ -292,15 +293,13 @@ export default defineComponent({
     },
   },
   watch: {
-    // Watch for changes in discovered mints and fetch their info
+    // Only auto-add discovered mints in explicit onboarding restore mode after
+    // validating URLs; never fire unsolicited background info probes for every
+    // discovered URL before user action.
     discoveredMints: {
       handler(newMints) {
-        if (newMints && newMints.length > 0) {
-          this.fetchMintInfoForDiscoveredMints();
-          // In autoAdd mode, add newly discovered mints immediately
-          if (this.autoAdd) {
-            this.autoAddNewDiscoveredMints(newMints);
-          }
+        if (this.autoAdd && newMints && newMints.length > 0) {
+          this.autoAddNewDiscoveredMints(newMints);
         }
       },
       immediate: true,
@@ -363,7 +362,14 @@ export default defineComponent({
       try {
         const mintsStore = useMintsStore();
         for (const m of mints) {
-          const url = m.url;
+          let url: string;
+          try {
+            url = assertSafeHttpsUrl(m.url, { disallowPrivateHosts: true })
+              .toString()
+              .replace(/\/+$/, "");
+          } catch {
+            continue;
+          }
           if (!this.mintExists(url)) {
             try {
               await mintsStore.addMint({ url }, false);
@@ -421,16 +427,23 @@ export default defineComponent({
     // Fetch mint information using cashu-ts
     async fetchMintInfo(mintUrl) {
       try {
+        const safeUrl = assertSafeHttpsUrl(mintUrl, {
+          disallowPrivateHosts: true,
+        })
+          .toString()
+          .replace(/\/+$/, "");
         // Create a temporary mint object for the MintClass
         const tempMint = {
-          url: mintUrl,
+          url: safeUrl,
           keys: [],
           keysets: [],
         };
 
         const mintClass = new MintClass(tempMint);
-        const mintInfo = await mintClass.api.getInfo();
-        return mintInfo;
+        const rawInfo = await mintClass.api.getInfo();
+        return rawInfo
+          ? { ...rawInfo, icon_url: safeHttpsImageUrl(rawInfo.icon_url) }
+          : rawInfo;
       } catch (error) {
         console.error(`Error fetching mint info for ${mintUrl}:`, error);
         throw error;
@@ -445,10 +458,7 @@ export default defineComponent({
     // Get mint icon URL
     getMintIconUrl(mintUrl) {
       const mintInfo = this.getMintInfo(mintUrl);
-      if (mintInfo && mintInfo.icon_url) {
-        return mintInfo.icon_url;
-      }
-      return null;
+      return safeHttpsImageUrl(mintInfo?.icon_url) || null;
     },
 
     // Get mint display name

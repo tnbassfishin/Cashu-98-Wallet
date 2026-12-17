@@ -20,8 +20,8 @@
             <!-- Mint Profile Name Section -->
             <q-avatar size="56px" class="mint-profile-icon q-mb-sm">
               <img
-                v-if="mintData.info?.icon_url"
-                :src="mintData.info.icon_url"
+                v-if="safeMintIconUrl"
+                :src="safeMintIconUrl"
                 alt="Mint Profile"
               />
               <building-icon v-else size="36" />
@@ -332,6 +332,7 @@ import { mapActions, mapState, mapWritableState } from "pinia";
 import VueQrcode from "@chenfengyuan/vue-qrcode";
 import { useMintsStore, MintClass } from "src/stores/mints";
 import { useSettingsStore } from "src/stores/settings";
+import { safeHttpsImageUrl } from "src/js/url-validation";
 import EditMintDialog from "src/components/EditMintDialog.vue";
 import RemoveMintDialog from "src/components/RemoveMintDialog.vue";
 import MintMotdMessage from "src/components/MintMotdMessage.vue";
@@ -412,6 +413,9 @@ export default defineComponent({
       "showEditMintDialog",
       "showRemoveMintDialog",
     ]),
+    safeMintIconUrl(): string | undefined {
+      return safeHttpsImageUrl((this.mintData as any)?.info?.icon_url);
+    },
     filteredNutNames() {
       // Only include nuts 7 and above
       const filteredNuts = {};
@@ -454,14 +458,18 @@ export default defineComponent({
       }
       return text;
     },
-    copyText(text) {
-      navigator.clipboard.writeText(text);
-      this.$q.notify({
-        message: this.$t("global.copy_to_clipboard.success"),
-        color: "positive",
-        position: "top",
-        timeout: 1000,
-      });
+    async copyText(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        this.$q.notify({
+          message: this.$t("global.copy_to_clipboard.success"),
+          color: "positive",
+          position: "top",
+          timeout: 1000,
+        });
+      } catch (error) {
+        console.error("Failed to copy to clipboard:", error);
+      }
     },
     openEditMintDialog() {
       this.mintToEdit = Object.assign({}, this.mintData);

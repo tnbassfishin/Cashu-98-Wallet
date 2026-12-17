@@ -223,7 +223,9 @@ export const useNostrStore = defineStore("nostr", {
       // If the backend sends an auth_url event, validate HTTPS before opening a popup
       signer.on("authUrl", (url) => {
         try {
-          const safeAuthUrl = assertSafeHttpsUrl(url);
+          const safeAuthUrl = assertSafeHttpsUrl(url, {
+            disallowPrivateHosts: true,
+          });
           window.open(
             safeAuthUrl.toString(),
             "auth",

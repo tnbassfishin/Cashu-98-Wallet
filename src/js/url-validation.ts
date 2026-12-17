@@ -11,11 +11,17 @@ const LOCAL_HTTP_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
  * IPv4, unique-local/link-local IPv6, or local-only mDNS/internal domains.
  */
 export function isPrivateOrLocalHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const host = hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
   if (
     !host ||
     host === "localhost" ||
+    host === "::" ||
+    host === "::0" ||
     host === "::1" ||
+    host === "0:0:0:0:0:0:0:0" ||
     host === "0:0:0:0:0:0:0:1" ||
     host === "0.0.0.0" ||
     host.endsWith(".localhost") ||
@@ -28,7 +34,15 @@ export function isPrivateOrLocalHost(hostname: string): boolean {
   // IPv4 literal check
   const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ipv4Match) {
-    const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])];
+    const [a, b, c, d] = [
+      Number(ipv4Match[1]),
+      Number(ipv4Match[2]),
+      Number(ipv4Match[3]),
+      Number(ipv4Match[4]),
+    ];
+    if (a > 255 || b > 255 || c > 255 || d > 255) {
+      return true;
+    }
     if (
       a === 0 ||
       a === 10 ||
@@ -36,22 +50,32 @@ export function isPrivateOrLocalHost(hostname: string): boolean {
       (a === 100 && b >= 64 && b <= 127) ||
       (a === 169 && b === 254) ||
       (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168)
+      (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+      (a === 192 && b === 168) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      (a === 198 && b === 51 && c === 100) ||
+      (a === 203 && b === 0 && c === 113) ||
+      a >= 224
     ) {
       return true;
     }
   }
 
-  // IPv6 unique-local (fc00::/7), link-local (fe80::/10), IPv4-mapped (::ffff:)
+  // IPv6 unique-local (fc00::/7), link-local (fe80::/10), IPv4-mapped (::ffff:),
+  // IPv4-compatible (::x:y / ::a.b.c.d), NAT64 (64:ff9b::), all-zero unspecified
   if (host.includes(":")) {
     if (
+      /^[0:]+$/.test(host) ||
       host.startsWith("fc") ||
       host.startsWith("fd") ||
       host.startsWith("fe8") ||
       host.startsWith("fe9") ||
       host.startsWith("fea") ||
       host.startsWith("feb") ||
-      host.startsWith("::ffff:")
+      host.startsWith("ff") ||
+      host.startsWith("64:ff9b:") ||
+      host.startsWith("::ffff:") ||
+      /^::([0-9a-f]{1,4}:[0-9a-f]{1,4}|\d{1,3}(\.\d{1,3}){3})$/.test(host)
     ) {
       return true;
     }
@@ -150,7 +174,9 @@ export function assertValidHttpsOriginHost(host: string): string {
   if (!trimmed || /[\s/?#@\\]/.test(trimmed)) {
     throw new Error("Invalid hostname");
   }
-  const parsed = assertSafeHttpsUrl(`https://${trimmed}`);
+  const parsed = assertSafeHttpsUrl(`https://${trimmed}`, {
+    disallowPrivateHosts: true,
+  });
   if (parsed.pathname !== "/" || parsed.search || parsed.hash) {
     throw new Error("Invalid hostname");
   }

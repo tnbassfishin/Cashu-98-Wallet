@@ -16,6 +16,10 @@
           outlined
           dense
           autofocus
+          autocomplete="off"
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck="false"
           label="Vault Passphrase"
           :disable="unlocking"
           :error="Boolean(errorMessage)"
