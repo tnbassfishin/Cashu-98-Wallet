@@ -3,6 +3,16 @@ name: Deploy PWA to GitHub Pages
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
+      - "test/**"
+      - "Dockerfile"
+      - "docker-compose.yaml"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/docker.yml"
+      - ".github/workflows/security.yml"
+      - ".github/workflows/wallet-e2e.yml"
   workflow_dispatch:
 
 permissions:
@@ -16,6 +26,7 @@ concurrency:
 
 jobs:
   build:
+    name: Build PWA
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -53,6 +64,7 @@ jobs:
           path: dist/pwa
 
   deploy:
+    name: Deploy to GitHub Pages
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -62,4 +74,4 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+        uses: actions/deploy-pages@368f82528645a54fb793d22962f4752f3646cd9 # v5

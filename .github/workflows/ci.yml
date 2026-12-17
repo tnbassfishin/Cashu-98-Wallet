@@ -2,9 +2,15 @@ name: CI
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
   pull_request:
-    branches: [main, develop]
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
   workflow_dispatch:
 
 permissions:
@@ -15,7 +21,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  lint:
+  quality:
+    name: Lint & Format
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -36,28 +43,11 @@ jobs:
       - name: Run lint
         run: npm run lint
 
-  format:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: 24
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run checkformat
+      - name: Check formatting
         run: npm run checkformat
 
   test:
+    name: Unit Tests (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -79,10 +69,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run test
+      - name: Run unit tests
         run: npm run test:ci
 
   build:
+    name: Build SPA & PWA
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -102,7 +93,7 @@ jobs:
           npm ci
           npm ci --prefix src-pwa
 
-      - name: Run build
+      - name: Build SPA & PWA
         run: |
           npm run build
           npm run build:pwa

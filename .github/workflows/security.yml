@@ -3,8 +3,14 @@ name: Security
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
   schedule:
     - cron: "0 6 * * 1"
   workflow_dispatch:

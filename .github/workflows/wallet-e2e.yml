@@ -1,9 +1,28 @@
-name: Wallet browser E2E
+name: Wallet Browser E2E
 
 on:
   pull_request:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
+      - "Dockerfile"
+      - "docker-compose.yaml"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/docker.yml"
+      - ".github/workflows/pages.yml"
+      - ".github/workflows/security.yml"
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
+      - "Dockerfile"
+      - "docker-compose.yaml"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/docker.yml"
+      - ".github/workflows/pages.yml"
+      - ".github/workflows/security.yml"
   workflow_dispatch:
 
 permissions:
@@ -15,15 +34,17 @@ concurrency:
 
 jobs:
   browser-e2e:
-    runs-on: ubuntu-24.04
+    name: Playwright Wallet E2E
+    runs-on: ubuntu-latest
     timeout-minutes: 30
-
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
           cache: npm
@@ -33,9 +54,6 @@ jobs:
 
       - name: Install Chromium and system dependencies
         run: npx playwright install --with-deps chromium
-
-      - name: Run unit and store regression tests
-        run: npm run test:ci -- --reporter=dot
 
       - name: Build wallet
         run: npm run build
