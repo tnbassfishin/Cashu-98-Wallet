@@ -1987,6 +1987,7 @@ body[data-theme="win98"] {
   .choice-slide,
   .seed-phrase-slide,
   .mint-setup-slide,
+  .recover-slide,
   .recover-seed-slide,
   .restore-ecash-slide {
     background: $w98-face !important;
@@ -2388,6 +2389,7 @@ body[data-theme="win98"] {
     .choice-slide,
     .seed-phrase-slide,
     .mint-setup-slide,
+    .recover-slide,
     .recover-seed-slide,
     .restore-ecash-slide {
       padding: 16px 16px max(16px, env(safe-area-inset-bottom, 0px)) 16px !important;
@@ -3559,6 +3561,262 @@ body[data-theme="win98"] {
         &.bg-primary {
           color: var(--w98-selection) !important;
         }
+      }
+    }
+  }
+}
+
+// ============================================================================
+// Pass 5 Craft: Seed Recovery P0 Fix, Mint CRUD/NWC Dialogs & Final Surface Polish
+// ============================================================================
+body[data-theme="win98"] {
+  // 1. P0 Fix: WelcomeRecoverSeed (.recover-slide) — make 12-word seed inputs crisp & legible
+  .recover-slide {
+    background: var(--w98-face) !important;
+    color: var(--w98-ink) !important;
+
+    .word-number {
+      color: var(--w98-ink-muted) !important;
+      font-family: var(--w98-font-mono) !important;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .word-input {
+      .q-field__control {
+        border-radius: 0 !important;
+        background: var(--w98-field) !important;
+        min-height: 36px !important;
+        transition: none !important;
+        @include w98-inset;
+      }
+
+      input,
+      .q-field__native {
+        color: var(--w98-ink) !important;
+        font-family: var(--w98-font-mono) !important;
+
+        &::placeholder {
+          color: var(--w98-ink-muted) !important;
+          opacity: 0.65;
+        }
+      }
+    }
+
+    .error-msg {
+      color: var(--w98-negative) !important;
+      font-weight: 700;
+    }
+
+    .disclaimer {
+      color: var(--w98-ink-muted) !important;
+    }
+
+    .paste-btn {
+      background: var(--w98-face) !important;
+      color: var(--w98-selection) !important;
+      font-weight: 700 !important;
+      padding: 4px 12px !important;
+      transition: none !important;
+      @include w98-outset;
+
+      &:active {
+        @include w98-pressed;
+      }
+    }
+  }
+
+  // 2. Fix invisible Copy / Visibility icons in WelcomeSlide3 (.seed-box)
+  .seed-phrase-slide {
+    .seed-box .action-btn {
+      width: 28px !important;
+      height: 28px !important;
+      background: var(--w98-face) !important;
+      color: var(--w98-ink) !important;
+      border-radius: 0 !important;
+      @include w98-outset;
+
+      .q-icon {
+        color: var(--w98-ink) !important;
+      }
+
+      &:hover {
+        background: var(--w98-highlight) !important;
+        color: var(--w98-selection) !important;
+      }
+
+      &:active {
+        @include w98-pressed;
+      }
+    }
+  }
+
+  // 3. CreateMintReviewPage & MintRatingsComponent headers + review textarea fix
+  .mint-header {
+    border-radius: 0 !important;
+    background: var(--w98-field) !important;
+    @include w98-inset;
+
+    .mint-name {
+      color: var(--w98-ink) !important;
+    }
+
+    .mint-url {
+      color: var(--w98-ink-muted) !important;
+      font-family: var(--w98-font-mono) !important;
+    }
+  }
+
+  .review-input {
+    .q-field__control {
+      border-radius: 0 !important;
+      background: var(--w98-field) !important;
+      @include w98-inset;
+    }
+
+    .q-field__native,
+    textarea {
+      color: var(--w98-ink) !important;
+      font-family: var(--w98-font-ui) !important;
+    }
+  }
+
+  // 4. PaymentRequestInfo Card & Icon Box
+  .payment-request-info {
+    border-radius: 0 !important;
+    background: var(--w98-field) !important;
+    color: var(--w98-ink) !important;
+    transition: none !important;
+    @include w98-inset;
+
+    .icon-circle {
+      border-radius: 0 !important;
+      background: var(--w98-face) !important;
+      color: var(--w98-selection) !important;
+      @include w98-outset;
+    }
+  }
+
+  // Keep counter text crisp white inside PaymentRequestDialog Win98 blue titlebar
+  .w98-flow-header .w98-flow-actions .text-grey-6 {
+    color: var(--w98-light) !important;
+    font-family: var(--w98-font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  // 5. EditMintDialog & RemoveMintDialog -> Win98 Property & Confirmation Dialogs
+  .edit-mint-dialog,
+  .remove-mint-dialog {
+    padding: 3px !important;
+    background: var(--w98-face) !important;
+    color: var(--w98-ink) !important;
+
+    .edit-mint-header,
+    .remove-mint-header {
+      background: linear-gradient(
+        90deg,
+        var(--w98-title-active-a) 0%,
+        var(--w98-title-active-b) 100%
+      );
+      padding: 4px 8px !important;
+      margin-bottom: 12px;
+
+      h4,
+      .edit-mint-title,
+      .remove-mint-title {
+        color: var(--w98-light) !important;
+        font-family: var(--w98-font-ui) !important;
+        font-size: 13px !important;
+        font-weight: 700 !important;
+        line-height: 1.3 !important;
+      }
+    }
+
+    .input-label {
+      color: var(--w98-ink) !important;
+      font-weight: 700 !important;
+      font-size: 12px !important;
+    }
+
+    .mint-data-display {
+      border-radius: 0 !important;
+      background: var(--w98-field) !important;
+      color: var(--w98-ink) !important;
+      padding: 6px 8px !important;
+      @include w98-inset;
+    }
+
+    .remove-mint-description {
+      display: block;
+      padding: 8px 10px;
+      background: var(--w98-tooltip-bg);
+      border: 1px solid var(--w98-dark);
+      color: var(--w98-ink) !important;
+      font-size: 12px;
+    }
+
+    .action-buttons {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      padding-top: 10px;
+      border-top: 1px solid var(--w98-shadow);
+      box-shadow: inset 0 1px 0 var(--w98-light);
+
+      .cancel-btn {
+        background: var(--w98-face) !important;
+        color: var(--w98-ink) !important;
+        min-width: 82px;
+        @include w98-outset;
+      }
+
+      .remove-btn {
+        background: var(--w98-face) !important;
+        color: var(--w98-negative) !important;
+        font-weight: 700 !important;
+        min-width: 92px;
+        @include w98-outset;
+      }
+    }
+  }
+
+  // 6. NWCDialog -> Win98 Connection Dialog with Blue Titlebar & Etched Footer
+  .nwc-dialog-card {
+    padding: 3px !important;
+
+    .win98-nwc-titlebar {
+      display: flex !important;
+      align-items: center;
+      height: 24px;
+      padding: 2px 8px;
+      margin-bottom: 12px;
+      background: linear-gradient(
+        90deg,
+        var(--w98-title-active-a) 0%,
+        var(--w98-title-active-b) 100%
+      );
+      color: var(--w98-light);
+      font-family: var(--w98-font-ui);
+      font-size: 12px;
+      font-weight: 700;
+      user-select: none;
+    }
+
+    .nwc-dialog-body {
+      padding: 4px 12px 12px 12px;
+      margin-bottom: 0 !important;
+    }
+
+    .nwc-dialog-actions {
+      padding-top: 10px;
+      border-top: 1px solid var(--w98-shadow);
+      box-shadow: inset 0 1px 0 var(--w98-light);
+
+      .q-btn {
+        min-width: 84px;
+        background: var(--w98-face) !important;
+        color: var(--w98-ink) !important;
+        @include w98-outset;
       }
     }
   }

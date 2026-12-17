@@ -13,19 +13,23 @@
         class="display-token-fullscreen"
       >
         <!-- Header -->
-        <div class="row items-center q-pa-md" style="position: relative">
+        <div
+          class="row items-center q-pa-md w98-flow-header"
+          style="position: relative"
+        >
           <q-btn
             v-close-popup
             flat
             round
             icon="close"
             color="grey"
+            aria-label="Close"
             class="floating-close-btn"
           />
-          <div class="col text-center fixed-title-height">
+          <div class="col text-center fixed-title-height w98-flow-title">
             <q-item-label
               overline
-              class="q-mt-sm text-white"
+              class="q-mt-sm text-white dialog-header"
               style="font-size: 1rem"
             >
               {{ $t("P2PKDialog.p2pk.caption") }}
@@ -41,15 +45,17 @@
                 class="col-12 col-sm-11 col-md-8 q-px-md"
                 style="max-width: 600px"
               >
-                <q-responsive :ratio="1" class="q-mx-none">
-                  <vue-qrcode
-                    :value="p2pkData.publicKey"
-                    :options="{ width: 400 }"
-                    class="rounded-borders"
-                    style="width: 100%"
-                  >
-                  </vue-qrcode>
-                </q-responsive>
+                <div class="qr-container">
+                  <q-responsive :ratio="1" class="q-mx-none">
+                    <vue-qrcode
+                      :value="p2pkData.publicKey"
+                      :options="{ width: 400 }"
+                      class="rounded-borders"
+                      style="width: 100%"
+                    >
+                    </vue-qrcode>
+                  </q-responsive>
+                </div>
               </div>
             </div>
 

@@ -6,18 +6,23 @@
   >
     <q-card
       v-if="showNWCData.connectionString"
-      class="q-px-lg q-pt-md q-pb-md qcard"
+      class="q-px-lg q-pt-md q-pb-md qcard nwc-dialog-card"
     >
-      <div class="text-center q-mb-md q-mt-none q-pt-none">
+      <div class="win98-nwc-titlebar" aria-hidden="true">
+        <span>{{ $t("NWCDialog.nwc.caption") }}</span>
+      </div>
+      <div class="text-center q-mb-md q-mt-none q-pt-none nwc-dialog-body">
         <a :href="safeConnectionHref" rel="noopener noreferrer">
-          <q-responsive :ratio="1" class="q-mx-md q-mt-none q-pt-none">
-            <vue-qrcode
-              :value="showNWCData.connectionString"
-              :options="{ width: 340 }"
-              class="rounded-borders"
-            >
-            </vue-qrcode>
-          </q-responsive>
+          <div class="qr-container q-mx-md">
+            <q-responsive :ratio="1" class="q-mt-none q-pt-none">
+              <vue-qrcode
+                :value="showNWCData.connectionString"
+                :options="{ width: 340 }"
+                class="rounded-borders"
+              >
+              </vue-qrcode>
+            </q-responsive>
+          </div>
         </a>
         <div class="row justify-center">
           <q-card-section class="q-pa-sm">
@@ -43,7 +48,7 @@
             </div>
           </q-card-section>
         </div>
-        <div class="row q-mt-lg">
+        <div class="row q-mt-lg nwc-dialog-actions">
           <q-btn
             class="q-mx-xs"
             size="md"
@@ -86,3 +91,9 @@ export default defineComponent({
   methods: {},
 });
 </script>
+
+<style scoped>
+.win98-nwc-titlebar {
+  display: none;
+}
+</style>

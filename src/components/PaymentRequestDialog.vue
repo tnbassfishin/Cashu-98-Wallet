@@ -13,22 +13,26 @@
         class="display-token-fullscreen"
       >
         <!-- Header -->
-        <div class="row items-center q-pa-md" style="position: relative">
+        <div
+          class="row items-center q-pa-md w98-flow-header"
+          style="position: relative"
+        >
           <q-btn
             v-close-popup
             flat
             round
             icon="close"
             color="grey"
+            aria-label="Close"
             class="floating-close-btn"
           />
-          <div class="col text-center fixed-title-height">
+          <div class="col text-center fixed-title-height w98-flow-title">
             <q-item-label class="dialog-header q-mt-sm text-white">
               {{ $t("PaymentRequestDialog.payment_request.caption") }}
             </q-item-label>
           </div>
           <div
-            class="row items-center no-wrap"
+            class="row items-center no-wrap w98-flow-actions"
             style="position: absolute; right: 12px"
           >
             <q-btn
