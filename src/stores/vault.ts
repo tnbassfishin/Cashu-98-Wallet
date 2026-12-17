@@ -30,6 +30,7 @@ import {
 export const VAULT_ENABLED_KEY = "cashu.vault.enabled";
 export const VAULT_ENVELOPE_KEY = "cashu.vault.envelope";
 export const VAULT_STORAGE_KEY = "cashu.vault.storage";
+export const VAULT_REVISION_KEY = "cashu.vault.revision";
 export const VAULT_ENVELOPE_FRESH_KEY = "cashu.vault.envelopeFresh";
 export const VAULT_DEXIE_SCRUBBED_KEY = "cashu.vault.dexieScrubbed";
 export const VAULT_DEXIE_RESTORING_KEY = "cashu.vault.dexieRestoring";
@@ -110,6 +111,7 @@ let vaultLifecycleEpoch = 0;
 let pagehideEpoch = 0;
 let activeScrubPromise: Promise<void> | null = null;
 let lastObservedProtectedSecretsJson = "";
+let lastKnownVaultRevision = 0;
 
 async function drainActiveScrubs(): Promise<void> {
   while (activeScrubPromise) {
@@ -613,18 +615,52 @@ function scrubPlaintextSecretsFromStorage(): void {
 async function persistVaultEnvelope(
   envelope: VaultEnvelope,
   expectedGeneration?: number,
-  shouldAbort?: () => boolean
+  shouldAbort?: () => boolean,
+  allowMirrorAfterLock = false
 ): Promise<void> {
+  if (shouldAbort?.()) {
+    return;
+  }
   const serialized = JSON.stringify(envelope);
+  const lsRev =
+    typeof localStorage !== "undefined"
+      ? Number(localStorage.getItem(VAULT_REVISION_KEY)) || 0
+      : 0;
+  let dexieRev = 0;
+  try {
+    dexieRev = Number((await cashuDb.vault.get("primary"))?.revision) || 0;
+  } catch {
+    // IndexedDB unavailable in minimal test environments
+  }
+  if (shouldAbort?.()) {
+    return;
+  }
+  const nextRevision = Math.max(lastKnownVaultRevision, lsRev, dexieRev) + 1;
+  lastKnownVaultRevision = nextRevision;
+
   let storedInDexie = false;
   try {
-    await cashuDb.vault.put({ id: "primary", envelope });
+    await cashuDb.vault.put({
+      id: "primary",
+      envelope,
+      revision: nextRevision,
+    });
     storedInDexie = true;
   } catch {
     // IndexedDB unavailable in minimal test environments
   }
 
-  if (shouldAbort?.()) {
+  const abortedNow = Boolean(shouldAbort?.());
+  if (allowMirrorAfterLock) {
+    // Once a valid encrypted envelope is committed during sync/lock, still mirror it
+    // to localStorage unless the vault was actually disabled or wiped.
+    if (
+      typeof localStorage !== "undefined" &&
+      localStorage.getItem(VAULT_ENABLED_KEY) !== "true"
+    ) {
+      return;
+    }
+  } else if (abortedNow) {
     return;
   }
 
@@ -655,9 +691,15 @@ async function persistVaultEnvelope(
       }
       localStorage.removeItem(VAULT_ENVELOPE_KEY);
     }
+    try {
+      localStorage.setItem(VAULT_REVISION_KEY, String(nextRevision));
+    } catch {
+      // Non-fatal; Dexie carries the authoritative revision number
+    }
     if (
-      expectedGeneration === undefined ||
-      getVaultMutationGeneration() === expectedGeneration
+      !abortedNow &&
+      (expectedGeneration === undefined ||
+        getVaultMutationGeneration() === expectedGeneration)
     ) {
       try {
         localStorage.setItem(VAULT_ENVELOPE_FRESH_KEY, "true");
@@ -669,31 +711,40 @@ async function persistVaultEnvelope(
 }
 
 async function loadRawVaultEnvelope(): Promise<string | null> {
-  if (
-    typeof localStorage !== "undefined" &&
-    localStorage.getItem(VAULT_STORAGE_KEY) !== "dexie"
-  ) {
-    const lsRaw = localStorage.getItem(VAULT_ENVELOPE_KEY);
-    if (lsRaw) return lsRaw;
-  }
+  const lsAvailable = typeof localStorage !== "undefined";
+  const preferDexie =
+    lsAvailable && localStorage.getItem(VAULT_STORAGE_KEY) === "dexie";
+  const lsRaw = lsAvailable ? localStorage.getItem(VAULT_ENVELOPE_KEY) : null;
+  const lsRev = lsAvailable
+    ? Number(localStorage.getItem(VAULT_REVISION_KEY)) || 0
+    : 0;
+
+  let dexieRaw: string | null = null;
+  let dexieRev = 0;
   try {
     const row = await cashuDb.vault.get("primary");
     if (row?.envelope) {
-      return JSON.stringify(row.envelope);
+      dexieRaw = JSON.stringify(row.envelope);
+      dexieRev = Number(row.revision) || 0;
     }
   } catch {
     // IndexedDB unavailable
   }
-  if (typeof localStorage !== "undefined") {
-    return localStorage.getItem(VAULT_ENVELOPE_KEY);
+
+  if (lsRaw && dexieRaw) {
+    if (dexieRev > lsRev) return dexieRaw;
+    if (lsRev > dexieRev) return lsRaw;
+    return preferDexie ? dexieRaw : lsRaw;
   }
-  return null;
+  if (preferDexie && dexieRaw) return dexieRaw;
+  return lsRaw || dexieRaw || null;
 }
 
 async function clearPersistedVaultEnvelopes(): Promise<void> {
   if (typeof localStorage !== "undefined") {
     localStorage.removeItem(VAULT_ENVELOPE_KEY);
     localStorage.removeItem(VAULT_STORAGE_KEY);
+    localStorage.removeItem(VAULT_REVISION_KEY);
     localStorage.removeItem(VAULT_ENVELOPE_FRESH_KEY);
     localStorage.removeItem(VAULT_ENABLED_KEY);
     localStorage.removeItem(VAULT_DEXIE_SCRUBBED_KEY);
@@ -1054,6 +1105,7 @@ export const useVaultStore = defineStore("vault", {
         } catch {}
       });
       window.addEventListener("pagehide", () => {
+        pagehideEpoch += 1;
         const isVaultEnabled =
           (typeof localStorage !== "undefined" &&
             localStorage.getItem(VAULT_ENABLED_KEY) === "true") ||
@@ -1066,7 +1118,6 @@ export const useVaultStore = defineStore("vault", {
           })();
         if (isVaultEnabled) {
           vaultLifecycleEpoch += 1;
-          pagehideEpoch += 1;
           cachedVaultKey = null;
           cachedVaultSalt = null;
           try {
@@ -1187,7 +1238,31 @@ export const useVaultStore = defineStore("vault", {
           bindActiveVaultStore(this);
           vaultLifecycleEpoch += 1;
           const enableEpoch = vaultLifecycleEpoch;
-          localStorage.setItem(VAULT_ENABLED_KEY, "true");
+          try {
+            localStorage.setItem(VAULT_ENABLED_KEY, "true");
+          } catch (quotaError) {
+            // Free localStorage quota held by VAULT_ENVELOPE_KEY if Dexie already
+            // holds the envelope, then retry; otherwise roll back cleanly.
+            let dexieBackedUp = false;
+            try {
+              dexieBackedUp = Boolean(
+                (await cashuDb.vault.get("primary"))?.envelope
+              );
+            } catch {}
+            if (dexieBackedUp) {
+              try {
+                localStorage.removeItem(VAULT_ENVELOPE_KEY);
+                localStorage.setItem(VAULT_STORAGE_KEY, "dexie");
+                localStorage.setItem(VAULT_ENABLED_KEY, "true");
+              } catch {
+                await clearPersistedVaultEnvelopes();
+                throw quotaError;
+              }
+            } else {
+              await clearPersistedVaultEnvelopes();
+              throw quotaError;
+            }
+          }
           cachedVaultKey = key;
           cachedVaultSalt = saltB64;
           cachedVaultIterations = VAULT_PBKDF2_ITERATIONS;
@@ -1210,6 +1285,10 @@ export const useVaultStore = defineStore("vault", {
           }
           await hydrateStoresFromSecrets(mergedSecrets, true);
           if (cachedVaultKey !== key || vaultLifecycleEpoch !== enableEpoch) {
+            if (cachedVaultKey === key) {
+              cachedVaultKey = null;
+              cachedVaultSalt = null;
+            }
             clearInMemorySecrets();
             await Promise.resolve();
             scrubPlaintextSecretsFromStorage();
@@ -1272,7 +1351,8 @@ export const useVaultStore = defineStore("vault", {
           await persistVaultEnvelope(
             envelope,
             snapshotGeneration,
-            () => !isSyncValid()
+            () => !isSyncValid(),
+            true
           );
           await Promise.resolve();
         } finally {
@@ -1346,7 +1426,8 @@ export const useVaultStore = defineStore("vault", {
                 await persistVaultEnvelope(
                   envelope,
                   snapshotGeneration,
-                  () => !isSnapshotStillValid()
+                  () => !isSnapshotStillValid(),
+                  true
                 );
                 lastObservedProtectedSecretsJson =
                   JSON.stringify(localStorageSecrets);
@@ -1431,6 +1512,13 @@ export const useVaultStore = defineStore("vault", {
           return;
         }
         const latestRawEnvelope = await loadRawVaultEnvelope();
+        if (
+          pagehideEpoch !== startPagehideEpoch ||
+          vaultLifecycleEpoch !== unlockEpoch
+        ) {
+          this.locked = true;
+          return;
+        }
         if (latestRawEnvelope && latestRawEnvelope !== rawEnvelope) {
           ({ key, envelope, payload } = await decryptEnvelopePayload(
             latestRawEnvelope,
@@ -1446,6 +1534,13 @@ export const useVaultStore = defineStore("vault", {
           }
         }
 
+        const clearKeyIfOwned = () => {
+          if (cachedVaultKey === key) {
+            cachedVaultKey = null;
+            cachedVaultSalt = null;
+          }
+        };
+
         cachedVaultKey = key;
         cachedVaultSalt = envelope.salt;
         cachedVaultIterations = envelope.iterations;
@@ -1457,6 +1552,7 @@ export const useVaultStore = defineStore("vault", {
           pagehideEpoch !== startPagehideEpoch ||
           vaultLifecycleEpoch !== unlockEpoch
         ) {
+          clearKeyIfOwned();
           clearInMemorySecrets();
           await Promise.resolve();
           scrubPlaintextSecretsFromStorage();
@@ -1473,6 +1569,7 @@ export const useVaultStore = defineStore("vault", {
           pagehideEpoch !== startPagehideEpoch ||
           vaultLifecycleEpoch !== unlockEpoch
         ) {
+          clearKeyIfOwned();
           clearInMemorySecrets();
           await Promise.resolve();
           scrubPlaintextSecretsFromStorage();
@@ -1483,8 +1580,7 @@ export const useVaultStore = defineStore("vault", {
           try {
             await restoreDexieSecrets(payload.dexieSecrets, true);
           } catch (error) {
-            cachedVaultKey = null;
-            cachedVaultSalt = null;
+            clearKeyIfOwned();
             clearInMemorySecrets();
             await Promise.resolve();
             scrubPlaintextSecretsFromStorage();
@@ -1497,6 +1593,7 @@ export const useVaultStore = defineStore("vault", {
             vaultLifecycleEpoch !== unlockEpoch
           ) {
             // pagehide fired mid-restore: immediately re-scrub restored plaintext
+            clearKeyIfOwned();
             clearInMemorySecrets();
             await Promise.resolve();
             scrubPlaintextSecretsFromStorage();
@@ -1518,6 +1615,7 @@ export const useVaultStore = defineStore("vault", {
           pagehideEpoch !== startPagehideEpoch ||
           vaultLifecycleEpoch !== unlockEpoch
         ) {
+          clearKeyIfOwned();
           clearInMemorySecrets();
           await Promise.resolve();
           scrubPlaintextSecretsFromStorage();
@@ -1668,31 +1766,39 @@ export const useVaultStore = defineStore("vault", {
             }
           }
 
-          // Back up the EXACT current localStorage envelope into Dexie BEFORE
-          // freeing VAULT_ENVELOPE_KEY quota, so a quota failure can never drop
-          // a newer localStorage envelope in favor of an older Dexie record.
+          // Ensure Dexie holds the newest envelope revision BEFORE freeing
+          // VAULT_ENVELOPE_KEY quota, never overwriting a newer Dexie record
+          // with an older localStorage copy.
           let dexieHasLatestBackup = false;
           let currentLsEnvelopeRaw: string | null = null;
           if (typeof localStorage !== "undefined") {
             currentLsEnvelopeRaw = localStorage.getItem(VAULT_ENVELOPE_KEY);
+            const lsRev = Number(localStorage.getItem(VAULT_REVISION_KEY)) || 0;
             try {
-              if (currentLsEnvelopeRaw) {
+              const existing = await cashuDb.vault.get("primary");
+              const dexieRev = Number(existing?.revision) || 0;
+              if (
+                currentLsEnvelopeRaw &&
+                (!existing?.envelope || lsRev >= dexieRev)
+              ) {
                 const parsedLsEnvelope = validateEnvelope(
                   JSON.parse(currentLsEnvelopeRaw)
                 );
                 await cashuDb.vault.put({
                   id: "primary",
                   envelope: parsedLsEnvelope,
+                  revision: Math.max(lsRev, dexieRev),
                 });
                 dexieHasLatestBackup = true;
+              } else if (existing?.envelope) {
+                dexieHasLatestBackup = true;
               } else {
-                const existing = await cashuDb.vault.get("primary");
-                if (existing?.envelope) {
-                  dexieHasLatestBackup = true;
-                } else {
-                  await cashuDb.vault.put({ id: "primary", envelope });
-                  dexieHasLatestBackup = true;
-                }
+                await cashuDb.vault.put({
+                  id: "primary",
+                  envelope,
+                  revision: lsRev,
+                });
+                dexieHasLatestBackup = true;
               }
             } catch {}
             if (

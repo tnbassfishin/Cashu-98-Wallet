@@ -16,6 +16,7 @@ import {
   VAULT_ENABLED_KEY,
   VAULT_ENVELOPE_FRESH_KEY,
   VAULT_ENVELOPE_KEY,
+  VAULT_REVISION_KEY,
   VAULT_STORAGE_KEY,
 } from "../vault";
 import {
@@ -529,5 +530,50 @@ describe("Multi-Model Security Hardening Round 6", () => {
     expect(disableDone).toBe(true);
     expect(vault.enabled).toBe(false);
     expect(localStorage.getItem("cashu.mnemonic")).toContain("abandon");
+  });
+
+  it("prefers newer Dexie envelope revision over stale localStorage envelope on unlock", async () => {
+    localStorage.setItem(
+      "cashu.mnemonic",
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    );
+    const vault = useVaultStore();
+    await vault.enableVault("round12-rev-test");
+    await vault.syncVault();
+    const staleLsEnvelope = localStorage.getItem(VAULT_ENVELOPE_KEY)!;
+    const staleLsRev = localStorage.getItem(VAULT_REVISION_KEY)!;
+    expect(staleLsEnvelope).toBeTruthy();
+
+    // Update mnemonic and sync a newer revision to both Dexie and localStorage
+    const wallet = useWalletStore();
+    wallet.mnemonic = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong";
+    await vault.syncVault();
+    await vault.lockVault();
+
+    // Simulate split-brain crash where localStorage kept the older envelope/revision
+    // while Dexie committed the newer revision
+    localStorage.setItem(VAULT_ENVELOPE_KEY, staleLsEnvelope);
+    localStorage.setItem(VAULT_REVISION_KEY, staleLsRev);
+
+    await vault.unlockVault("round12-rev-test");
+    expect(wallet.mnemonic).toBe(
+      "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong"
+    );
+  });
+
+  it("aborts enableVault cleanly when pagehide fires during PBKDF2", async () => {
+    localStorage.setItem(
+      "cashu.mnemonic",
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    );
+    const vault = useVaultStore();
+    vault.registerLifecycleHooks();
+
+    const enablePromise = vault.enableVault("round12-enable-pagehide");
+    window.dispatchEvent(new Event("pagehide"));
+    await enablePromise;
+
+    expect(vault.enabled).toBe(false);
+    expect(localStorage.getItem(VAULT_ENABLED_KEY)).toBeNull();
   });
 });

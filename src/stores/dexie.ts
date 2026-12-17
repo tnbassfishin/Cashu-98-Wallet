@@ -22,7 +22,12 @@ export class CashuDexie extends Dexie {
   mintQuotes!: Table<any>;
   meltQuotes!: Table<any>;
   ecashHistory!: Table<any>;
-  vault!: Table<{ id: string; envelope?: any; dexieScrubbed?: boolean }>;
+  vault!: Table<{
+    id: string;
+    envelope?: any;
+    revision?: number;
+    dexieScrubbed?: boolean;
+  }>;
 
   constructor(databaseName = "db") {
     super(databaseName);
