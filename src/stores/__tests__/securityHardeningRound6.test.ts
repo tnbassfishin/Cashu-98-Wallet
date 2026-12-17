@@ -161,4 +161,38 @@ describe("Multi-Model Security Hardening Round 6", () => {
     expect(vault.locked).toBe(false);
     expect(await cashuDb.proofs.count()).toBe(1);
   });
+
+  it("preserves existing localStorage vault envelope when both Dexie and localStorage writes fail", async () => {
+    localStorage.setItem(
+      "cashu.mnemonic",
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    );
+    const vault = useVaultStore();
+    await vault.enableVault("round8-quota-preserve");
+    await vault.syncVault();
+    const envelopeBefore = localStorage.getItem(VAULT_ENVELOPE_KEY);
+    expect(envelopeBefore).toBeTruthy();
+
+    const dexiePutSpy = vi
+      .spyOn(cashuDb.vault, "put")
+      .mockRejectedValue(new Error("QuotaExceededError"));
+    const origSetItem = localStorage.setItem.bind(localStorage);
+    const setItemSpy = vi
+      .spyOn(localStorage, "setItem")
+      .mockImplementation((k: string, v: string) => {
+        if (k === VAULT_ENVELOPE_KEY) {
+          throw new Error("QuotaExceededError");
+        }
+        return origSetItem(k, v);
+      });
+
+    try {
+      await expect(vault.syncVault()).rejects.toThrow(/Could not persist/i);
+      // Existing encrypted vault envelope must still be intact!
+      expect(localStorage.getItem(VAULT_ENVELOPE_KEY)).toBe(envelopeBefore);
+    } finally {
+      dexiePutSpy.mockRestore();
+      setItemSpy.mockRestore();
+    }
+  });
 });
