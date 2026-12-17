@@ -105,10 +105,6 @@ export const useSwapStore = defineStore("swap", {
             );
           }
         }
-        // Track the destination mint quote so funds are recoverable if the melt
-        // succeeds and the immediate checkInvoiceBolt11 call drops.
-        useTransactionWorkerStore().addInvoiceToChecker(mintQuote.quote, true);
-
         // pay invoice
         const fromWallet = await walletStore.mintWallet(
           swapAmountData.fromUrl,
@@ -156,6 +152,9 @@ export const useSwapStore = defineStore("swap", {
         if (meltQuote.amount + meltQuote.fee_reserve > availableBalance) {
           throw new Error("Swap quote exceeds available source mint balance");
         }
+        // Track the destination mint quote right before melting so funds are
+        // recoverable if the melt succeeds and checkInvoiceBolt11 drops.
+        useTransactionWorkerStore().addInvoiceToChecker(mintQuote.quote, true);
         await walletStore.melt(mintProofs, meltQuote, fromWallet);
 
         // settle invoice on other side
@@ -240,7 +239,6 @@ export const useSwapStore = defineStore("swap", {
             );
           }
         }
-        useTransactionWorkerStore().addInvoiceToChecker(mintQuote.quote, true);
         const meltQuote = await walletStore.meltQuote(
           fromWallet,
           mintQuote.request
@@ -276,6 +274,7 @@ export const useSwapStore = defineStore("swap", {
         if (maxRequired > tokenAmount) {
           throw new Error("Melt quote exceeds available token amount");
         }
+        useTransactionWorkerStore().addInvoiceToChecker(mintQuote.quote, true);
         await walletStore.melt(proofs, meltQuote, fromWallet);
 
         await walletStore.checkInvoiceBolt11(mintQuote.quote);

@@ -85,6 +85,9 @@ describe("Security hardening regressions", () => {
 
   afterEach(async () => {
     try {
+      useTransactionWorkerStore().stopTransactionWorker();
+    } catch {}
+    try {
       const vault = useVaultStore();
       await vault.syncVault();
       await vault.resetVaultStateForRestore();

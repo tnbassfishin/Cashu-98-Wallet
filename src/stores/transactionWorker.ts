@@ -97,6 +97,7 @@ class MalformedBatchQuoteResponseError extends Error {
 }
 
 const mintQuoteClaimWaiters = new Map<string, Set<() => void>>();
+let activeTransactionCheckListener: NodeJS.Timeout | null = null;
 
 function queueAge(entry: { lastChecked: number; addedAt: number }) {
   return entry.lastChecked || entry.addedAt;
@@ -178,19 +179,29 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
         return;
       }
       if (this.transactionCheckListener) return;
+      if (activeTransactionCheckListener) {
+        clearInterval(activeTransactionCheckListener);
+        activeTransactionCheckListener = null;
+      }
 
       this.transactionWorkerRunning = true;
-      this.transactionCheckListener = setInterval(() => {
+      const listener = setInterval(() => {
         void this.processTransactions().catch((error) => {
           console.error("Transaction worker dispatch failed", error);
         });
       }, this.workerTickInterval);
+      this.transactionCheckListener = listener;
+      activeTransactionCheckListener = listener;
     },
 
     stopTransactionWorker() {
       if (this.transactionCheckListener) {
         clearInterval(this.transactionCheckListener);
         this.transactionCheckListener = null;
+      }
+      if (activeTransactionCheckListener) {
+        clearInterval(activeTransactionCheckListener);
+        activeTransactionCheckListener = null;
       }
       this.transactionWorkerRunning = false;
     },
