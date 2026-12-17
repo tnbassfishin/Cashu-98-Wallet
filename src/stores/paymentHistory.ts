@@ -665,6 +665,7 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
       maxHistory = 200,
       keepQuotes: Iterable<string> = []
     ) {
+      assertVaultUnlockedForHistoryWrite();
       markVaultEnvelopeDirty();
       const keep = new Set(keepQuotes);
       await cashuDb.transaction(
@@ -676,6 +677,7 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
           cashuDb.proofs,
         ],
         async () => {
+          assertVaultUnlockedForHistoryWrite();
           const payments = await cashuDb.paymentHistory.toArray();
           const allMintQuotes = await cashuDb.mintQuotes.toArray();
           const mintQuoteById = new Map(allMintQuotes.map((q) => [q.quote, q]));
@@ -757,11 +759,13 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
       await this.refreshFromDexie();
     },
     async migrateLegacyInvoiceHistoryFromLocalStorage() {
+      assertVaultUnlockedForHistoryWrite();
       const raw = localStorage.getItem("cashu.invoiceHistory");
       if (!raw) {
         await this.refreshFromDexie();
         return;
       }
+      markVaultEnvelopeDirty();
       let parsed: unknown;
       try {
         parsed = JSON.parse(raw);
@@ -796,6 +800,7 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
         cashuDb.mintQuotes,
         cashuDb.meltQuotes,
         async () => {
+          assertVaultUnlockedForHistoryWrite();
           for (const row of builtRows) {
             if (row.mintQuote) await cashuDb.mintQuotes.put(row.mintQuote);
             if (row.meltQuote) await cashuDb.meltQuotes.put(row.meltQuote);

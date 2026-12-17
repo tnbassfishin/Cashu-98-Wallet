@@ -187,6 +187,7 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
       return Boolean(quote && this.outgoingMeltClaims[quote]);
     },
     startTransactionWorker(force = false) {
+      if (isVaultLockedState()) return;
       const settingsStore = useSettingsStore();
       if (
         !force &&
@@ -631,6 +632,7 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
       scope: WorkScope,
       prioritizeBatch: boolean
     ) {
+      if (isVaultLockedState()) return;
       const now = Date.now();
       this.pruneQueues(now, walletStore);
       const lanes = this.mintUrlsWithWork(walletStore, scope).map((mintUrl) =>
@@ -877,6 +879,9 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
         job.method === PaymentMethod.Bolt12
           ? await mintWallet.checkMintQuoteBolt12(job.entry.queueEntry.quote)
           : await mintWallet.checkMintQuoteOnchain(job.entry.queueEntry.quote);
+      if (quote?.quote && quote.quote !== job.entry.queueEntry.quote) {
+        throw new Error("Mismatched quote ID in reusable mint quote response");
+      }
       const delta =
         cashuAmountOrZero(quote.amount_paid) -
         cashuAmountOrZero(quote.amount_issued);
@@ -971,7 +976,14 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
       method: IncomingPaymentMethod,
       walletStore: any
     ) {
-      const normalizedQuote = normalizeMintQuote(quote, method);
+      const expectedQuoteId = entry.invoice.quote || entry.queueEntry.quote;
+      if (quote?.quote && expectedQuoteId && quote.quote !== expectedQuoteId) {
+        throw new Error("Mismatched quote ID in checked mint quote response");
+      }
+      const normalizedQuote = normalizeMintQuote(
+        expectedQuoteId ? { ...quote, quote: expectedQuoteId } : quote,
+        method
+      );
       entry.invoice.mintQuote = normalizedQuote;
       await usePaymentHistoryStore().upsertMintQuote(normalizedQuote, method);
       if (walletStore.invoiceData?.quote === entry.invoice.quote) {

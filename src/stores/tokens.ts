@@ -2,7 +2,13 @@ import { date } from "quasar";
 import { defineStore } from "pinia";
 import { liveQuery } from "dexie";
 import { cashuDb } from "./dexie";
-import { markVaultEnvelopeDirty } from "./vaultState";
+import { isVaultLockedState, markVaultEnvelopeDirty } from "./vaultState";
+
+function assertVaultUnlockedForTokenWrite(): void {
+  if (isVaultLockedState()) {
+    throw new Error("Wallet is locked; refusing to write ecash history");
+  }
+}
 import {
   JSONInt,
   Proof,
@@ -76,6 +82,7 @@ export const useTokensStore = defineStore("tokens", {
       this.hydrated = true;
     },
     async persistHistoryToken(historyToken: HistoryToken): Promise<void> {
+      assertVaultUnlockedForTokenWrite();
       markVaultEnvelopeDirty();
       try {
         await cashuDb.ecashHistory.put(toStorable(historyToken));
@@ -113,6 +120,7 @@ export const useTokensStore = defineStore("tokens", {
       id: string,
       changes: Partial<HistoryToken>
     ): Promise<HistoryToken | undefined> {
+      assertVaultUnlockedForTokenWrite();
       markVaultEnvelopeDirty();
       const cached = this.historyTokens.find((t) => t.id === id);
       if (!cached) return undefined;
@@ -324,6 +332,7 @@ export const useTokensStore = defineStore("tokens", {
       spent: { amount: number; token: string },
       unspent: { amount: number; token: string }
     ): Promise<HistoryToken | undefined> {
+      assertVaultUnlockedForTokenWrite();
       markVaultEnvelopeDirty();
       const original = this.historyTokens.find((t) => t.token === tokenToSplit);
       if (!original) return undefined;
@@ -380,6 +389,7 @@ export const useTokensStore = defineStore("tokens", {
       return remainder;
     },
     async deleteToken(token: string) {
+      assertVaultUnlockedForTokenWrite();
       markVaultEnvelopeDirty();
       const index = this.historyTokens.findIndex((t) => t.token === token);
       if (index >= 0) {
@@ -400,6 +410,7 @@ export const useTokensStore = defineStore("tokens", {
       return this.historyTokens.find((t) => t.token === tokenStr);
     },
     async redactOldPaidTokens(maxHistory = 200) {
+      assertVaultUnlockedForTokenWrite();
       markVaultEnvelopeDirty();
       const paidTokens = this.historyTokens
         .filter((t) => t.status == "paid")
