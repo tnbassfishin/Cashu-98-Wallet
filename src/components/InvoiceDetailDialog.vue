@@ -13,19 +13,23 @@
         class="display-token-fullscreen"
       >
         <!-- Header -->
-        <div class="row items-center q-pa-md" style="position: relative">
+        <div
+          class="row items-center q-pa-md w98-flow-header"
+          style="position: relative"
+        >
           <q-btn
             v-close-popup
             flat
             round
             icon="close"
             color="grey"
+            aria-label="Close"
             class="floating-close-btn"
           />
-          <div class="col text-center fixed-title-height">
+          <div class="col text-center fixed-title-height w98-flow-title">
             <q-item-label
               overline
-              class="q-mt-sm text-white"
+              class="q-mt-sm text-white dialog-header"
               style="font-size: 1rem"
             >
               {{
@@ -78,7 +82,7 @@
                     </transition>
                   </div>
                 </div>
-                <div style="height: 2px">
+                <div class="invoice-progress-slot" style="height: 2px">
                   <q-linear-progress
                     v-if="runnerActive"
                     indeterminate

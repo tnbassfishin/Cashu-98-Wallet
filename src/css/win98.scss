@@ -2838,3 +2838,355 @@ body[data-theme="win98"] {
     }
   }
 }
+
+// ============================================================================
+// Pass 3 Craft: Bearer Voucher, Mint Inspector Contrast, Segmented Progress & Fault States
+// ============================================================================
+body[data-theme="win98"] {
+  // 1. Bearer Ecash Voucher (replaces frosted-glass TokenStringRender card)
+  .token-card {
+    background: var(--w98-tooltip-bg) !important;
+    color: var(--w98-ink) !important;
+    border-radius: 0 !important;
+    backdrop-filter: none !important;
+    @include w98-inset;
+
+    &::before,
+    &::after {
+      display: none !important;
+    }
+
+    .token-background {
+      color: var(--w98-ink-muted) !important;
+      font-family: var(--w98-font-mono) !important;
+      font-size: 11px !important;
+      padding: 12px 12px 54px 12px !important;
+      mask-image: linear-gradient(
+        to bottom,
+        rgba(0, 0, 0, 1) 0%,
+        rgba(0, 0, 0, 1) 52%,
+        rgba(0, 0, 0, 0) 76%
+      );
+      -webkit-mask-image: linear-gradient(
+        to bottom,
+        rgba(0, 0, 0, 1) 0%,
+        rgba(0, 0, 0, 1) 52%,
+        rgba(0, 0, 0, 0) 76%
+      );
+    }
+
+    .token-content {
+      padding: 0 !important;
+    }
+
+    .bottom-info {
+      background: linear-gradient(
+        90deg,
+        var(--w98-title-active-a) 0%,
+        var(--w98-title-active-b) 100%
+      );
+      padding: 8px 12px;
+      border-top: 1px solid var(--w98-dark);
+    }
+
+    .mint-name {
+      color: var(--w98-highlight) !important;
+      font-family: var(--w98-font-ui) !important;
+      font-size: 12px !important;
+      font-weight: 700 !important;
+    }
+
+    .token-amount {
+      color: var(--w98-light) !important;
+      font-family: var(--w98-font-mono) !important;
+      font-variant-numeric: tabular-nums;
+      font-size: 20px !important;
+    }
+  }
+
+  // 2. MintDetailsPage Contrast Fixes (>= 7:1) & Device Inspector Polish
+  .mint-details-page-content {
+    .mint-header {
+      background: var(--w98-field) !important;
+      @include w98-inset;
+    }
+
+    .mint-name,
+    .detail-value,
+    .nut-content,
+    .contact-text {
+      color: var(--w98-ink) !important;
+    }
+
+    .detail-name,
+    .nut-number {
+      color: var(--w98-ink-muted) !important;
+    }
+
+    .detail-value,
+    .nut-number {
+      font-family: var(--w98-font-mono) !important;
+    }
+
+    .qr-icon,
+    .copy-icon,
+    .contact-icon,
+    .detail-icon {
+      color: var(--w98-ink) !important;
+    }
+
+    .currency-unit-pill {
+      border-radius: 0 !important;
+      background: var(--w98-field) !important;
+      color: var(--w98-selection) !important;
+      font-family: var(--w98-font-mono) !important;
+      font-size: 12px !important;
+      padding: 2px 7px !important;
+      @include w98-inset-thin;
+    }
+
+    .nuts-grid {
+      background: var(--w98-field) !important;
+      padding: 6px 8px;
+      gap: 4px;
+      @include w98-inset;
+    }
+
+    .nut-pill {
+      border-radius: 0 !important;
+      padding: 4px 6px !important;
+      border-bottom: 1px solid var(--w98-highlight);
+
+      &:last-child {
+        border-bottom: none;
+      }
+    }
+
+    .action-button {
+      border-radius: 0 !important;
+      background: var(--w98-face) !important;
+      color: var(--w98-ink) !important;
+      padding: 8px 12px !important;
+      margin-bottom: 8px !important;
+      transition: none !important;
+      @include w98-outset;
+
+      &:hover {
+        background: var(--w98-selection) !important;
+        color: var(--w98-selection-ink) !important;
+
+        .action-label,
+        .action-icon {
+          color: var(--w98-selection-ink) !important;
+        }
+      }
+
+      &:active {
+        @include w98-pressed;
+      }
+    }
+
+    .delete-button {
+      color: var(--w98-negative) !important;
+      font-weight: 700;
+    }
+
+    .smooth-slide-enter-active,
+    .smooth-slide-leave-active {
+      transition: none !important;
+    }
+  }
+
+  // 3. MintAuditInfo System Monitor Stat Cards
+  .mint-info {
+    .stat-card {
+      background: var(--w98-field) !important;
+      color: var(--w98-ink) !important;
+      border-radius: 0 !important;
+      @include w98-inset;
+
+      .text-subtitle1 {
+        font-size: 11px !important;
+        font-weight: 700 !important;
+        color: var(--w98-ink-muted) !important;
+      }
+
+      .text-h5 {
+        font-family: var(--w98-font-mono) !important;
+        font-variant-numeric: tabular-nums;
+        color: var(--w98-selection) !important;
+        font-weight: 700 !important;
+      }
+
+      .text-caption {
+        color: var(--w98-ink-muted) !important;
+      }
+    }
+  }
+
+  // 4. MintDiscovery Normalization
+  .discover-btn {
+    min-height: 36px !important;
+    font-weight: 700 !important;
+    font-size: 13px !important;
+  }
+
+  .mint-move,
+  .mint-enter-active,
+  .mint-leave-active {
+    transition: none !important;
+  }
+
+  // 5. Classic Win98 Segmented Progress Bar (q-linear-progress)
+  .invoice-progress-slot {
+    height: auto !important;
+    min-height: 16px;
+    margin-top: 6px;
+  }
+
+  .q-linear-progress {
+    height: 14px !important;
+    background: var(--w98-field) !important;
+    padding: 2px;
+    border-radius: 0 !important;
+    @include w98-inset;
+
+    .q-linear-progress__track {
+      display: none !important;
+    }
+
+    .q-linear-progress__model {
+      background: repeating-linear-gradient(
+        90deg,
+        var(--w98-selection) 0px,
+        var(--w98-selection) 8px,
+        transparent 8px,
+        transparent 10px
+      ) !important;
+    }
+  }
+
+  // 6. Signature Win98 BSOD for ErrorNotFound.vue (404)
+  .win98-bsod-page {
+    background: #0000aa !important;
+    color: #ffffff !important;
+    font-family: var(--w98-font-mono) !important;
+
+    .win98-bsod-inner {
+      max-width: 560px;
+      text-align: left;
+      padding: 24px;
+    }
+
+    .win98-bsod-pill {
+      display: table !important;
+      margin: 0 auto 20px auto;
+      padding: 2px 12px;
+      background: var(--w98-face);
+      color: #0000aa;
+      font-weight: 700;
+      font-size: 14px;
+    }
+
+    .win98-bsod-code {
+      font-size: 32px !important;
+      font-weight: 700;
+      color: #ffffff !important;
+      text-align: center;
+      margin-bottom: 8px;
+    }
+
+    .win98-bsod-text {
+      font-size: 16px !important;
+      line-height: 1.4 !important;
+      opacity: 1 !important;
+      color: #ffffff !important;
+      text-align: center;
+      padding-bottom: 16px !important;
+    }
+
+    .win98-bsod-diag {
+      display: block !important;
+      font-size: 13px;
+      line-height: 1.55;
+      color: #dfdfdf;
+      margin: 0 0 24px 0;
+    }
+
+    .win98-bsod-btn {
+      display: block;
+      margin: 0 auto !important;
+    }
+  }
+
+  // 7. Signature Win98 Single-Instance Stop Dialog for AlreadyRunning.vue
+  .win98-stop-page {
+    background: var(--w98-desktop) !important;
+
+    .win98-stop-dialog {
+      width: min(440px, 100%);
+      padding: 3px;
+      background: var(--w98-face);
+      color: var(--w98-ink);
+      text-align: left;
+      @include w98-outset-window;
+      box-shadow: inset -1px -1px 0 $w98-dark, inset 1px 1px 0 $w98-highlight,
+        inset -2px -2px 0 $w98-shadow, inset 2px 2px 0 $w98-light,
+        4px 4px 0 rgba(0, 0, 0, 0.35) !important;
+    }
+
+    .win98-stop-titlebar {
+      display: flex !important;
+      align-items: center;
+      height: 24px;
+      padding: 2px 6px;
+      background: linear-gradient(
+        90deg,
+        var(--w98-title-active-a) 0%,
+        var(--w98-title-active-b) 100%
+      );
+      color: var(--w98-light);
+      font-family: var(--w98-font-ui);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .win98-stop-body {
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+      padding: 18px 16px 10px 16px;
+    }
+
+    .win98-stop-icon {
+      display: flex !important;
+      flex-shrink: 0;
+      padding-top: 2px;
+    }
+
+    .win98-stop-title {
+      font-size: 15px !important;
+      font-weight: 700 !important;
+      line-height: 1.3 !important;
+      color: var(--w98-ink) !important;
+    }
+
+    .win98-stop-text {
+      font-size: 12px !important;
+      line-height: 1.45 !important;
+      margin: 6px 0 0 0 !important;
+      color: var(--w98-ink-muted) !important;
+    }
+
+    .win98-stop-actions {
+      display: flex;
+      justify-content: center;
+      padding: 6px 16px 16px 16px;
+
+      .q-btn {
+        margin-top: 0 !important;
+        min-width: 112px;
+      }
+    }
+  }
+}
