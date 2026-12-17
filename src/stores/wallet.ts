@@ -253,7 +253,10 @@ export const useWalletStore = defineStore("wallet", {
       // Use the global i18n instance: useI18n() only works inside a component
       // setup, and this store may first be created from another store's action.
       t: i18n.global.t,
-      mnemonic: useLocalStorage("cashu.mnemonic", ""),
+      mnemonic: useLocalStorage("cashu.mnemonic", "", {
+        listenToStorageChanges: false,
+        writeDefaults: false,
+      }),
       invoiceHistory: [] as InvoiceHistory[],
       paymentHistoryUnsubscribe: null as null | (() => void),
       keysetCounters: useLocalStorage(

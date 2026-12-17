@@ -49,7 +49,10 @@ const witnessSatisfiesLock = (secret: string, witness: Proof["witness"]) => {
 
 export const useP2PKStore = defineStore("p2pk", {
   state: () => ({
-    p2pkKeys: useLocalStorage<P2PKKey[]>("cashu.P2PKKeys", []),
+    p2pkKeys: useLocalStorage<P2PKKey[]>("cashu.P2PKKeys", [], {
+      listenToStorageChanges: false,
+      writeDefaults: false,
+    }),
     showP2PkButtonInDrawer: useLocalStorage<boolean>(
       "cashu.p2pk.showP2PkButtonInDrawer",
       false

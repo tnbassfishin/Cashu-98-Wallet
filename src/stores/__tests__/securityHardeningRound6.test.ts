@@ -639,11 +639,43 @@ describe("Multi-Model Security Hardening Round 6", () => {
       expect(mockRequest).toHaveBeenCalled();
       expect(await cashuDb.proofs.count()).toBe(1);
       expect(localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY)).toBeNull();
+
+      // pagehide in locked Tab 2 must ALSO not wipe Tab 1's shared Dexie proofs
+      window.dispatchEvent(new Event("pagehide"));
+      await new Promise((r) => setTimeout(r, 25));
+      expect(await cashuDb.proofs.count()).toBe(1);
+      expect(localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY)).toBeNull();
+
+      // unlockVault in Tab 2 must refuse while Tab 1 holds the exclusive session lock
+      await expect(tab2Vault.unlockVault("round13-cross-tab")).rejects.toThrow(
+        /another tab/i
+      );
+      expect(tab2Vault.locked).toBe(true);
     } finally {
       Object.defineProperty(navigator, "locks", {
         value: origLocks,
         configurable: true,
       });
     }
+  });
+
+  it("does not wipe restored plaintext localStorage in lockVault when VAULT_ENABLED_KEY was already removed", async () => {
+    localStorage.setItem(
+      "cashu.mnemonic",
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    );
+    const vault = useVaultStore();
+    await vault.enableVault("round14-cross-tab-disable");
+    // Simulate another tab disabling the vault and restoring plaintext mnemonic
+    localStorage.removeItem(VAULT_ENABLED_KEY);
+    localStorage.setItem(
+      "cashu.mnemonic",
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    );
+
+    await vault.lockVault();
+    expect(vault.enabled).toBe(false);
+    expect(vault.locked).toBe(false);
+    expect(localStorage.getItem("cashu.mnemonic")).toContain("abandon");
   });
 });

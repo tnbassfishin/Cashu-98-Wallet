@@ -157,7 +157,11 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
     ),
     outgoingPayments: useLocalStorage<OutgoingPaymentCheck[]>(
       "cashu.worker.outgoing.queue",
-      []
+      [],
+      {
+        listenToStorageChanges: false,
+        writeDefaults: false,
+      }
     ),
 
     // Keep the existing key so offline-mint backoff survives upgrades.

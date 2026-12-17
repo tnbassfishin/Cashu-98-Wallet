@@ -1,5 +1,7 @@
 import { defineStore } from "pinia";
 import { JSONInt } from "@cashu/cashu-ts";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import { useWalletStore, clearAllSentTokenSubscriptions } from "./wallet";
 import { clearAllMintQuoteSubscriptions } from "./walletWebsocket";
 import { useSendTokensStore } from "./sendTokensStore";
@@ -114,61 +116,99 @@ let activeScrubPromise: Promise<void> | null = null;
 let activeStartupScrubProbe: Promise<void> | null = null;
 let sessionLockGeneration = 0;
 let releaseSessionLock: (() => void) | null = null;
-let lastObservedProtectedSecretsJson = "";
+let sessionLockSettlement: Promise<void> | null = null;
+let lastObservedProtectedSecretsFingerprint = "";
 let lastKnownVaultRevision = 0;
 
-function acquireUnlockedSessionLock(): void {
-  if (releaseSessionLock) return;
+function fingerprintProtectedSecrets(secrets: Record<string, string>): string {
+  const encoded = new TextEncoder().encode(JSON.stringify(secrets));
+  return bytesToHex(sha256(encoded));
+}
+
+function acquireExclusiveUnlockedSessionLock(): Promise<boolean> {
+  if (releaseSessionLock) return Promise.resolve(true);
   if (
     typeof navigator === "undefined" ||
     typeof navigator.locks?.request !== "function"
   ) {
-    return;
+    return Promise.resolve(true);
   }
   const gen = ++sessionLockGeneration;
-  void navigator.locks
-    .request(
-      VAULT_SESSION_LOCK_NAME,
-      { mode: "shared" },
-      () =>
-        new Promise<void>((resolve) => {
-          if (gen !== sessionLockGeneration) {
-            resolve();
+  return new Promise<boolean>((resolveAcquire) => {
+    let settled = false;
+    const done = navigator.locks
+      .request(
+        VAULT_SESSION_LOCK_NAME,
+        { mode: "exclusive", ifAvailable: true },
+        (lock) => {
+          if (!lock || gen !== sessionLockGeneration) {
+            if (!settled) {
+              settled = true;
+              resolveAcquire(false);
+            }
             return;
           }
-          releaseSessionLock = () => {
-            releaseSessionLock = null;
-            resolve();
-          };
-        })
-    )
-    .catch(() => {});
+          return new Promise<void>((resolveHold) => {
+            releaseSessionLock = () => {
+              releaseSessionLock = null;
+              resolveHold();
+            };
+            if (!settled) {
+              settled = true;
+              resolveAcquire(true);
+            }
+          });
+        }
+      )
+      .catch(() => {
+        if (!settled) {
+          settled = true;
+          resolveAcquire(true);
+        }
+      })
+      .finally(() => {
+        if (sessionLockSettlement === done) {
+          sessionLockSettlement = null;
+        }
+      });
+    sessionLockSettlement = done;
+  });
 }
 
-function releaseUnlockedSessionLock(): void {
+async function releaseUnlockedSessionLock(): Promise<void> {
   sessionLockGeneration += 1;
+  const settlement = sessionLockSettlement;
   if (releaseSessionLock) {
     const release = releaseSessionLock;
     releaseSessionLock = null;
     release();
   }
+  if (settlement) {
+    await settlement.catch(() => {});
+  }
 }
 
-function scheduleStartupDexieScrub(): void {
+function scrubDexieSecretsIfExclusive(
+  markScrubbedFlag = true,
+  requireFreshFlag = true
+): Promise<void> {
   if (
     typeof navigator === "undefined" ||
     typeof navigator.locks?.request !== "function"
   ) {
-    void scrubDexieSecrets(true);
-    return;
+    return scrubDexieSecrets(markScrubbedFlag, requireFreshFlag);
   }
-  const probe = navigator.locks
-    .request(
+  const probe = (async () => {
+    // Wait for our own tab's lock release to settle before probing exclusively
+    if (sessionLockSettlement && !releaseSessionLock) {
+      await sessionLockSettlement.catch(() => {});
+    }
+    await navigator.locks.request(
       VAULT_SESSION_LOCK_NAME,
       { mode: "exclusive", ifAvailable: true },
       async (lock) => {
         if (!lock) {
-          // Another active tab currently holds the unlocked vault session lock;
+          // Another active tab currently holds the exclusive unlocked vault session lock;
           // do not scrub shared IndexedDB proofs out from under that tab.
           return;
         }
@@ -176,14 +216,14 @@ function scheduleStartupDexieScrub(): void {
           !cachedVaultKey &&
           typeof localStorage !== "undefined" &&
           localStorage.getItem(VAULT_ENABLED_KEY) === "true" &&
-          localStorage.getItem(VAULT_ENVELOPE_FRESH_KEY) === "true" &&
-          (localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY) !== "true" ||
-            localStorage.getItem(VAULT_DEXIE_RESTORING_KEY) === "true")
+          (!requireFreshFlag ||
+            localStorage.getItem(VAULT_ENVELOPE_FRESH_KEY) === "true")
         ) {
-          await scrubDexieSecrets(true);
+          await scrubDexieSecrets(markScrubbedFlag, requireFreshFlag);
         }
       }
-    )
+    );
+  })()
     .catch(() => {})
     .finally(() => {
       if (activeStartupScrubProbe === probe) {
@@ -191,6 +231,11 @@ function scheduleStartupDexieScrub(): void {
       }
     });
   activeStartupScrubProbe = probe;
+  return probe;
+}
+
+function scheduleStartupDexieScrub(): void {
+  void scrubDexieSecretsIfExclusive(true, true);
 }
 
 async function drainActiveScrubs(): Promise<void> {
@@ -535,7 +580,10 @@ async function isDexieScrubbed(): Promise<boolean> {
   return false;
 }
 
-async function scrubDexieSecrets(markScrubbedFlag = false): Promise<void> {
+async function scrubDexieSecrets(
+  markScrubbedFlag = false,
+  requireFreshFlag = true
+): Promise<void> {
   const run = async () => {
     let txCommitted = false;
     let didScrub = false;
@@ -551,7 +599,9 @@ async function scrubDexieSecrets(markScrubbedFlag = false): Promise<void> {
         async () => {
           if (
             typeof localStorage !== "undefined" &&
-            localStorage.getItem(VAULT_ENABLED_KEY) !== "true"
+            (localStorage.getItem(VAULT_ENABLED_KEY) !== "true" ||
+              (requireFreshFlag &&
+                localStorage.getItem(VAULT_ENVELOPE_FRESH_KEY) !== "true"))
           ) {
             return;
           }
@@ -960,6 +1010,7 @@ function clearInMemorySecrets(): void {
       paymentHistory.invoiceHistory = [];
       useWalletStore().invoiceHistory = [];
     } catch {}
+    lastObservedProtectedSecretsFingerprint = "";
   } finally {
     suppressReactiveSync = false;
   }
@@ -974,7 +1025,8 @@ export async function prepareForWalletWipe(): Promise<void> {
   vaultLifecycleEpoch += 1;
   pagehideEpoch += 1;
   suppressReactiveSync = true;
-  releaseUnlockedSessionLock();
+  lastObservedProtectedSecretsFingerprint = "";
+  void releaseUnlockedSessionLock();
   cachedVaultKey = null;
   cachedVaultSalt = null;
   try {
@@ -986,7 +1038,8 @@ export async function prepareForWalletWipe(): Promise<void> {
   try {
     await drainActiveScrubs();
   } catch {}
-  releaseUnlockedSessionLock();
+  await releaseUnlockedSessionLock();
+  lastObservedProtectedSecretsFingerprint = "";
   cachedVaultKey = null;
   cachedVaultSalt = null;
   try {
@@ -1121,11 +1174,13 @@ export const useVaultStore = defineStore("vault", {
         ) {
           return;
         }
-        const currentJson = JSON.stringify(
+        const currentFingerprint = fingerprintProtectedSecrets(
           collectLiveLocalStorageSecrets(true)
         );
-        if (currentJson === lastObservedProtectedSecretsJson) return;
-        lastObservedProtectedSecretsJson = currentJson;
+        if (currentFingerprint === lastObservedProtectedSecretsFingerprint) {
+          return;
+        }
+        lastObservedProtectedSecretsFingerprint = currentFingerprint;
         markVaultEnvelopeDirty();
         // Scrub VueUse-flushed plaintext on the immediate next microtask even if
         // syncChain is currently busy awaiting IndexedDB or WebCrypto.
@@ -1216,7 +1271,8 @@ export const useVaultStore = defineStore("vault", {
           })();
         if (isVaultEnabled) {
           vaultLifecycleEpoch += 1;
-          releaseUnlockedSessionLock();
+          void releaseUnlockedSessionLock();
+          lastObservedProtectedSecretsFingerprint = "";
           cachedVaultKey = null;
           cachedVaultSalt = null;
           try {
@@ -1231,7 +1287,7 @@ export const useVaultStore = defineStore("vault", {
             (localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY) !== "true" ||
               localStorage.getItem(VAULT_DEXIE_RESTORING_KEY) === "true")
           ) {
-            void scrubDexieSecrets(true);
+            void scrubDexieSecretsIfExclusive(true, true);
           }
         }
       });
@@ -1334,6 +1390,20 @@ export const useVaultStore = defineStore("vault", {
             await clearPersistedVaultEnvelopes();
             return;
           }
+          const gotLock = await acquireExclusiveUnlockedSessionLock();
+          if (!gotLock) {
+            throw new Error(
+              "Vault is already unlocked in another tab. Close or lock the other tab first."
+            );
+          }
+          if (
+            pagehideEpoch !== startPagehideEpoch ||
+            vaultLifecycleEpoch !== startLifecycleEpoch
+          ) {
+            await releaseUnlockedSessionLock();
+            await clearPersistedVaultEnvelopes();
+            return;
+          }
           bindActiveVaultStore(this);
           try {
             localStorage.setItem(VAULT_ENABLED_KEY, "true");
@@ -1350,6 +1420,7 @@ export const useVaultStore = defineStore("vault", {
               pagehideEpoch !== startPagehideEpoch ||
               vaultLifecycleEpoch !== startLifecycleEpoch
             ) {
+              await releaseUnlockedSessionLock();
               await clearPersistedVaultEnvelopes();
               return;
             }
@@ -1359,10 +1430,12 @@ export const useVaultStore = defineStore("vault", {
                 localStorage.setItem(VAULT_STORAGE_KEY, "dexie");
                 localStorage.setItem(VAULT_ENABLED_KEY, "true");
               } catch {
+                await releaseUnlockedSessionLock();
                 await clearPersistedVaultEnvelopes();
                 throw quotaError;
               }
             } else {
+              await releaseUnlockedSessionLock();
               await clearPersistedVaultEnvelopes();
               throw quotaError;
             }
@@ -1374,14 +1447,14 @@ export const useVaultStore = defineStore("vault", {
           cachedVaultIterations = VAULT_PBKDF2_ITERATIONS;
           this.enabled = true;
           this.locked = false;
-          acquireUnlockedSessionLock();
           // Merge any live Pinia updates that occurred during async crypto/IDB so
           // we never roll back live state, then scrub plaintext localStorage.
           const mergedSecrets = {
             ...localStorageSecrets,
             ...collectLiveLocalStorageSecrets(true),
           };
-          lastObservedProtectedSecretsJson = JSON.stringify(mergedSecrets);
+          lastObservedProtectedSecretsFingerprint =
+            fingerprintProtectedSecrets(mergedSecrets);
           needsFollowUpSync =
             getVaultMutationGeneration() !== snapshotGeneration ||
             Object.keys(mergedSecrets).some(
@@ -1400,7 +1473,7 @@ export const useVaultStore = defineStore("vault", {
               cachedVaultKey = null;
               cachedVaultSalt = null;
             }
-            releaseUnlockedSessionLock();
+            await releaseUnlockedSessionLock();
             clearInMemorySecrets();
             await Promise.resolve();
             scrubPlaintextSecretsFromStorage();
@@ -1520,6 +1593,7 @@ export const useVaultStore = defineStore("vault", {
             cachedVaultKey === key &&
             activeScrubPromise === null &&
             typeof localStorage !== "undefined" &&
+            localStorage.getItem(VAULT_ENABLED_KEY) === "true" &&
             localStorage.getItem(VAULT_DEXIE_SCRUBBED_KEY) !== "true";
           // Mark locked BEFORE taking the final snapshot so all guarded Dexie/history/proof
           // writers fail closed and cannot slip an unsynced mutation past our final sync.
@@ -1551,8 +1625,6 @@ export const useVaultStore = defineStore("vault", {
                   () => !isSnapshotStillValid(),
                   true
                 );
-                lastObservedProtectedSecretsJson =
-                  JSON.stringify(localStorageSecrets);
                 if (getVaultMutationGeneration() === snapshotGeneration) {
                   break;
                 }
@@ -1568,6 +1640,20 @@ export const useVaultStore = defineStore("vault", {
               throw error;
             }
           }
+          // If another tab disabled the vault in storage while we were locking,
+          // do NOT scrub restored plaintext secrets from localStorage or Dexie.
+          if (
+            typeof localStorage !== "undefined" &&
+            localStorage.getItem(VAULT_ENABLED_KEY) !== "true"
+          ) {
+            cachedVaultKey = null;
+            cachedVaultSalt = null;
+            lastObservedProtectedSecretsFingerprint = "";
+            this.enabled = false;
+            this.locked = false;
+            await releaseUnlockedSessionLock();
+            return;
+          }
           if (
             !this.enabled ||
             !this.locked ||
@@ -1575,20 +1661,35 @@ export const useVaultStore = defineStore("vault", {
           ) {
             return;
           }
-          releaseUnlockedSessionLock();
           cachedVaultKey = null;
           cachedVaultSalt = null;
+          lastObservedProtectedSecretsFingerprint = "";
           clearInMemorySecrets();
           // Let VueUse useLocalStorage watchers flush cleared values before removing keys
           await Promise.resolve();
-          if (!this.enabled || !this.locked) return;
+          if (
+            !this.enabled ||
+            !this.locked ||
+            (typeof localStorage !== "undefined" &&
+              localStorage.getItem(VAULT_ENABLED_KEY) !== "true")
+          ) {
+            await releaseUnlockedSessionLock();
+            return;
+          }
           scrubPlaintextSecretsFromStorage();
           if (
             typeof localStorage === "undefined" ||
             localStorage.getItem(VAULT_ENVELOPE_FRESH_KEY) === "true"
           ) {
-            await scrubDexieSecrets(true);
+            // If this tab already holds the exclusive session lock, scrub while holding it
+            // and release immediately afterward; otherwise probe exclusively first.
+            if (releaseSessionLock) {
+              await scrubDexieSecrets(true, true);
+            } else {
+              await scrubDexieSecretsIfExclusive(true, true);
+            }
           }
+          await releaseUnlockedSessionLock();
         } finally {
           uiStore.unlockMutex();
         }
@@ -1664,6 +1765,25 @@ export const useVaultStore = defineStore("vault", {
           }
         };
 
+        // Acquire the exclusive cross-tab session lock BEFORE hydrating Pinia or
+        // restoring Dexie so another tab cannot concurrently hold an unlocked session
+        // or run a startup scrub during restore.
+        const gotSessionLock = await acquireExclusiveUnlockedSessionLock();
+        if (!gotSessionLock) {
+          this.locked = true;
+          throw new Error(
+            "Vault is already unlocked in another tab. Close or lock the other tab first."
+          );
+        }
+        if (
+          pagehideEpoch !== startPagehideEpoch ||
+          vaultLifecycleEpoch !== unlockEpoch
+        ) {
+          await releaseUnlockedSessionLock();
+          this.locked = true;
+          return;
+        }
+
         cachedVaultKey = key;
         cachedVaultSalt = envelope.salt;
         cachedVaultIterations = envelope.iterations;
@@ -1676,6 +1796,7 @@ export const useVaultStore = defineStore("vault", {
           vaultLifecycleEpoch !== unlockEpoch
         ) {
           clearKeyIfOwned();
+          await releaseUnlockedSessionLock();
           clearInMemorySecrets();
           await Promise.resolve();
           scrubPlaintextSecretsFromStorage();
@@ -1693,6 +1814,7 @@ export const useVaultStore = defineStore("vault", {
           vaultLifecycleEpoch !== unlockEpoch
         ) {
           clearKeyIfOwned();
+          await releaseUnlockedSessionLock();
           clearInMemorySecrets();
           await Promise.resolve();
           scrubPlaintextSecretsFromStorage();
@@ -1704,6 +1826,7 @@ export const useVaultStore = defineStore("vault", {
             await restoreDexieSecrets(payload.dexieSecrets, true);
           } catch (error) {
             clearKeyIfOwned();
+            await releaseUnlockedSessionLock();
             clearInMemorySecrets();
             await Promise.resolve();
             scrubPlaintextSecretsFromStorage();
@@ -1720,7 +1843,12 @@ export const useVaultStore = defineStore("vault", {
             clearInMemorySecrets();
             await Promise.resolve();
             scrubPlaintextSecretsFromStorage();
-            await scrubDexieSecrets(true);
+            if (releaseSessionLock) {
+              await scrubDexieSecrets(true, false);
+              await releaseUnlockedSessionLock();
+            } else {
+              await scrubDexieSecretsIfExclusive(true, false);
+            }
             this.locked = true;
             return;
           }
@@ -1739,6 +1867,7 @@ export const useVaultStore = defineStore("vault", {
           vaultLifecycleEpoch !== unlockEpoch
         ) {
           clearKeyIfOwned();
+          await releaseUnlockedSessionLock();
           clearInMemorySecrets();
           await Promise.resolve();
           scrubPlaintextSecretsFromStorage();
@@ -1747,8 +1876,7 @@ export const useVaultStore = defineStore("vault", {
         }
         this.enabled = true;
         this.locked = false;
-        acquireUnlockedSessionLock();
-        lastObservedProtectedSecretsJson = JSON.stringify(
+        lastObservedProtectedSecretsFingerprint = fingerprintProtectedSecrets(
           collectLiveLocalStorageSecrets(true)
         );
         try {
@@ -1862,164 +1990,193 @@ export const useVaultStore = defineStore("vault", {
             }
           }
 
-          const dexieWasScrubbed = await isDexieScrubbed();
-          if (
-            !this.enabled ||
-            pagehideEpoch !== startPagehideEpoch ||
-            vaultLifecycleEpoch !== disableEpoch
-          ) {
-            this.locked = true;
-            return;
+          // Hold the exclusive cross-tab session lock across Dexie restore, backup,
+          // plaintext persistence, and envelope removal so no other tab can launch a
+          // startup scrub mid-disable.
+          const alreadyHeldLock = Boolean(releaseSessionLock);
+          const gotDisableLock = await acquireExclusiveUnlockedSessionLock();
+          if (!gotDisableLock) {
+            throw new Error(
+              "Vault is currently unlocked in another tab. Close or lock the other tab before disabling."
+            );
           }
+          const releaseLockIfAcquiredHere = async () => {
+            if (!alreadyHeldLock || !this.enabled || this.locked) {
+              await releaseUnlockedSessionLock();
+            }
+          };
 
-          let didRestoreDexie = false;
-          if (wasLocked && dexieWasScrubbed && payload.dexieSecrets) {
-            await restoreDexieSecrets(payload.dexieSecrets, true);
-            didRestoreDexie = true;
+          try {
+            const dexieWasScrubbed = await isDexieScrubbed();
             if (
+              !this.enabled ||
               pagehideEpoch !== startPagehideEpoch ||
               vaultLifecycleEpoch !== disableEpoch
             ) {
-              // pagehide fired mid-restore: re-scrub restored plaintext and keep vault enabled/locked
-              clearInMemorySecrets();
-              await Promise.resolve();
-              scrubPlaintextSecretsFromStorage();
-              await scrubDexieSecrets(true);
               this.locked = true;
               return;
             }
-          }
 
-          // Ensure Dexie holds the newest envelope revision BEFORE freeing
-          // VAULT_ENVELOPE_KEY quota, never overwriting a newer Dexie record
-          // with an older localStorage copy.
-          let dexieHasLatestBackup = false;
-          let currentLsEnvelopeRaw: string | null = null;
-          if (typeof localStorage !== "undefined") {
-            currentLsEnvelopeRaw = localStorage.getItem(VAULT_ENVELOPE_KEY);
-            const lsRev = Number(localStorage.getItem(VAULT_REVISION_KEY)) || 0;
-            try {
-              const existing = await cashuDb.vault.get("primary");
-              const dexieRev = Number(existing?.revision) || 0;
+            let didRestoreDexie = false;
+            if (wasLocked && dexieWasScrubbed && payload.dexieSecrets) {
+              await restoreDexieSecrets(payload.dexieSecrets, true);
+              didRestoreDexie = true;
               if (
-                currentLsEnvelopeRaw &&
-                (!existing?.envelope || lsRev >= dexieRev)
+                pagehideEpoch !== startPagehideEpoch ||
+                vaultLifecycleEpoch !== disableEpoch
               ) {
-                const parsedLsEnvelope = validateEnvelope(
-                  JSON.parse(currentLsEnvelopeRaw)
-                );
-                await cashuDb.vault.put({
-                  id: "primary",
-                  envelope: parsedLsEnvelope,
-                  revision: Math.max(lsRev, dexieRev),
-                });
-                dexieHasLatestBackup = true;
-              } else if (existing?.envelope) {
-                dexieHasLatestBackup = true;
-              } else {
-                await cashuDb.vault.put({
-                  id: "primary",
-                  envelope,
-                  revision: lsRev,
-                });
-                dexieHasLatestBackup = true;
-              }
-            } catch {}
-            if (
-              pagehideEpoch !== startPagehideEpoch ||
-              vaultLifecycleEpoch !== disableEpoch
-            ) {
-              if (didRestoreDexie) {
+                // pagehide fired mid-restore: re-scrub restored plaintext and keep vault enabled/locked
                 clearInMemorySecrets();
                 await Promise.resolve();
                 scrubPlaintextSecretsFromStorage();
-                await scrubDexieSecrets(true);
+                if (releaseSessionLock) {
+                  await scrubDexieSecrets(true, false);
+                } else {
+                  await scrubDexieSecretsIfExclusive(true, false);
+                }
+                this.locked = true;
+                return;
               }
-              this.locked = true;
-              return;
             }
-          }
 
-          // Capture live unlocked secrets SYNCHRONOUSLY after all IndexedDB awaits
-          // so no concurrent secret mutation can be rolled back.
-          const secretsToPersist = wasLocked
-            ? payload.localStorageSecrets
-            : collectLiveLocalStorageSecrets(true);
-
-          if (typeof localStorage !== "undefined") {
-            let removedLsEnvelope = false;
-            if (dexieHasLatestBackup && currentLsEnvelopeRaw) {
-              localStorage.removeItem(VAULT_ENVELOPE_KEY);
+            // Ensure Dexie holds the newest envelope revision BEFORE freeing
+            // VAULT_ENVELOPE_KEY quota, never overwriting a newer Dexie record
+            // with an older localStorage copy.
+            let dexieHasLatestBackup = false;
+            let currentLsEnvelopeRaw: string | null = null;
+            if (typeof localStorage !== "undefined") {
+              currentLsEnvelopeRaw = localStorage.getItem(VAULT_ENVELOPE_KEY);
+              const lsRev =
+                Number(localStorage.getItem(VAULT_REVISION_KEY)) || 0;
               try {
-                localStorage.setItem(VAULT_STORAGE_KEY, "dexie");
-                removedLsEnvelope = true;
-              } catch (pointerError) {
-                try {
-                  localStorage.setItem(
-                    VAULT_ENVELOPE_KEY,
-                    currentLsEnvelopeRaw
-                  );
-                } catch {}
-                if (didRestoreDexie) {
-                  await scrubDexieSecrets(true);
-                }
-                throw pointerError;
-              }
-            }
-            try {
-              for (const [key, value] of Object.entries(secretsToPersist)) {
+                const existing = await cashuDb.vault.get("primary");
+                const dexieRev = Number(existing?.revision) || 0;
                 if (
-                  VAULT_PROTECTED_KEY_SET.has(key) &&
-                  typeof value === "string"
+                  currentLsEnvelopeRaw &&
+                  (!existing?.envelope || lsRev >= dexieRev)
                 ) {
-                  localStorage.setItem(key, value);
+                  const parsedLsEnvelope = validateEnvelope(
+                    JSON.parse(currentLsEnvelopeRaw)
+                  );
+                  await cashuDb.vault.put({
+                    id: "primary",
+                    envelope: parsedLsEnvelope,
+                    revision: Math.max(lsRev, dexieRev),
+                  });
+                  dexieHasLatestBackup = true;
+                } else if (existing?.envelope) {
+                  dexieHasLatestBackup = true;
+                } else {
+                  await cashuDb.vault.put({
+                    id: "primary",
+                    envelope,
+                    revision: lsRev,
+                  });
+                  dexieHasLatestBackup = true;
+                }
+              } catch {}
+              if (
+                pagehideEpoch !== startPagehideEpoch ||
+                vaultLifecycleEpoch !== disableEpoch
+              ) {
+                if (didRestoreDexie) {
+                  clearInMemorySecrets();
+                  await Promise.resolve();
+                  scrubPlaintextSecretsFromStorage();
+                  if (releaseSessionLock) {
+                    await scrubDexieSecrets(true, false);
+                  } else {
+                    await scrubDexieSecretsIfExclusive(true, false);
+                  }
+                }
+                this.locked = true;
+                return;
+              }
+            }
+
+            // Capture live unlocked secrets SYNCHRONOUSLY after all IndexedDB awaits
+            // so no concurrent secret mutation can be rolled back.
+            const secretsToPersist = wasLocked
+              ? payload.localStorageSecrets
+              : collectLiveLocalStorageSecrets(true);
+
+            if (typeof localStorage !== "undefined") {
+              let removedLsEnvelope = false;
+              if (dexieHasLatestBackup && currentLsEnvelopeRaw) {
+                localStorage.removeItem(VAULT_ENVELOPE_KEY);
+                try {
+                  localStorage.setItem(VAULT_STORAGE_KEY, "dexie");
+                  removedLsEnvelope = true;
+                } catch (pointerError) {
+                  try {
+                    localStorage.setItem(
+                      VAULT_ENVELOPE_KEY,
+                      currentLsEnvelopeRaw
+                    );
+                  } catch {}
+                  if (didRestoreDexie) {
+                    await scrubDexieSecrets(true, false);
+                  }
+                  throw pointerError;
                 }
               }
-            } catch (error) {
-              scrubPlaintextSecretsFromStorage();
-              if (!removedLsEnvelope && currentLsEnvelopeRaw) {
-                try {
-                  localStorage.setItem(
-                    VAULT_ENVELOPE_KEY,
-                    currentLsEnvelopeRaw
-                  );
-                } catch {}
+              try {
+                for (const [key, value] of Object.entries(secretsToPersist)) {
+                  if (
+                    VAULT_PROTECTED_KEY_SET.has(key) &&
+                    typeof value === "string"
+                  ) {
+                    localStorage.setItem(key, value);
+                  }
+                }
+              } catch (error) {
+                scrubPlaintextSecretsFromStorage();
+                if (!removedLsEnvelope && currentLsEnvelopeRaw) {
+                  try {
+                    localStorage.setItem(
+                      VAULT_ENVELOPE_KEY,
+                      currentLsEnvelopeRaw
+                    );
+                  } catch {}
+                }
+                if (didRestoreDexie) {
+                  await scrubDexieSecrets(true, false);
+                }
+                throw error;
               }
-              if (didRestoreDexie) {
-                await scrubDexieSecrets(true);
-              }
-              throw error;
             }
-          }
 
-          // Synchronously commit vault disablement before hydrating plaintext stores
-          // or deleting envelopes so a late pagehide cannot start a new Dexie scrub.
-          vaultLifecycleEpoch += 1;
-          releaseUnlockedSessionLock();
-          cachedVaultKey = null;
-          cachedVaultSalt = null;
-          this.enabled = false;
-          this.locked = false;
-          if (typeof localStorage !== "undefined") {
-            localStorage.removeItem(VAULT_ENABLED_KEY);
-            localStorage.removeItem(VAULT_ENVELOPE_FRESH_KEY);
-            localStorage.removeItem(VAULT_DEXIE_SCRUBBED_KEY);
-            localStorage.removeItem(VAULT_DEXIE_RESTORING_KEY);
-          }
-          await syncChain.catch(() => {});
-          await drainActiveScrubs();
-          if (wasLocked) {
-            await hydrateStoresFromSecrets(secretsToPersist, false);
-            if (!dexieWasScrubbed) {
-              await refreshDexieBackedStores();
+            // Synchronously commit vault disablement before hydrating plaintext stores
+            // or deleting envelopes so a late pagehide cannot start a new Dexie scrub.
+            vaultLifecycleEpoch += 1;
+            cachedVaultKey = null;
+            cachedVaultSalt = null;
+            lastObservedProtectedSecretsFingerprint = "";
+            this.enabled = false;
+            this.locked = false;
+            if (typeof localStorage !== "undefined") {
+              localStorage.removeItem(VAULT_ENABLED_KEY);
+              localStorage.removeItem(VAULT_ENVELOPE_FRESH_KEY);
+              localStorage.removeItem(VAULT_DEXIE_SCRUBBED_KEY);
+              localStorage.removeItem(VAULT_DEXIE_RESTORING_KEY);
             }
-          }
-          await clearPersistedVaultEnvelopes();
-          try {
-            if (useWalletStore().mnemonic) {
-              void useNostrStore().initSigner();
+            await syncChain.catch(() => {});
+            await drainActiveScrubs();
+            if (wasLocked) {
+              await hydrateStoresFromSecrets(secretsToPersist, false);
+              if (!dexieWasScrubbed) {
+                await refreshDexieBackedStores();
+              }
             }
-          } catch {}
+            await clearPersistedVaultEnvelopes();
+            try {
+              if (useWalletStore().mnemonic) {
+                void useNostrStore().initSigner();
+              }
+            } catch {}
+          } finally {
+            await releaseLockIfAcquiredHere();
+          }
         } finally {
           if (holdsMutex) {
             uiStore.unlockMutex();
@@ -2031,9 +2188,9 @@ export const useVaultStore = defineStore("vault", {
     async resetVaultStateForRestore(): Promise<void> {
       return runSerializedLifecycle(async () => {
         vaultLifecycleEpoch += 1;
-        releaseUnlockedSessionLock();
         cachedVaultKey = null;
         cachedVaultSalt = null;
+        lastObservedProtectedSecretsFingerprint = "";
         this.enabled = false;
         this.locked = false;
         if (typeof localStorage !== "undefined") {
@@ -2045,6 +2202,7 @@ export const useVaultStore = defineStore("vault", {
         await syncChain.catch(() => {});
         await drainActiveScrubs();
         await clearPersistedVaultEnvelopes();
+        await releaseUnlockedSessionLock();
         this.enabled = false;
         this.locked = false;
       });

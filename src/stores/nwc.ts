@@ -84,7 +84,10 @@ const NWC_MAX_TRACKED_REQUEST_IDS = 1000;
 export const useNWCStore = defineStore("nwc", {
   state: () => ({
     nwcEnabled: useLocalStorage<boolean>("cashu.nwc.enabled", false),
-    connections: useLocalStorage<NWCConnection[]>("cashu.nwc.connections", []),
+    connections: useLocalStorage<NWCConnection[]>("cashu.nwc.connections", [], {
+      listenToStorageChanges: false,
+      writeDefaults: false,
+    }),
     seenCommandsUntil: useLocalStorage<number>(
       "cashu.nwc.seenCommandsUntil",
       0

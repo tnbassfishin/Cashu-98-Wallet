@@ -105,11 +105,18 @@ export const useNostrStore = defineStore("nostr", {
         SignerType.SEED
       ),
       nip07signer: {} as NDKNip07Signer,
-      nip46Token: useLocalStorage<string>("cashu.ndk.nip46Token", ""),
+      nip46Token: useLocalStorage<string>("cashu.ndk.nip46Token", "", {
+        listenToStorageChanges: false,
+        writeDefaults: false,
+      }),
       nip46signer: {} as NDKNip46Signer,
       privateKeySignerPrivateKey: useLocalStorage<string>(
         "cashu.ndk.privateKeySignerPrivateKey",
-        ""
+        "",
+        {
+          listenToStorageChanges: false,
+          writeDefaults: false,
+        }
       ),
       // Ephemeral in-memory only; derived on demand from wallet seed.
       seedSignerPrivateKey: "",
