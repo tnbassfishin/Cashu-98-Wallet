@@ -534,8 +534,7 @@ export default defineComponent({
       isOffline.value = true;
     };
     const isStaging = computed(
-      () =>
-        typeof location !== "undefined" && location.host.includes("staging")
+      () => typeof location !== "undefined" && location.host.includes("staging")
     );
 
     const refreshWallet = () => {
@@ -591,8 +590,8 @@ export default defineComponent({
               ? 0
               : (current + 1) % items.length
             : current <= 0
-              ? items.length - 1
-              : current - 1;
+            ? items.length - 1
+            : current - 1;
         items[next]?.focus();
         return;
       }

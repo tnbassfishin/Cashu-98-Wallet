@@ -48,41 +48,41 @@
           control-color="primary"
           class="welcome-wizard-carousel"
         >
-        <q-carousel-slide :name="0">
-          <WelcomeSlide1 />
-        </q-carousel-slide>
-        <q-carousel-slide :name="1">
-          <WelcomeSlide2 />
-        </q-carousel-slide>
-        <q-carousel-slide :name="2">
-          <WelcomeSlideChoice />
-        </q-carousel-slide>
-        <!-- New wallet flow: seed display at slide 3 -->
-        <q-carousel-slide
-          :name="3"
-          v-if="welcomeStore.onboardingPath === 'new'"
-        >
-          <WelcomeSlide3 />
-        </q-carousel-slide>
-        <!-- Recover flow: seed input at slide 3 -->
-        <q-carousel-slide
-          :name="3"
-          v-else-if="welcomeStore.onboardingPath === 'recover'"
-        >
-          <WelcomeRecoverSeed />
-        </q-carousel-slide>
-        <!-- Mints setup at slide 4 (both paths) -->
-        <q-carousel-slide :name="4" v-if="welcomeStore.onboardingPath">
-          <WelcomeMintSetup />
-        </q-carousel-slide>
-        <!-- Recover flow: restore ecash at slide 5 -->
-        <q-carousel-slide
-          :name="5"
-          v-if="welcomeStore.onboardingPath === 'recover'"
-        >
-          <WelcomeRestoreEcash />
-        </q-carousel-slide>
-      </q-carousel>
+          <q-carousel-slide :name="0">
+            <WelcomeSlide1 />
+          </q-carousel-slide>
+          <q-carousel-slide :name="1">
+            <WelcomeSlide2 />
+          </q-carousel-slide>
+          <q-carousel-slide :name="2">
+            <WelcomeSlideChoice />
+          </q-carousel-slide>
+          <!-- New wallet flow: seed display at slide 3 -->
+          <q-carousel-slide
+            :name="3"
+            v-if="welcomeStore.onboardingPath === 'new'"
+          >
+            <WelcomeSlide3 />
+          </q-carousel-slide>
+          <!-- Recover flow: seed input at slide 3 -->
+          <q-carousel-slide
+            :name="3"
+            v-else-if="welcomeStore.onboardingPath === 'recover'"
+          >
+            <WelcomeRecoverSeed />
+          </q-carousel-slide>
+          <!-- Mints setup at slide 4 (both paths) -->
+          <q-carousel-slide :name="4" v-if="welcomeStore.onboardingPath">
+            <WelcomeMintSetup />
+          </q-carousel-slide>
+          <!-- Recover flow: restore ecash at slide 5 -->
+          <q-carousel-slide
+            :name="5"
+            v-if="welcomeStore.onboardingPath === 'recover'"
+          >
+            <WelcomeRestoreEcash />
+          </q-carousel-slide>
+        </q-carousel>
       </div>
 
       <div

@@ -59,7 +59,9 @@
         <template v-slot:header="{ expanded }">
           <q-item-section
             class="item-center text-center wallet-ledger-toggle"
-            :aria-label="expanded ? 'Collapse wallet ledger' : 'Expand wallet ledger'"
+            :aria-label="
+              expanded ? 'Collapse wallet ledger' : 'Expand wallet ledger'
+            "
           >
             <span class="wallet-ledger-chevron"
               ><q-icon

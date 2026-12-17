@@ -1457,8 +1457,7 @@ body[data-theme="win98"] {
     padding: 3px 8px;
     text-align: left;
     box-shadow: inset -1px -1px 0 var(--w98-dark),
-      inset 1px 1px 0 var(--w98-light),
-      inset -2px -2px 0 var(--w98-shadow);
+      inset 1px 1px 0 var(--w98-light), inset -2px -2px 0 var(--w98-shadow);
 
     &--type {
       width: 56px;
@@ -1988,7 +1987,6 @@ body[data-theme="win98"] {
   .seed-phrase-slide,
   .mint-setup-slide,
   .recover-slide,
-  .recover-seed-slide,
   .restore-ecash-slide {
     background: $w98-face !important;
     color: $w98-dark !important;
@@ -2390,7 +2388,6 @@ body[data-theme="win98"] {
     .seed-phrase-slide,
     .mint-setup-slide,
     .recover-slide,
-    .recover-seed-slide,
     .restore-ecash-slide {
       padding: 16px 16px max(16px, env(safe-area-inset-bottom, 0px)) 16px !important;
       height: auto !important;
@@ -2430,7 +2427,7 @@ body[data-theme="win98"] {
 }
 
 // ============================================================================
-// Pass 2 Craft: Inner Transaction Flows, Mint Registry, Setup Wizard & Control Panel
+// Core Transaction Flows, Mint Registry, Setup Wizard & Control Panel
 // ============================================================================
 body[data-theme="win98"] {
   // Snap tab panels, carousels, and receive/pay content instantly (zero modern slide)
@@ -2762,10 +2759,8 @@ body[data-theme="win98"] {
       [data-testid="onboarding-next"]:not(.disabled) {
         color: var(--w98-selection) !important;
         box-shadow: inset -1px -1px 0 var(--w98-dark),
-          inset 1px 1px 0 var(--w98-dark),
-          inset -2px -2px 0 var(--w98-dark),
-          inset 2px 2px 0 var(--w98-light),
-          inset -3px -3px 0 var(--w98-shadow),
+          inset 1px 1px 0 var(--w98-dark), inset -2px -2px 0 var(--w98-dark),
+          inset 2px 2px 0 var(--w98-light), inset -3px -3px 0 var(--w98-shadow),
           inset 3px 3px 0 var(--w98-highlight) !important;
       }
     }
@@ -2842,7 +2837,7 @@ body[data-theme="win98"] {
 }
 
 // ============================================================================
-// Pass 3 Craft: Bearer Voucher, Mint Inspector Contrast, Segmented Progress & Fault States
+// Bearer Ecash Voucher, Mint Inspector, Segmented Progress & Fault Screens
 // ============================================================================
 body[data-theme="win98"] {
   // 1. Bearer Ecash Voucher (replaces frosted-glass TokenStringRender card)
@@ -3194,7 +3189,7 @@ body[data-theme="win98"] {
 }
 
 // ============================================================================
-// Pass 4 Craft: Final Contrast Sweep, Receipt Wells, Security Prompt & Drag Cursor
+// Paste Inputs, Ledger Receipt Wells, Ratings, Security Prompt & Window Drag
 // ============================================================================
 body[data-theme="win98"] {
   // Desktop window drag affordance on Win98 titlebar
@@ -3567,7 +3562,7 @@ body[data-theme="win98"] {
 }
 
 // ============================================================================
-// Pass 5 Craft: Seed Recovery P0 Fix, Mint CRUD/NWC Dialogs & Final Surface Polish
+// Seed Recovery, Seed Backup Actions & Mint CRUD / NWC Utility Dialogs
 // ============================================================================
 body[data-theme="win98"] {
   // 1. P0 Fix: WelcomeRecoverSeed (.recover-slide) — make 12-word seed inputs crisp & legible

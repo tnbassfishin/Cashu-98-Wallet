@@ -63,4 +63,4 @@ See [SECURITY.md](./SECURITY.md) for vulnerability reporting, bearer-ecash safet
 
 ## License & Attribution
 
-Built on [cashubtc/cashu.me](https://github.com/cashubtc/cashu.me) and released under the [MIT License](./LICENSE.md).
+Built on [cashubtc/cashu.me](https://github.com/cashubtc/cashu.me) and released under the [MIT License](./LICENSE).
