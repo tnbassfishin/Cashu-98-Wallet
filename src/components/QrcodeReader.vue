@@ -144,10 +144,13 @@ export default {
 };
 </script>
 <template>
-  <q-card>
-    <div class="text-center">
+  <q-card class="qr-reader-card">
+    <div class="win98-qr-titlebar" aria-hidden="true">
+      <span>Scan QR Code</span>
+    </div>
+    <div class="text-center qr-reader-body">
       <!-- v-show, not v-if: the scanner needs the video element on mount -->
-      <div v-show="!cameraErrorKey">
+      <div v-show="!cameraErrorKey" class="qr-video-frame">
         <video ref="cameraEl" style="width: 100%"></video>
       </div>
       <div v-if="cameraErrorKey" class="q-pa-md text-body2">
@@ -161,7 +164,7 @@ export default {
             v-if="urDecoderProgress > 0"
             :value="urDecoderProgress"
             :indeterminate="urDecoderProgress === 0"
-            class="q-mt-none"
+            class="q-mt-none qr-ur-progress"
             color="secondary"
           >
             <div class="absolute-full flex flex-center">
@@ -169,7 +172,7 @@ export default {
                 color="white"
                 text-color="secondary"
                 style="font-size: 1rem; padding: 5px"
-                class="text-weight-bold"
+                class="text-weight-bold qr-ur-badge"
                 :label="
                   $t('QrcodeReader.progress.text', {
                     percentage: $t('QrcodeReader.progress.percentage', {
@@ -187,7 +190,7 @@ export default {
         </div>
       </div>
     </div>
-    <div class="row q-my-sm">
+    <div class="row q-my-sm qr-reader-actions">
       <q-btn
         unelevated
         v-if="canPasteFromClipboard"
@@ -202,3 +205,9 @@ export default {
     </div>
   </q-card>
 </template>
+
+<style scoped>
+.win98-qr-titlebar {
+  display: none;
+}
+</style>

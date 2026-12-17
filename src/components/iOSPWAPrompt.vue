@@ -16,6 +16,7 @@
         <q-btn
           flat
           icon="close"
+          aria-label="Dismiss"
           @click="closePrompt"
           size="sm"
           class="close-btn tap-target q-px-sm"

@@ -117,17 +117,9 @@
           <q-item
             clickable
             @click="toggleMintSelection(mint.url)"
-            class="mint-card cursor-pointer"
-            :style="{
-              'border-radius': '10px',
-              border: selectedMints.has(mint.url)
-                ? '1px solid var(--q-primary)'
-                : '1px solid rgba(128, 128, 128, 0.2)',
-              padding: '0px',
-              position: 'relative',
-              'background-color': selectedMints.has(mint.url)
-                ? 'rgba(var(--q-primary-rgb), 0.1)'
-                : 'transparent',
+            class="mint-card restore-mint-card cursor-pointer"
+            :class="{
+              'restore-mint-card--selected': selectedMints.has(mint.url),
             }"
             :disable="(onboarding ? false : !isMnemonicValid) || restoringState"
           >
@@ -153,7 +145,7 @@
                       class="q-mr-sm"
                     >
                       <q-img
-                        spinner-color="white"
+                        spinner-color="primary"
                         spinner-size="xs"
                         :src="getMintIconUrl(mint)"
                         alt="Mint Icon"
@@ -207,7 +199,7 @@
                     <q-linear-progress
                       :value="restoreProgress"
                       color="primary"
-                      style="height: 4px; border-radius: 2px"
+                      class="restore-progress-bar"
                     />
                   </div>
                 </div>
@@ -535,5 +527,23 @@ export default defineComponent({
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.restore-mint-card {
+  border-radius: 10px;
+  border: 1px solid rgba(128, 128, 128, 0.2);
+  padding: 0;
+  position: relative;
+  background-color: transparent;
+}
+
+.restore-mint-card--selected {
+  border-color: var(--q-primary);
+  background-color: rgba(var(--q-primary-rgb), 0.1);
+}
+
+.restore-progress-bar {
+  height: 4px;
+  border-radius: 2px;
 }
 </style>

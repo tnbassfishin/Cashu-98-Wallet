@@ -3816,3 +3816,149 @@ body[data-theme="win98"] {
     }
   }
 }
+
+// ============================================================================
+// PWA Install Balloons, QR Capture Window, Desktop Sheets & Restore Progress
+// ============================================================================
+body[data-theme="win98"] {
+  // 1. iOS & Android PWA Install Prompts -> Classic Win98 System-Tray Balloons
+  .pwa-prompt {
+    animation: none !important;
+    bottom: calc(52px + env(safe-area-inset-bottom, 0px));
+
+    &.android-pwa-prompt {
+      bottom: auto;
+      top: 38px;
+    }
+
+    .pwa-prompt-content {
+      background: var(--w98-tooltip-bg) !important;
+      color: var(--w98-ink) !important;
+      border: 1px solid var(--w98-dark) !important;
+      border-radius: 0 !important;
+      box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.35);
+      gap: 6px;
+      font-family: var(--w98-font-ui);
+      font-size: 12px;
+
+      .q-icon {
+        color: var(--w98-selection) !important;
+      }
+
+      .close-btn {
+        width: 22px !important;
+        height: 20px !important;
+        min-width: 22px !important;
+        min-height: 20px !important;
+        padding: 0 !important;
+        background: var(--w98-face) !important;
+        color: var(--w98-ink) !important;
+        @include w98-outset;
+      }
+    }
+
+    .pwa-prompt-arrow {
+      border-top-color: var(--w98-dark);
+      border-bottom-color: var(--w98-dark);
+    }
+  }
+
+  // 2. Center Bottom-Positioned Sheets on Desktop (keep clear of Win98 Taskbar)
+  @media (min-width: 640px) {
+    .q-dialog__inner--bottom {
+      align-items: center !important;
+      padding: 20px !important;
+    }
+  }
+
+  .bottom-sheet .bottom-sheet-actions {
+    border-top: 1px solid var(--w98-shadow);
+    box-shadow: inset 0 1px 0 var(--w98-light);
+    padding-top: 10px !important;
+    padding-bottom: 10px !important;
+  }
+
+  // 3. QrcodeReader -> Authentic Win98 Video Capture Dialog
+  .qr-reader-card {
+    padding: 3px !important;
+    width: min(440px, 92vw);
+    background: var(--w98-face) !important;
+    color: var(--w98-ink) !important;
+
+    .win98-qr-titlebar {
+      display: flex !important;
+      align-items: center;
+      height: 24px;
+      padding: 2px 8px;
+      margin-bottom: 6px;
+      background: linear-gradient(
+        90deg,
+        var(--w98-title-active-a) 0%,
+        var(--w98-title-active-b) 100%
+      );
+      color: var(--w98-light);
+      font-family: var(--w98-font-ui);
+      font-size: 12px;
+      font-weight: 700;
+      user-select: none;
+    }
+
+    .qr-reader-body {
+      padding: 4px 6px 6px 6px;
+    }
+
+    .qr-video-frame {
+      background: #000000;
+      padding: 2px;
+      @include w98-inset;
+
+      video {
+        border-radius: 0 !important;
+        display: block;
+      }
+    }
+
+    .qr-ur-progress {
+      height: 24px !important;
+      margin-top: 8px !important;
+    }
+
+    .qr-ur-badge {
+      background: var(--w98-tooltip-bg) !important;
+      color: var(--w98-ink) !important;
+      border: 1px solid var(--w98-dark);
+      font-family: var(--w98-font-mono) !important;
+      font-variant-numeric: tabular-nums;
+      font-size: 11px !important;
+      padding: 1px 6px !important;
+    }
+
+    .qr-reader-actions {
+      margin: 6px 0 0 0 !important;
+      padding: 8px 6px 6px 6px;
+      border-top: 1px solid var(--w98-shadow);
+      box-shadow: inset 0 1px 0 var(--w98-light);
+
+      .q-btn {
+        min-width: 82px;
+        background: var(--w98-face) !important;
+        color: var(--w98-ink) !important;
+        @include w98-outset;
+      }
+    }
+  }
+
+  // 4. RestoreView Selected Mint Cards & Unclipped Win98 Segmented Progress
+  .restore-mint-card--selected {
+    background: #eef4ff !important;
+    box-shadow: inset -1px -1px 0 var(--w98-selection),
+      inset 1px 1px 0 var(--w98-selection),
+      inset -2px -2px 0 var(--w98-selection),
+      inset 2px 2px 0 var(--w98-selection) !important;
+  }
+
+  .restore-progress-bar {
+    height: 14px !important;
+    border-radius: 0 !important;
+  }
+}

@@ -17,6 +17,7 @@
           round
           dense
           icon="close"
+          aria-label="Close"
           class="bottom-sheet-close"
           v-close-popup
         />
