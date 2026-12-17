@@ -25,6 +25,7 @@ import { createSubpaymentHistoryQuote } from "src/js/invoice-history";
 import { usePaymentHistoryStore } from "./paymentHistory";
 import { useTransactionWorkerStore } from "src/stores/transactionWorker";
 import { decodeBolt12Offer } from "src/js/bolt12";
+import { verifyBolt11UnitAmountAgainstMsat } from "./walletBolt11";
 
 // BOLT12: reusable offers
 
@@ -105,6 +106,13 @@ export async function requestMintBolt12(
             "BOLT12 offer amount does not match requested amount."
           );
         }
+      } else if (mintWallet.unit === "usd" || mintWallet.unit === "eur") {
+        verifyBolt11UnitAmountAgainstMsat(
+          mintWallet.unit,
+          amount,
+          offerAmountMsat,
+          { mintUrl: mintWallet.mint.mintUrl }
+        );
       }
     }
 

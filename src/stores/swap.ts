@@ -14,6 +14,7 @@ import token from "src/js/token";
 import { i18n } from "../boot/i18n";
 import * as bolt11Decoder from "light-bolt11-decoder";
 import { verifyBolt11UnitAmountAgainstMsat } from "./walletBolt11";
+import { cashuDb } from "./dexie";
 
 export const MAX_SWAP_FEE_RESERVE_RATIO = 0.05;
 export const MIN_SWAP_FEE_RESERVE_FLOOR = 10;
@@ -209,6 +210,8 @@ export const useSwapStore = defineStore("swap", {
       }
 
       this.swapBlocking = true;
+      let newlyInsertedSecrets: string[] = [];
+      let createdMintQuoteId: string | null = null;
       try {
         const proofs = token.getProofs(tokenJson);
         if (!proofs.length) {
@@ -319,6 +322,17 @@ export const useSwapStore = defineStore("swap", {
         if (!meltQuote.request) {
           meltQuote.request = mintQuote.request;
         }
+        // Record which external secrets are not already in IndexedDB so a
+        // failed melt rolls back unverified external proofs cleanly without
+        // touching previously owned proofs or active PENDING melt reservations.
+        const existingRows = await cashuDb.proofs.bulkGet(
+          proofs.map((p) => p.secret)
+        );
+        newlyInsertedSecrets = proofs
+          .filter((_, idx) => !existingRows[idx])
+          .map((p) => p.secret);
+        createdMintQuoteId = mintQuote.quote;
+
         // Persist external bearer proofs into IndexedDB before melting so
         // exact-match melt paths can safely reserve and recover them on failure/reload.
         await proofsStore.addMissingProofs(proofs);
@@ -326,9 +340,43 @@ export const useSwapStore = defineStore("swap", {
         await walletStore.melt(proofs, meltQuote, fromWallet);
 
         await walletStore.checkInvoiceBolt11(mintQuote.quote);
+        return true;
       } catch (e) {
+        // Roll back newly inserted unreserved external proofs so forged/spent
+        // swap tokens cannot poison the user's wallet balance or cause spend DoS.
+        let keptAnyReserved = false;
+        if (newlyInsertedSecrets.length > 0) {
+          try {
+            const currentRows = await cashuDb.proofs.bulkGet(
+              newlyInsertedSecrets
+            );
+            const unreservedToRollback: any[] = [];
+            for (const row of currentRows) {
+              if (!row) continue;
+              if (row.reserved) {
+                keptAnyReserved = true;
+              } else {
+                unreservedToRollback.push(row);
+              }
+            }
+            if (unreservedToRollback.length > 0) {
+              await proofsStore.removeProofs(unreservedToRollback);
+            }
+          } catch (rollbackError) {
+            console.error(
+              "Failed to roll back unverified swap proofs",
+              rollbackError
+            );
+          }
+        }
+        if (createdMintQuoteId && !keptAnyReserved) {
+          useTransactionWorkerStore().removeInvoiceFromChecker?.(
+            createdMintQuoteId
+          );
+        }
         console.error("Error swapping", e);
         notifyError(i18n.global.t("swap.swap_error_text"));
+        return false;
       } finally {
         this.swapBlocking = false;
       }

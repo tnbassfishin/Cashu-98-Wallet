@@ -225,7 +225,10 @@ export const useReceiveTokensStore = defineStore("receiveTokensStore", {
         // add the mint
         await mintStore.addMint({ url: token.getMint(tokenJson) });
       }
-      await useSwapStore().meltProofsToMint(tokenJson, mint);
+      const swapped = await useSwapStore().meltProofsToMint(tokenJson, mint);
+      if (!swapped) {
+        throw new Error("Swap to selected mint failed");
+      }
       receiveStore.showReceiveTokens = false;
       uiStore.closeDialogs();
     },

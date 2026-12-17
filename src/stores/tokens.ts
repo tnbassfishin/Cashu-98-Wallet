@@ -2,6 +2,7 @@ import { date } from "quasar";
 import { defineStore } from "pinia";
 import { liveQuery } from "dexie";
 import { cashuDb } from "./dexie";
+import { markVaultEnvelopeDirty } from "./vaultState";
 import {
   JSONInt,
   Proof,
@@ -75,6 +76,7 @@ export const useTokensStore = defineStore("tokens", {
       this.hydrated = true;
     },
     async persistHistoryToken(historyToken: HistoryToken): Promise<void> {
+      markVaultEnvelopeDirty();
       try {
         await cashuDb.ecashHistory.put(toStorable(historyToken));
       } catch (error) {

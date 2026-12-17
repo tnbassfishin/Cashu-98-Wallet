@@ -166,9 +166,21 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
 
     maxSingleBolt11QuotesToCheckOnStartup: 10,
     maxOutgoingPaymentsToCheckOnStartup: 10,
+    outgoingMeltClaims: {} as Record<string, true>,
   }),
 
   actions: {
+    claimOutgoingMeltQuote(quote: string) {
+      if (!quote) return;
+      this.outgoingMeltClaims[quote] = true;
+    },
+    releaseOutgoingMeltQuote(quote: string) {
+      if (!quote) return;
+      delete this.outgoingMeltClaims[quote];
+    },
+    isOutgoingMeltQuoteClaimed(quote: string): boolean {
+      return Boolean(quote && this.outgoingMeltClaims[quote]);
+    },
     startTransactionWorker(force = false) {
       const settingsStore = useSettingsStore();
       if (
@@ -782,6 +794,7 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
         for (const entry of this.outgoingPayments) {
           if (!this.isDue(entry, now)) continue;
           if (entry.type === "invoice") {
+            if (this.isOutgoingMeltQuoteClaimed(entry.id)) continue;
             const invoice = invoices.find(
               (item: any) => item.quote === entry.id
             );
@@ -1118,6 +1131,20 @@ export const useTransactionWorkerStore = defineStore("transactionWorker", {
             },
             false
           );
+          const expectedTotal = entriesToMint.reduce(
+            (sum, entry) => sum + entry.mintAmount,
+            0
+          );
+          const mintedTotal = useProofsStore().sumProofs(proofs);
+          if (
+            !Number.isSafeInteger(expectedTotal) ||
+            expectedTotal <= 0 ||
+            mintedTotal !== expectedTotal
+          ) {
+            throw new Error(
+              `Mint batch returned proofs summing to ${mintedTotal}, expected ${expectedTotal}.`
+            );
+          }
         }
 
         walletStore.syncPaymentHistoryCache?.();

@@ -337,27 +337,58 @@ export const useNWCStore = defineStore("nwc", {
         } as NWCError;
       }
       let estimatedInputFees = 0;
+      const toNumericFee = (rawFee: any): number => {
+        const numericFee =
+          typeof rawFee === "number"
+            ? rawFee
+            : typeof rawFee?.toNumber === "function"
+            ? rawFee.toNumber()
+            : 0;
+        return Number.isFinite(numericFee) && numericFee > 0 ? numericFee : 0;
+      };
       try {
         if (typeof mintWallet?.getFeesForProofs === "function") {
-          const selectedProofs =
-            typeof mintWallet.selectProofsToSend === "function"
-              ? mintWallet.selectProofsToSend(
+          const baseMeltAmount = meltQuote.amount + meltQuote.fee_reserve;
+          let exactMatch: any[] = [];
+          if (typeof mintWallet.selectProofsToSend === "function") {
+            try {
+              exactMatch =
+                mintWallet.selectProofsToSend(
                   mintStore.activeProofs,
-                  meltQuote.amount + meltQuote.fee_reserve,
+                  baseMeltAmount,
+                  true,
                   true
-                )?.send
-              : mintStore.activeProofs;
-          if (Array.isArray(selectedProofs) && selectedProofs.length > 0) {
-            const rawFee = mintWallet.getFeesForProofs(selectedProofs);
-            const numericFee =
-              typeof rawFee === "number"
-                ? rawFee
-                : typeof rawFee?.toNumber === "function"
-                ? rawFee.toNumber()
-                : 0;
-            if (Number.isFinite(numericFee) && numericFee > 0) {
-              estimatedInputFees = numericFee;
+                )?.send ?? [];
+            } catch {
+              exactMatch = [];
             }
+          }
+          if (Array.isArray(exactMatch) && exactMatch.length > 0) {
+            estimatedInputFees = toNumericFee(
+              mintWallet.getFeesForProofs(exactMatch)
+            );
+          } else {
+            // Non-exact match requires a /v1/swap followed by /v1/melt, incurring
+            // both swap input fees and post-swap melt output input fees.
+            let meltOutputInputFees = 0;
+            if (typeof mintWallet.getFeesToInclude === "function") {
+              meltOutputInputFees = toNumericFee(
+                mintWallet.getFeesToInclude(baseMeltAmount)
+              );
+            }
+            const swapSelected =
+              typeof mintWallet.selectProofsToSend === "function"
+                ? mintWallet.selectProofsToSend(
+                    mintStore.activeProofs,
+                    baseMeltAmount + meltOutputInputFees,
+                    true
+                  )?.send ?? []
+                : mintStore.activeProofs;
+            const swapInputFees =
+              Array.isArray(swapSelected) && swapSelected.length > 0
+                ? toNumericFee(mintWallet.getFeesForProofs(swapSelected))
+                : 0;
+            estimatedInputFees = swapInputFees + meltOutputInputFees;
           }
         }
       } catch {

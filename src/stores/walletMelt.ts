@@ -170,6 +170,8 @@ export async function meltGeneric(
   if (!releaseMutex) {
     this.payInvoiceData.paying = true;
   }
+  const workerStore = useTransactionWorkerStore();
+  workerStore.claimOutgoingMeltQuote?.(quote.quote);
   let sendProofs: ProofLike[] = [];
   let holdsMutex = false;
   await uIStore.lockMutex(mutexPriority);
@@ -264,8 +266,12 @@ export async function meltGeneric(
       );
     }
 
-    const finalMeltQuote = paidMeltQuote || quote;
-    finalMeltQuote.fee_paid = Math.max(0, amount_paid - finalMeltQuote.amount);
+    const finalMeltQuote: AppMeltQuote = {
+      ...(paidMeltQuote || quote),
+      amount: quote.amount,
+      fee_reserve: quote.fee_reserve,
+    };
+    finalMeltQuote.fee_paid = Math.max(0, amount_paid - quote.amount);
     await this.updateOutgoingInvoiceInHistory(finalMeltQuote, {
       status: "paid",
       amount: -amount_paid,
@@ -309,6 +315,7 @@ export async function meltGeneric(
     }
     throw error;
   } finally {
+    workerStore.releaseOutgoingMeltQuote?.(quote.quote);
     if (!releaseMutex) {
       this.payInvoiceData.paying = false;
     }
@@ -328,6 +335,10 @@ export async function checkOutgoingInvoiceGeneric(
   const uIStore = useUiStore();
   const mintStore = useMintsStore();
   const proofsStore = useProofsStore();
+  const workerStore = useTransactionWorkerStore();
+  if (workerStore.isOutgoingMeltQuoteClaimed?.(quote)) {
+    throw new Error("Payment in progress");
+  }
   const invoice = this.invoiceHistory.find((i: any) => i.quote === quote);
   if (!invoice) {
     throw new Error("invoice not found");
@@ -337,11 +348,15 @@ export async function checkOutgoingInvoiceGeneric(
   if (!mint) {
     throw new Error("mint not found");
   }
-  const proofs = await proofsStore.getProofsForQuote(quote);
+  await uIStore.lockMutex("background");
   try {
+    if (workerStore.isOutgoingMeltQuoteClaimed?.(quote)) {
+      throw new Error("Payment in progress");
+    }
+    const proofs = await proofsStore.getProofsForQuote(quote);
     const meltQuote = normalizeMeltQuote(await checkQuote(mintWallet, quote));
-    await this.updateOutgoingInvoiceInHistory(meltQuote);
     if (meltQuote.state == MeltQuoteState.PENDING) {
+      await this.updateOutgoingInvoiceInHistory(meltQuote);
       console.log("### mintQuote not paid yet");
       if (verbose) {
         notify(this.t("wallet.notifications.invoice_still_pending"));
@@ -350,7 +365,7 @@ export async function checkOutgoingInvoiceGeneric(
     } else if (meltQuote.state == MeltQuoteState.UNPAID) {
       await useProofsStore().setReserved(proofs, false);
       await this.removeOutgoingInvoiceFromHistory(quote);
-      useTransactionWorkerStore().removeOutgoingInvoiceFromChecker?.(quote);
+      workerStore.removeOutgoingInvoiceFromChecker?.(quote);
       notifyWarning(this.t("wallet.notifications.lightning_payment_failed"));
     } else if (meltQuote.state == MeltQuoteState.PAID) {
       const finalizeData = await this.finalizePaidMeltInvoice(
@@ -371,7 +386,7 @@ export async function checkOutgoingInvoiceGeneric(
           })
         );
       }
-      useTransactionWorkerStore().removeOutgoingInvoiceFromChecker?.(quote);
+      workerStore.removeOutgoingInvoiceFromChecker?.(quote);
     }
   } catch (error: any) {
     if (verbose) {
@@ -379,6 +394,8 @@ export async function checkOutgoingInvoiceGeneric(
     }
     console.log("Could not check quote", invoice.quote, error);
     throw error;
+  } finally {
+    uIStore.unlockMutex();
   }
 }
 

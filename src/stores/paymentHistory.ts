@@ -2,6 +2,7 @@ import { defineStore } from "pinia";
 import { liveQuery } from "dexie";
 import { MeltQuoteState, MintQuoteState } from "@cashu/cashu-ts";
 import { cashuDb } from "./dexie";
+import { markVaultEnvelopeDirty } from "./vaultState";
 import { PaymentMethod } from "src/stores/walletTypes";
 import { currentDateStr } from "src/js/utils";
 import {
@@ -400,6 +401,7 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
       );
     },
     async addPayment(invoice: LegacyInvoiceHistory) {
+      markVaultEnvelopeDirty();
       const { payment, mintQuote, meltQuote } =
         buildPaymentRowsFromLegacyInvoice(invoice);
       await cashuDb.transaction(
@@ -451,6 +453,7 @@ export const usePaymentHistoryStore = defineStore("paymentHistory", {
         meltQuote?: Record<string, any>;
       }
     ) {
+      markVaultEnvelopeDirty();
       // Read inside the transaction so an update that overlaps
       // removePaymentByQuote cannot write back a quote row it just deleted.
       const updated = await cashuDb.transaction(

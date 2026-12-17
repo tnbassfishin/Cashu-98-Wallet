@@ -461,6 +461,10 @@ export async function checkOutgoingOnchain(
 ) {
   const uIStore = useUiStore();
   const proofsStore = useProofsStore();
+  const workerStore = useTransactionWorkerStore();
+  if (workerStore.isOutgoingMeltQuoteClaimed?.(quote)) {
+    throw new Error("Payment in progress");
+  }
   const invoice = this.invoiceHistory.find(
     (i: InvoiceHistory) => i.quote === quote
   );
@@ -468,14 +472,18 @@ export async function checkOutgoingOnchain(
     throw new Error("invoice not found");
   }
   const mintWallet = await this.mintWallet(invoice.mint, invoice.unit);
-  const proofs = await proofsStore.getProofsForQuote(quote);
+  await uIStore.lockMutex("background");
   try {
+    if (workerStore.isOutgoingMeltQuoteClaimed?.(quote)) {
+      throw new Error("Payment in progress");
+    }
+    const proofs = await proofsStore.getProofsForQuote(quote);
     const meltQuote = normalizeMeltQuote(
       await mintWallet.mint.checkMeltQuoteOnchain(quote)
     );
-    await this.updateOutgoingInvoiceInHistory(meltQuote);
 
     if (meltQuote.state === MeltQuoteState.PENDING) {
+      await this.updateOutgoingInvoiceInHistory(meltQuote);
       if (verbose) notify("Payment pending");
       throw new Error("Payment pending");
     }
@@ -483,7 +491,7 @@ export async function checkOutgoingOnchain(
     if (meltQuote.state === MeltQuoteState.UNPAID) {
       await proofsStore.setReserved(proofs, false);
       await this.removeOutgoingInvoiceFromHistory(quote);
-      useTransactionWorkerStore().removeOutgoingInvoiceFromChecker?.(quote);
+      workerStore.removeOutgoingInvoiceFromChecker?.(quote);
       notifyWarning(this.t("wallet.notifications.lightning_payment_failed"));
     }
 
@@ -493,7 +501,7 @@ export async function checkOutgoingOnchain(
         mintWallet,
         meltQuote,
         proofs,
-        false
+        true
       );
       useUiStore().vibrate();
       notifySuccess(
@@ -501,7 +509,7 @@ export async function checkOutgoingOnchain(
           amount: uIStore.formatCurrency(finalizeData.amountPaid, invoice.unit),
         })
       );
-      useTransactionWorkerStore().removeOutgoingInvoiceFromChecker?.(quote);
+      workerStore.removeOutgoingInvoiceFromChecker?.(quote);
     }
   } catch (error: any) {
     if (verbose && error?.message !== "Payment pending") {
@@ -509,5 +517,7 @@ export async function checkOutgoingOnchain(
     }
     console.log("Could not check on-chain quote", invoice.quote, error);
     throw error;
+  } finally {
+    uIStore.unlockMutex();
   }
 }

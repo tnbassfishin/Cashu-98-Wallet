@@ -1606,10 +1606,6 @@ export const useWalletStore = defineStore("wallet", {
       } catch (error) {
         console.error("Could not persist outgoing payment history", error);
       }
-      useTransactionWorkerStore().addOutgoingInvoiceToChecker?.(
-        quote.quote,
-        true
-      );
     },
     removeOutgoingInvoiceFromHistory: async function (quote: string) {
       const index = this.invoiceHistory.findIndex((i) => i.quote === quote);
@@ -1631,6 +1627,26 @@ export const useWalletStore = defineStore("wallet", {
       quote: AppMeltQuote,
       options?: { status?: "pending" | "paid"; amount?: number }
     ) {
+      // Preserve originally approved quote amount and fee_reserve so post-hoc
+      // mint responses cannot forge inflated history amounts before finalization.
+      let anchoredQuote: AppMeltQuote = quote;
+      const existingEntry = this.invoiceHistory.find(
+        (i) => i.quote === quote.quote
+      );
+      if (existingEntry?.meltQuote) {
+        const storedAmount = Number(existingEntry.meltQuote.amount);
+        const storedFeeReserve = Number(existingEntry.meltQuote.fee_reserve);
+        if (Number.isFinite(storedAmount) && storedAmount > 0) {
+          anchoredQuote = {
+            ...quote,
+            amount: storedAmount,
+            fee_reserve:
+              Number.isFinite(storedFeeReserve) && storedFeeReserve >= 0
+                ? storedFeeReserve
+                : quote.fee_reserve,
+          };
+        }
+      }
       this.invoiceHistory
         .filter((i) => i.quote === quote.quote)
         .forEach((i) => {
@@ -1645,14 +1661,14 @@ export const useWalletStore = defineStore("wallet", {
               i.amount = options.amount;
             }
           }
-          i.meltQuote = quote;
+          i.meltQuote = anchoredQuote;
           if (i.type === PaymentMethod.Onchain && !i.network) {
-            i.network = onchainNetwork(i.request || quote.request);
+            i.network = onchainNetwork(i.request || anchoredQuote.request);
           }
         });
       try {
         const updates: any = {
-          meltQuote: quote,
+          meltQuote: anchoredQuote,
         };
         if (options?.status) {
           updates.status = options.status;

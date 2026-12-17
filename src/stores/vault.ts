@@ -19,7 +19,10 @@ import { useWorkersStore } from "./workers";
 import { useUiStore } from "./ui";
 import { createVerifiedNdk } from "src/js/nostr-utils";
 import { cashuDb } from "./dexie";
-import { registerVaultLockedChecker } from "./vaultState";
+import {
+  getVaultMutationGeneration,
+  registerVaultLockedChecker,
+} from "./vaultState";
 
 export const VAULT_ENABLED_KEY = "cashu.vault.enabled";
 export const VAULT_ENVELOPE_KEY = "cashu.vault.envelope";
@@ -451,7 +454,10 @@ function scrubPlaintextSecretsFromStorage(): void {
   }
 }
 
-async function persistVaultEnvelope(envelope: VaultEnvelope): Promise<void> {
+async function persistVaultEnvelope(
+  envelope: VaultEnvelope,
+  expectedGeneration?: number
+): Promise<void> {
   const serialized = JSON.stringify(envelope);
   let storedInDexie = false;
   try {
@@ -481,7 +487,12 @@ async function persistVaultEnvelope(envelope: VaultEnvelope): Promise<void> {
       }
       localStorage.setItem(VAULT_STORAGE_KEY, "dexie");
     }
-    localStorage.setItem(VAULT_ENVELOPE_FRESH_KEY, "true");
+    if (
+      expectedGeneration === undefined ||
+      getVaultMutationGeneration() === expectedGeneration
+    ) {
+      localStorage.setItem(VAULT_ENVELOPE_FRESH_KEY, "true");
+    }
   }
 }
 
@@ -843,6 +854,7 @@ export const useVaultStore = defineStore("vault", {
         salt,
         VAULT_PBKDF2_ITERATIONS
       );
+      const snapshotGeneration = getVaultMutationGeneration();
       const localStorageSecrets = collectLiveLocalStorageSecrets(false);
       const dexieSecrets = await collectDexieSecrets();
       const envelope = await encryptWithKey(
@@ -852,7 +864,7 @@ export const useVaultStore = defineStore("vault", {
         { localStorageSecrets, dexieSecrets }
       );
 
-      await persistVaultEnvelope(envelope);
+      await persistVaultEnvelope(envelope, snapshotGeneration);
       localStorage.setItem(VAULT_ENABLED_KEY, "true");
       cachedVaultKey = key;
       cachedVaultSalt = saltB64;
@@ -879,6 +891,7 @@ export const useVaultStore = defineStore("vault", {
         ) {
           return;
         }
+        const snapshotGeneration = getVaultMutationGeneration();
         const localStorageSecrets = collectLiveLocalStorageSecrets(true);
         const dexieSecrets = await collectDexieSecrets();
         // Bail if vault was locked or disabled while reading IndexedDB
@@ -903,7 +916,7 @@ export const useVaultStore = defineStore("vault", {
         ) {
           return;
         }
-        await persistVaultEnvelope(envelope);
+        await persistVaultEnvelope(envelope, snapshotGeneration);
         await Promise.resolve();
         if (this.enabled && !this.locked && cachedVaultKey === key) {
           scrubPlaintextSecretsFromStorage();
@@ -969,6 +982,9 @@ export const useVaultStore = defineStore("vault", {
 
     async disableVault(passphrase: string): Promise<void> {
       if (!this.enabled) return;
+      if (activeScrubPromise) {
+        await activeScrubPromise.catch(() => {});
+      }
       const rawEnvelope = await loadRawVaultEnvelope();
       if (!rawEnvelope) {
         throw new Error("Encrypted vault data not found");
