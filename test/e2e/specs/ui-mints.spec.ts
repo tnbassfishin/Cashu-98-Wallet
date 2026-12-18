@@ -112,8 +112,9 @@ test("rejects malformed mint input without adding a mint", async ({ page }) => {
   await wallet.home("Mints");
   await page.getByTestId("add-mint-url").fill("not a valid mint url");
   await page.getByRole("button", { name: "Add mint", exact: true }).click();
-  await expect(page.locator(".sheet-error.active")).toBeVisible();
-  await expect(page.getByTestId("confirm-add-mint")).toBeDisabled();
-  await page.locator(".bottom-sheet-close:visible").click();
+  await expect(
+    page.locator(".q-notification").filter({ hasText: "Invalid URL" })
+  ).toBeVisible();
+  await expect(page.getByTestId("confirm-add-mint")).toHaveCount(0);
   await expect(page.getByTestId("mint-card")).toHaveCount(1);
 });
