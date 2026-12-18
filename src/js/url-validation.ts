@@ -126,11 +126,18 @@ export function assertSafeHttpsUrl(
   if (typeof rawUrl !== "string" || !rawUrl.trim()) {
     throw new Error("URL must be a non-empty string");
   }
+  const trimmed = rawUrl.trim();
+  if (/\s/.test(trimmed)) {
+    throw new Error("Invalid URL format");
+  }
   let parsed: URL;
   try {
-    parsed = new URL(rawUrl.trim());
+    parsed = new URL(trimmed);
   } catch {
     throw new Error("Invalid URL format");
+  }
+  if (!parsed.hostname || parsed.hostname.includes("%")) {
+    throw new Error("Invalid URL hostname");
   }
   if (parsed.username || parsed.password) {
     throw new Error("URL must not contain embedded credentials");
