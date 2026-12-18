@@ -6,9 +6,20 @@ on:
     paths-ignore:
       - "**.md"
       - "LICENSE"
+      - ".agents/**"
+      - ".vscode/**"
+      - "docs/**"
       - "test/**"
+      - ".dockerignore"
+      - ".editorconfig"
+      - ".gitignore"
+      - ".prettierignore"
       - "Dockerfile"
       - "docker-compose.yaml"
+      - "playwright.config.ts"
+      - "vitest.config.mjs"
+      - ".github/CODEOWNERS"
+      - ".github/dependabot.yml"
       - ".github/workflows/ci.yml"
       - ".github/workflows/docker.yml"
       - ".github/workflows/security.yml"
@@ -40,6 +51,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            src-pwa/package-lock.json
 
       - name: Install dependencies
         run: |

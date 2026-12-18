@@ -133,7 +133,10 @@ export class WalletPage {
     await expect(pay).toBeEnabled();
     await pay.click();
     await expect(this.page.getByText("Paid", { exact: false })).toBeVisible();
-    await this.page.getByRole("button", { name: "Close", exact: true }).click();
+    await this.page
+      .getByRole("button", { name: "Close", exact: true })
+      .last()
+      .click();
   }
 
   async quoteRequest(request: string, amount?: number, expectPayButton = true) {

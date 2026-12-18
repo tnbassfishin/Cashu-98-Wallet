@@ -1,8 +1,8 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 
 const config: CapacitorConfig = {
-  appId: "me.cashu.wallet",
-  appName: "Cashu.me",
+  appId: "io.github.tnbassfishin.cashu98",
+  appName: "Cashu 98",
   webDir: "dist/pwa/",
 };
 

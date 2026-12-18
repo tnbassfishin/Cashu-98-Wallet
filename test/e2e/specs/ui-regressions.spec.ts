@@ -33,7 +33,7 @@ test("editing a mint rejects a duplicate URL", async ({ page }) => {
   const wallet = new WalletUi(page);
   await wallet.onboard(MINT_A_URL);
   await wallet.addMint(MINT_B_URL);
-  await wallet.editMint(MINT_B_URL, "Duplicate", MINT_A_URL);
+  await wallet.editMint(MINT_B_URL, "Duplicate", MINT_A_URL, true, false);
   const mints = JSON.parse((await wallet.stored("cashu.mints"))!);
   expect(new Set(mints.map((mint: { url: string }) => mint.url)).size).toBe(2);
 });
@@ -41,9 +41,8 @@ test("editing a mint rejects a duplicate URL", async ({ page }) => {
 test("editing a mint rejects a malformed URL", async ({ page }) => {
   const wallet = new WalletUi(page);
   await wallet.onboard(MINT_A_URL);
-  await wallet.editMint(MINT_A_URL, "Invalid", "not a mint url");
+  await wallet.editMint(MINT_A_URL, "Invalid", "not a mint url", true, false);
   const mints = JSON.parse((await wallet.stored("cashu.mints"))!);
-  test.fail(true, "UI-003: mint URL edits accept malformed URLs");
   expect(mints[0].url).toBe(MINT_A_URL);
 });
 

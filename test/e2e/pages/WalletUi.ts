@@ -72,7 +72,8 @@ export class WalletUi extends WalletPage {
     url: string,
     nickname: string,
     replacementUrl = url,
-    save = true
+    save = true,
+    expectClose = true
   ) {
     await this.details(url);
     await this.page.getByText("Edit mint", { exact: true }).click();
@@ -82,7 +83,11 @@ export class WalletUi extends WalletPage {
     await dialog
       .getByRole("button", { name: save ? "Update" : "Cancel", exact: true })
       .click();
-    await expect(dialog).toBeHidden();
+    if (expectClose) {
+      await expect(dialog).toBeHidden();
+    } else {
+      await expect(dialog).toBeVisible();
+    }
   }
 
   async sendEcash(amount: number) {

@@ -184,9 +184,18 @@ for (const directNavigation of [false, true]) {
         await wallet.settings("lightning-address");
       } else {
         await wallet.home();
-        await page
-          .getByRole("button", { name: "Settings", exact: true })
-          .click();
+        const headerSettings = page.getByRole("button", {
+          name: "Settings",
+          exact: true,
+        });
+        if (await headerSettings.isVisible()) {
+          await headerSettings.click();
+        } else {
+          await page.getByTestId("win98-start-button").click();
+          await page
+            .getByRole("menuitem", { name: "Control Panel (Settings)" })
+            .click();
+        }
         await page.getByText("Lightning Address", { exact: true }).click();
       }
       await wallet.toggleSetting("Enable", true);
